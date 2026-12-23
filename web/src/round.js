@@ -88,6 +88,12 @@ export async function loadRound(id, match, number) {
 
 export const loadMatch = (id) => api(`matches/${id}/replay`);
 
+/** What a Stage needs to show people as they looked in a round. */
+export async function loadLooks(id, number) {
+  const [{ players }, { items, players: tracks }] = await Promise.all([loadMatch(id), api(`matches/${id}/replay/${number}`)]);
+  return { looks: players.map(({ look }) => look), held: (player, tick) => items[valueAt(tracks[players[player].steamId]?.held, tick)] };
+}
+
 export class Round {
   constructor(match, about, detail, ticks) {
     Object.assign(this, { match, about, detail, ticks, number: about.number });
@@ -180,7 +186,7 @@ export class Round {
   /** Guns and the bomb, for the moments nobody carries them. */
   loose() {
     const items = [...this.items.values()].filter(({ lying }) => lying.length).map((item) => ({
-      name: item.name, from: Math.max(item.from, this.detail.from), to: item.to,
+      name: item.name, item, from: Math.max(item.from, this.detail.from), to: item.to,
       at: (tick) => (valueAt(item.holder, tick) ? null : between(item.lying, tick)),
     }));
     const planted = this.detail.bombs.map(({ at, angles, from, to }) => ({ name: "C4 Explosive", from, to: to ?? Infinity, at: () => [...at, ...angles] }));

@@ -13,12 +13,19 @@ const FORMATS = {
   21: { block: 16, rgtc: ["COMPRESSED_RED_GREEN_RGTC2_EXT", "COMPRESSED_RED_GREEN_RGTC2_EXT"] },
   27: { block: 8, rgtc: ["COMPRESSED_RED_RGTC1_EXT", "COMPRESSED_RED_RGTC1_EXT"] },
   28: { pixel: 4, swap: true },
+  // Numbers of materials, which mean nothing halfway between two.
+  33: { pixel: 1, exact: true },
 };
 
+/** What a graphics card takes in about a millisecond. */
+const BYTES = 1.3e6;
+
 export class Textures {
-  constructor(renderer, map) {
+  /** With `turns`, textures wait for theirs before they go to the graphics card. */
+  constructor(renderer, map, turns) {
     this.renderer = renderer;
     this.map = map;
+    this.turns = turns;
     this.gl = renderer.getContext();
     this.cache = new Map();
     this.waiting = [];
@@ -37,8 +44,11 @@ export class Textures {
 
   /** One texture. `color` ones are stored gamma encoded. */
   get(name, { color = false, largest = 2048, clamp = false, repeat = false } = {}) {
-    const key = [name, color, clamp].join();
-    if (!this.cache.has(key)) this.cache.set(key, this.fetch(name, largest).then((data) => this.upload(data, { color, clamp, repeat })));
+    const key = [name, color, clamp, largest].join();
+    if (!this.cache.has(key)) this.cache.set(key, this.fetch(name, largest).then(async (data) => {
+      await this.turns?.next(data.mips.reduce((sum, { bytes }) => sum + bytes.length, 0) / BYTES);
+      return this.upload(data, { color, clamp, repeat });
+    }));
     return this.cache.get(key);
   }
 
@@ -63,6 +73,7 @@ export class Textures {
       if (kind[family]) return { internal: extensions[family][kind[family][color ? 1 : 0]] };
     }
     if (format === 10) return { internal: gl.RGBA16F, type: gl.HALF_FLOAT };
+    if (format === 33) return { internal: gl.R8, type: gl.UNSIGNED_BYTE, layout: gl.RED };
     return { internal: color ? gl.SRGB8_ALPHA8 : gl.RGBA8, type: gl.UNSIGNED_BYTE };
   }
 
@@ -76,12 +87,12 @@ export class Textures {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    const { internal, type } = this.format(data, color);
+    const { internal, type, layout = gl.RGBA } = this.format(data, color);
     const send = (face, level, width, height, depth, bytes) => {
       if (data.volume) {
         if (type) gl.texImage3D(face, level, internal, width, height, depth, 0, gl.RGBA, type, bytes);
         else gl.compressedTexImage3D(face, level, internal, width, height, depth, 0, bytes);
-      } else if (type) gl.texImage2D(face, level, internal, width, height, 0, gl.RGBA, type, type === gl.HALF_FLOAT ? new Uint16Array(bytes.slice().buffer) : bytes);
+      } else if (type) gl.texImage2D(face, level, internal, width, height, 0, layout, type, type === gl.HALF_FLOAT ? new Uint16Array(bytes.slice().buffer) : bytes);
       else gl.compressedTexImage2D(face, level, internal, width, height, 0, bytes);
     };
     data.mips.forEach(({ width, height, depth, bytes }, level) => {
@@ -94,8 +105,9 @@ export class Textures {
     gl.texParameteri(target, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrap);
     if (data.volume) gl.texParameteri(target, gl.TEXTURE_WRAP_R, wrap);
-    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, data.mips.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    const between = FORMATS[data.format].exact ? gl.NEAREST : gl.LINEAR;
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, between);
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, data.mips.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : between);
     if (target === gl.TEXTURE_2D && !clamp) gl.texParameterf(target, this.anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     state.unbindTexture();
     return this.adopt(texture, data);

@@ -1,6 +1,6 @@
 // Things that belong to nobody: grenades on their way, dropped guns, the bomb.
 import * as THREE from "three";
-import { dress, loadBody } from "./people.js";
+import { FAR } from "./looks.js";
 import { CASTERS } from "./scene.js";
 
 const TICKS = 64;
@@ -13,18 +13,15 @@ const SPIN = 560;
 const TRAILS = { smoke: [0.75, 0.8, 0.86], flash: [1, 0.95, 0.55], he: [1, 0.3, 0.2], molotov: [1, 0.45, 0.08], incendiary: [1, 0.45, 0.08], decoy: [0.4, 0.75, 0.35] };
 const MODELS = { smoke: "smokegrenade", flash: "flashbang", he: "hegrenade", molotov: "molotov", incendiary: "incendiary", decoy: "decoy" };
 
-/** One model somewhere in the world, fetched when it first comes up. */
+/** One model somewhere in the world. */
 class Prop {
-  constructor(game, scene, name) {
-    Object.assign(this, { game, scene, name, point: [0, 0, 0], materials: [] });
+  constructor(looks, scene, gun) {
+    Object.assign(this, { looks, scene, gun, point: [0, 0, 0], materials: [] });
     this.body = new THREE.Group();
     this.sphere = new THREE.Sphere(new THREE.Vector3(), REACH);
-  }
-
-  fetch() {
-    this.fetched ??= loadBody(this.name).then((gltf) => {
-      if (this.gone) return;
-      const { root, materials } = dress(this.game, gltf, this.point, [], true);
+    /** Settles once it can be shown. */
+    this.ready = looks.weapon(gun, this.point, { casts: true, size: FAR }).then(({ root, materials }) => {
+      if (this.gone) return looks.free(materials);
       this.materials = materials;
       this.meshes = [];
       root.traverse((node) => node.isMesh && this.meshes.push(node));
@@ -34,7 +31,6 @@ class Prop {
 
   /** `at` in the game's coordinates, `turn` as a quaternion of the scene. */
   show(at, turn, view, shaded, place) {
-    this.fetch();
     this.body.position.copy(place(at));
     this.body.quaternion.copy(turn);
     this.sphere.center.copy(this.body.position);
@@ -56,7 +52,7 @@ class Prop {
   dispose() {
     this.gone = true;
     this.hide();
-    for (const material of this.materials) material.dispose();
+    this.looks.free(this.materials);
   }
 }
 
@@ -65,14 +61,15 @@ const turned = ([pitch, yaw, roll]) => new THREE.Quaternion().setFromEuler(new T
 
 /** Everything lying or flying about in one round. */
 export class Props {
-  constructor(game, scene, place) {
-    Object.assign(this, { game, scene, place, things: [] });
+  constructor(looks, scene, place) {
+    Object.assign(this, { looks, scene, place, things: [] });
     this.trails = true;
   }
 
   /**
-   * `grenades` as the round lists them, `items` as `{model, from, to, at(tick)}`
-   * where `at` gives `[x, y, z, pitch, yaw, roll]` or null while held.
+   * `grenades` as the round lists them, `items` as `{gun, from, to, at(tick)}`
+   * where `gun` comes from Looks and `at` gives `[x, y, z, pitch, yaw, roll]` or null while held.
+   * Resolves once all of it can be shown.
    */
   set({ grenades, items }) {
     this.clear();
@@ -83,18 +80,19 @@ export class Props {
       const last = path.at(-1)[0];
       // Smokes and decoys stay where they went off, the rest is gone.
       const until = kind === "smoke" || kind === "decoy" ? (ended ?? popped ?? last) : (popped ?? last);
-      const line = trail(path, TRAILS[kind], this.game.finish, this.place);
-      this.things.push({ prop: new Prop(this.game, this.scene, MODELS[kind]), from: path[0][0], to: until, at: (tick) => flight(tick), line, last });
+      const line = trail(path, TRAILS[kind], this.looks.game.finish, this.place);
+      this.things.push({ prop: new Prop(this.looks, this.scene, this.looks.gun(MODELS[kind])), from: path[0][0], to: until, at: (tick) => flight(tick), line, last });
     }
-    for (const { model, from, to, at } of items) {
+    for (const { gun, from, to, at } of items) {
       this.things.push({
-        prop: new Prop(this.game, this.scene, model), from, to,
+        prop: new Prop(this.looks, this.scene, gun), from, to,
         at: (tick) => {
           const lies = at(tick);
           return lies && { at: lies, turn: turned(lies.slice(3)) };
         },
       });
     }
+    return Promise.all(this.things.map(({ prop }) => prop.ready));
   }
 
   update(tick, camera, shaded) {

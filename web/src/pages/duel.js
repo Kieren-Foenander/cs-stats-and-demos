@@ -2,6 +2,7 @@ import { VERDICTS } from "../body.js";
 import { drawBoard } from "../board.js";
 import { crosshair } from "../crosshair.js";
 import { api, h, mapName, prepare } from "../ui.js";
+import { loadLooks } from "../round.js";
 import { Ticks } from "../stage.js";
 import { Viewer } from "../viewer.js";
 import { explain, headline, outcome, played, summary, verdictKey } from "../words.js";
@@ -217,7 +218,7 @@ export async function duelPage(id, index) {
     await prepare(data.map, cover, () => gone);
     if (gone) return;
     // Without a CS2 install to read, the game's defaults do.
-    const own = await api("settings").catch(() => ({}));
+    const [own, looks] = await Promise.all([api("settings").catch(() => ({})), loadLooks(id, duel.round).catch(() => ({}))]);
     if (gone) return;
     const viewmodel = {};
     for (const [key, name] of Object.entries({ fov: "fov", x: "offset_x", y: "offset_y", z: "offset_z" })) {
@@ -227,7 +228,7 @@ export async function duelPage(id, index) {
     aim.observe(stage);
     cover.replaceChildren(h("p", {}, `Loading ${mapName(data.map)}…`));
     viewer = new Viewer(stage, {
-      map: data.map, ticks, me: seat(data.player), enemy: seat(duel.enemy), shots, weapons: data.weapons, enemyName: enemy, viewmodel,
+      map: data.map, ticks, me: seat(data.player), enemy: seat(duel.enemy), shots, weapons: data.weapons, enemyName: enemy, viewmodel, ...looks,
       progress: (share) => cover.replaceChildren(h("p", {}, `Loading ${mapName(data.map)}… ${Math.round(share * 100)}%`)),
     });
     window.omarcs = { viewer, state, select, seek, shots };

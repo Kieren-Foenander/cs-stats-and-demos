@@ -1,9 +1,9 @@
-// Exports maps and player models from the local CS2 install for the browser.
+// Exports maps, players and what they hold from the local CS2 install for the browser.
 //   bun run assets de_mirage de_cache     (no names: every map in your history)
 // Nothing here starts CS2. Output stays in ~/.local/share/omarcs/web.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,7 @@ import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, meshopt, prune, resample, weld } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import { exportEffects } from "./effects.mjs";
+import { readFinishes, readItems, readMarks, readStickers, resourceId } from "./items.mjs";
 import { addSight, readVisibility } from "./sight.mjs";
 import { backdropName, backdropView, exportWorld, readEntities, readGrade, readLighting, readSky } from "./world.mjs";
 
@@ -50,6 +51,14 @@ const GUNS = {
   molotov: ["grenade/molotov/weapon_molotov", "grenade/grenade_molotov"], incendiary: ["grenade/incendiary/weapon_incendiarygrenade", "grenade/grenade_incendiary", "incendiary", ...THROWN],
   c4: ["c4/weapon_c4", "equipment/c4", "c4"],
 };
+const KNIVES = ["bayonet", "bowie", "butterfly", "canis", "cord", "css", "falchion", "flip", "gut", "karambit", "kukri", "m9", "navaja", "outdoor", "push", "skeleton", "stiletto", "tactical", "talon", "ursus"];
+for (const name of KNIVES) GUNS[`knife_${name}`] = [`knife/knife_${name}/weapon_knife_${name}`, `knife/knife_${name}`];
+/** Small parts that go on a gun. */
+const PARTS = {
+  stattrak: "weapons/models/shared/stattrak/stattrak_module", "stattrak-knife": "weapons/models/shared/stattrak/stattrak_module_knife",
+  nametag: "weapons/models/shared/nametag/nametag_module",
+};
+const gunModel = (name, kind) => `weapons/models/${kind.includes("/") ? kind : `${name}/weapon_${kind}_${name}`}.vmdl`;
 /** Only the T side's animations include the bomb. */
 const holder = (name) => (name === "c4" ? PLAYERS.t : PLAYERS.ct);
 const STANCES = ["idle", "idle_crouch"];
@@ -73,10 +82,9 @@ const people = Object.entries(PLAYERS).map(([side, model]) => () =>
     clips: ["rifle", "pistol", "knife"].flatMap((kind) => [...STANCES, ...STEPS].map((step) => `anims/world/${kind}/_default_${kind}/${step}_${kind}`)),
   }));
 people.push(() => build("fall.glb", pak, "animation/anims/world/shared/death_chest_a.vnmclip_c", { meshes: null, clips: ["anims/world/shared/death_chest_a"] }));
-const gunModel = (name, kind) => `weapons/models/${kind.includes("/") ? kind : `${name}/weapon_${kind}_${name}`}.vmdl`;
 people.push(() => make("effects.json", pak, (target, folder) => exportEffects(target, folder, pak, Object.fromEntries(Object.entries(GUNS).map(([name, [kind]]) => [name, gunModel(name, kind)])), vrf)));
 const guns = Object.entries(GUNS).flatMap(([name, [kind, folder, ending = folder.split("_").pop(), outside = folder, outsideEnding = ending]]) => [
-  () => build(`gun-${name}.glb`, pak, `${gunModel(name, kind)}_c`, { meshes: /body/ }),
+  () => build(`weapon-${name}.glb`, pak, `${gunModel(name, kind)}_c`, { meshes: /body/ }),
   // How the arms hold it in first person, and how that differs from its kind in third.
   () => build(`hold-${name}.glb`, pak, `agents/models/${holder(name)}/${holder(name)}.vmdl_c`, {
     meshes: null,
@@ -84,13 +92,24 @@ const guns = Object.entries(GUNS).flatMap(([name, [kind, folder, ending = folder
     beside: STANCES.map((step) => `animation/anims/world/${outside}/${step}_${outsideEnding}`),
   }),
 ]);
+const archives = { pak, shaders: join(game, "shaders_vulkan_dir.vpk") };
+const looks = [() => make("looks.json", pak, exportLooks), async () => {
+  const names = await list(pak, "agents/models/", "vmdl_c");
+  await inTurn(names.filter((path) => path.includes("/arms/glove_") || !path.includes("/shared/")).map((path) => () => {
+    const name = path.split("/").pop().replace(".vmdl_c", "");
+    return build(`${name.startsWith("glove_") ? "" : "agent-"}${name}.glb`, pak, path, { meshes: /person|defusekit|model/ });
+  }), 4);
+}, async () => {
+  const names = await list(pak, "weapons/keychains/", "vmdl_c");
+  await inTurn(names.map((path) => () => build(`charm-${path.split("/").pop().replace(".vmdl_c", "")}.glb`, pak, path, { meshes: /./ })), 4);
+}, ...Object.entries(PARTS).map(([name, path]) => () => build(`part-${name}.glb`, pak, `${path}.vmdl_c`, { meshes: /./ }))];
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : await historyMaps();
 const maps = wanted.map((map) => () => {
   if (!/^(de|cs|ar)_[a-z0-9_]+$/.test(map)) fail(`Not a map name: ${map}`);
   return buildMap(map);
 });
 // Maps need gigabytes of memory each, so they go one at a time.
-await Promise.all([inTurn(maps, 1), inTurn([...people, ...guns], 4)]);
+await Promise.all([inTurn(maps, 1), inTurn([...people, ...guns, ...looks], 4)]);
 
 async function inTurn(jobs, lanes) {
   await Promise.all(Array.from({ length: lanes }, async () => {
@@ -168,6 +187,40 @@ async function complete(path) {
   }
 }
 
+/** The names of all files in an archive that start and end like this. */
+async function list(archive, start, ending) {
+  const { stdout } = await vrf(output, ["-i", archive, "-l", "-f", start, "-e", ending]);
+  return [...stdout.matchAll(/^\S+(?= CRC)/gm)].map(([path]) => path);
+}
+
+/** What the numbers in Demos look like, and how the game paints them. */
+async function exportLooks(target, folder) {
+  const print = async (archive, starts, ending, block = "DATA") => (await vrf(folder, ["-i", archive, "-f", starts.join(","), ...(ending ? ["-e", ending] : []), "-b", block])).stdout;
+  const program = (name, stage) => `shaders/vfx/${name}_vulkan_50_${stage}.vcs`;
+  await vrf(folder, ["-i", pak, "-o", folder, "-f", "scripts/items/items_game.txt"]);
+  const { stickers, ...items } = readItems(await readFile(join(folder, "scripts/items/items_game.txt"), "utf8"));
+  const finishes = await readFinishes({
+    print: (starts, ending) => print(pak, starts, ending),
+    shader: {
+      print: (name, stage) => print(archives.shaders, [program(name, stage)]),
+      decompile: async (name, stage, switches) => (await vrf(folder, ["-i", archives.shaders, "-f", program(name, stage), "--shader_combo", switches, "-q"])).stdout,
+    },
+  });
+  for (const paint of Object.values(items.paints)) {
+    paint.recipe = paint.recipes.find((path) => finishes.recipes[path]);
+    delete paint.recipes;
+  }
+  const guns = Object.fromEntries(Object.entries(GUNS).map(([name, [kind]]) => [gunModel(name, kind).replace(".vmdl", ""), name]));
+  const { models, ...rest } = items;
+  const marks = readMarks(...await Promise.all(["DATA", "MDAT"].map((block) => print(pak, ["weapons/models/"], "vmdl_c", block))));
+  const named = (pick) => Object.fromEntries(Object.entries(models).map(([number, path]) => [number, pick(path)]).filter(([, name]) => name));
+  const agents = Object.fromEntries((await list(pak, "agents/models/", "vmdl_c")).filter((path) => !path.includes("/shared/")).map((path) => [resourceId(path.replace(/_c$/, "")), path.split("/").pop().replace(".vmdl_c", "")]));
+  await writeFile(`${target}.part`, JSON.stringify({ agents, guns: named((path) => guns[path]), gloves: named((path) => /glove_\w+$/.exec(path)?.[0]), marks: Object.fromEntries(Object.entries(guns).map(([path, name]) => [name, marks[path]])), ...rest, ...finishes }));
+  await writeFile(join(output, "stickers.json"), JSON.stringify(readStickers(await print(pak, ["stickers/"], "vmat_c"), stickers)));
+  await rename(`${target}.part`, target);
+  return (await stat(target)).size;
+}
+
 function build(name, archive, entry, { meshes, clips, beside = [] }) {
   return make(name, archive, async (target, folder) => {
     const exported = await decompile(folder, archive, entry, [
@@ -189,10 +242,7 @@ function build(name, archive, entry, { meshes, clips, beside = [] }) {
 
 /** Leaves the meshes and clips the site uses, without pictures: it reads those from CS2. */
 function strip(root, meshes, clips) {
-  const kept = root.listNodes().filter((node) => node.getMesh() && meshes?.test(node.getName()));
-  // Guns come with a second body for old weapon finishes.
-  const modern = kept.filter((node) => !/legacy/.test(node.getName()));
-  const chosen = new Set(modern.length ? modern : kept);
+  const chosen = new Set(root.listNodes().filter((node) => node.getMesh() && meshes?.test(node.getName())));
   const body = new Set([...chosen].flatMap((node) => node.getSkin()?.listJoints() ?? []));
   for (const node of root.listNodes()) if (!chosen.has(node)) node.setMesh(null).setSkin(null);
   for (const material of root.listMaterials()) {
@@ -202,7 +252,7 @@ function strip(root, meshes, clips) {
   for (const mesh of root.listMeshes()) {
     for (const primitive of mesh.listPrimitives()) {
       for (const semantic of primitive.listSemantics()) {
-        if (/^(TEXCOORD_[1-9]|_)/.test(semantic)) primitive.setAttribute(semantic, null);
+        if (/^(TEXCOORD_[2-9]|_)/.test(semantic)) primitive.setAttribute(semantic, null);
       }
     }
   }

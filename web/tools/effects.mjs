@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { open, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseKv3 } from "./kv3.mjs";
+import { parse } from "./kv3.mjs";
 
 const PARTICLES = "particles/";
 /** Whatever these start from is exported with them. */
@@ -48,7 +48,7 @@ const HOLES = [1, 2, 3, 4, 5].map((which) => `materials/decals/concrete/concrete
 export async function exportEffects(target, folder, archive, models, vrf) {
   const extract = (filter, kinds) => vrf(folder, ["-i", archive, "-o", folder, "-d", "-f", filter, "-e", kinds, "--threads", "8"]);
   await Promise.all([extract(PARTICLES, "vpcf_c,vsnap_c"), extract("scripts/weapons", "vdata_c")]);
-  const read = (name) => (existsSync(join(folder, name)) ? parseKv3(readFileSync(join(folder, name), "utf8")) : null);
+  const read = (name) => (existsSync(join(folder, name)) ? parse(readFileSync(join(folder, name), "utf8")) : null);
   const block = async (names, kind) => {
     const { stdout } = await vrf(folder, ["-i", archive, "-f", names.map((name) => `${name}_c`).join(","), "-b", kind]);
     // With one name there is no line saying which file it is.
@@ -93,7 +93,7 @@ export async function exportEffects(target, folder, archive, models, vrf) {
   for (const { flash, view, tracer } of Object.values(guns)) [flash.name, view.name, tracer].forEach(gather);
 
   const decals = {};
-  for (const [name, text] of await block([...materials], "DATA")) decals[name] = decal(parseKv3(text.slice(text.indexOf("<!-- kv3"))));
+  for (const [name, text] of await block([...materials], "DATA")) decals[name] = decal(parse(text.slice(text.indexOf("<!-- kv3"))));
   const effects = { systems, snapshots, guns, holes: HOLES, decals, sheets: await readSheets(archive, pictures) };
   const text = JSON.stringify(effects);
   await writeFile(`${target}.part`, text);

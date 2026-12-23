@@ -126,6 +126,7 @@ fn unit(format: u8) -> Result<Unit> {
         2 | 19 | 20 | 21 => Unit::Block(16),
         4 | 28 => Unit::Pixel(4),
         10 => Unit::Pixel(8),
+        33 => Unit::Pixel(1),
         other => bail!("texture format {other} is not supported"),
     })
 }

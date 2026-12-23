@@ -521,6 +521,7 @@ impl Site {
         let maps = geometry::cs2_maps_root();
         let world = (format!("{map}.json"), format!("{map}.vpk"));
         [
+            ("looks.json".to_owned(), "../pak01_dir.vpk".to_owned()),
             ("player-t.glb".to_owned(), "../pak01_dir.vpk".to_owned()),
             ("player-ct.glb".to_owned(), "../pak01_dir.vpk".to_owned()),
             ("effects.json".to_owned(), "../pak01_dir.vpk".to_owned()),
