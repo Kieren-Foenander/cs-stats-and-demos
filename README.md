@@ -140,15 +140,25 @@ presented as reliable coaching.
 
 ## In the browser
 
-`omarcs serve` shows your whole match history at <http://localhost:31983>. Pick a
-match, pick a Duel, and it replays in 3D from your point of view. CS2 and Steam do
-not need to be running. Click any bullet to zoom in on where it went and read why:
-your aim was on or off, spread helped or hurt, or something was in the way.
+`omarcs serve` opens your matches as a website at <http://localhost:31983>. CS2 and
+Steam do not need to be running.
 
-It is drawn from CS2's own files: the maps with the lighting baked into them, their
-distant scenery, the player models and the first-person arms and guns, with your
-own viewmodel position and crosshair. Not shown yet are weapon and agent skins,
-smokes and other effects, recoil shake, and scopes.
+- **Replay**: any round of a match in 3D, through anyone's eyes, from behind them or
+  flying freely, with the radar, kill feed, money and equipment. Smokes have the shape
+  the Demo recorded; fires, explosions, muzzle flashes, bullet holes and blood play the
+  game's own effects.
+- **Duels**: click any bullet you fired to zoom in on where it went and read why: your
+  aim was on or off, spread helped or hurt, or something was in the way.
+- **Match page**: a scoreboard for all ten players, each round's chance to win as it
+  went up and down, and why you died each time.
+- **Coach**: what costs you the most rounds over all your matches, with drills, plus
+  deaths, fights, grenades you repeat, money, maps with heatmaps, and progress over
+  time. Nearly every number opens the rounds behind it.
+
+Everything is drawn from CS2's own files: maps with the lighting baked into them,
+agents, gloves, knives, weapon finishes with their stickers and charms, and each
+player's own viewmodel and crosshair. Not shown are flying debris, shell casings,
+defuse kits, knife swings beyond one, and inspecting. Shotguns show one pellet.
 
 It needs [Bun](https://bun.sh), an installed copy of CS2 and a browser with hardware
 acceleration. From a source checkout:
@@ -159,7 +169,7 @@ cargo build --release -p omarcs
 target/release/omarcs serve
 ```
 
-The first Duel you open on each map takes one to four minutes while its shapes are
+The first replay on each map takes one to four minutes while its shapes are
 exported into `~/.local/share/omarcs/web/`, 100 to 600 MB per map. Textures are not
 copied, the site reads them from CS2. To export ahead of time, run
 `bun run assets de_inferno` in `web/`; after CS2 updates, a map is exported again
@@ -167,8 +177,15 @@ the next time you open it.
 The server only accepts connections from this computer, and only its own pages can
 sign in to Steam or start a download.
 
-Keys: Space plays and pauses, Left/Right moves between bullets, `,` and `.` step one
-tick, `1` to `3` change camera, Escape goes back.
+Keys in a replay: Space plays and pauses, Left/Right skips five seconds, Up/Down goes
+to the previous or next kill, `,` and `.` step one tick, `[` and `]` change round, `1`
+to `0` pick a player, `V` looks from behind, `F` flies freely (WASD, `Q`, `E`, Shift),
+`M` enlarges the radar, `N` changes whose names show. Keys in a duel: Left/Right moves
+between bullets and `1` to `3` change camera. Escape goes back.
+
+The coach reads every Demo that is still on disk once, a few seconds each, and keeps
+what it found. How much a habit costs is a pattern in your own matches, not proof of
+a cause.
 
 Bullet paths come from the random seed stored in the Demo and match the
 directions the game records for confirmed hits to within a few hundredths of a
@@ -416,6 +433,8 @@ target/release/omarcs mechanics ~/Downloads/match.dem "Player name" --pretty
 target/release/omarcs sprays ~/Downloads/match.dem "Player name" --pretty
 target/release/omarcs insights ~/Downloads/match.dem "Player name" --pretty
 target/release/omarcs report ~/Downloads/match.dem "Player name" --pretty
+target/release/omarcs coach ~/Downloads/match.dem "Player name" --pretty
+(cd web && bun test)
 ```
 
 To try signing in and fetching without an account, build with

@@ -1,6 +1,7 @@
 // One round of a match as it stood at any tick.
 import { BOMB, isGrenade, isMain, isPistol } from "./items.js";
 import { api } from "./ui.js";
+import { LEAVES } from "./cs2/people.js";
 import { Ticks } from "./stage.js";
 
 export const SECOND = 64;
@@ -11,6 +12,9 @@ const BOMB_SECONDS = 40;
 /** The server refuses to send more player states than this at once. */
 const LONGEST = 64 * 240;
 const T = 2;
+/** A pin takes this many ticks to pull; slower throws than this, in units a second, go under the arm. */
+const PIN = 0.6 * SECOND;
+const UNDERHAND = 520;
 
 /** The last value of a `[[tick, value], …]` list set by `tick`. */
 export function valueAt(track, tick) {
@@ -115,6 +119,43 @@ export class Round {
       if (!this.shots.has(seat)) this.shots.set(seat, []);
       this.shots.get(seat).push([tick, weapon]);
     }
+  }
+
+  /** The throws, plants and defuses of the round, by seat: `[from, to, kind]`. */
+  chores() {
+    const chores = this.match.players.map(() => []);
+    for (const { thrower, thrown, velocity } of this.detail.grenades) {
+      const start = thrown - LEAVES;
+      const kind = Math.hypot(...velocity) < UNDERHAND ? "toss" : "throw";
+      chores[this.seats.get(thrower)]?.push([start - PIN, start, "pullpin"], [start, start + 2 * SECOND, kind]);
+    }
+    const { bomb } = this.about;
+    bomb.forEach(({ moment, player, tick }, index) => {
+      const kind = { plantStarted: "plant", defuseStarted: "defuse" }[moment];
+      const seat = this.seats.get(player);
+      if (!kind || seat === undefined) return;
+      const over = bomb.slice(index + 1).find((other) => other.player === player || other.moment === "exploded")?.tick ?? Infinity;
+      // Letting go early is not in the Demo, but walking away is.
+      const [x, y] = this.ticks.row(seat, tick)?.origin ?? [];
+      let end = tick;
+      for (const last = Math.min(over, tick + (kind === "plant" ? 3.3 : 10) * SECOND); end < last; end++) {
+        const at = this.ticks.row(seat, end)?.origin;
+        if (!at || Math.hypot(at[0] - x, at[1] - y) > 6) break;
+      }
+      chores[seat].push([tick, end, kind]);
+    });
+    return chores;
+  }
+
+  /** What someone is busy with at a tick, and for how long. */
+  doing(seat, tick) {
+    this.busy ??= this.chores();
+    const since = this.fired(seat, tick);
+    const chore = this.busy[seat].findLast(([from, to]) => tick >= from && tick < to);
+    if (chore) return { kind: chore[2], age: tick - chore[0], since };
+    const reloads = this.items.get(this.track(seat, "held", tick))?.reloading;
+    const start = reloads?.findLast(([at]) => at <= tick);
+    return start?.[1] ? { kind: "reload", age: tick - start[0], since } : { kind: null, age: 0, since };
   }
 
   /** Smokes, and what blows holes in them. */
