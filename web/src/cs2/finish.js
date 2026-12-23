@@ -13,6 +13,8 @@ QUAD.setAttribute("vColor", new THREE.BufferAttribute(new Float32Array(16).fill(
 const COLORS = new Set(["g_tColor"]);
 /** About how many milliseconds one takes to paint. */
 const PAINTING = 10;
+/** How many are painted side by side; what goes into them takes far more memory than they do. */
+const LANES = 3;
 /** Milliseconds that paint nothing shows is kept. */
 const KEPT = 8000;
 
@@ -21,6 +23,7 @@ export class Finishes {
   constructor(renderer, map, book, turns) {
     Object.assign(this, { renderer, map, book, turns });
     this.busy = 0;
+    this.waiting = [];
     this.programs = new Map();
     this.painted = new Map();
     this.plain = new Map();
@@ -37,7 +40,7 @@ export class Finishes {
     if (!attributes || !this.book.recipes[recipe]) return source;
     const key = [source.name, recipe, seed, wear, size].join();
     if (!this.painted.has(key)) {
-      const work = this.make(source, attributes, recipe, { seed, wear }, size).finally(() => this.tidy());
+      const work = this.make(source, attributes, recipe, { seed, wear }, size);
       work.catch(() => this.painted.delete(key));
       this.painted.set(key, { work, users: 0 });
     }
@@ -63,23 +66,25 @@ export class Finishes {
     }, () => {});
   }
 
-  /** The patterns and masks that go into a finish are only needed to paint it. */
-  tidy() {
-    if (--this.busy) return;
-    this.textures.dispose();
-    this.textures = null;
-  }
-
   async make(source, attributes, recipe, item, size) {
-    this.busy++;
-    this.textures ??= new Textures(this.renderer, this.map, this.turns);
-    const { textures, params } = compose(this.book, recipe, { params: { ...source.params, ...source.textures }, attributes }, item);
-    const made = { ...source, params: { ...source.params }, textures: { ...source.textures } };
-    for (const [name, value] of Object.entries(params)) made[name.startsWith("g_t") ? "textures" : "params"][name] = Array.isArray(value) && value.length === 1 ? value[0] : value;
-    await Promise.all(textures.map(async (texture) => {
-      made.textures[texture.name] = await this.run(texture, size);
-    }));
-    return made;
+    if (this.busy >= LANES) await new Promise((next) => this.waiting.push(next));
+    else this.busy++;
+    // The patterns and masks that go into a finish are only needed to paint it.
+    const textures = new Textures(this.renderer, this.map, this.turns);
+    try {
+      const { textures: wanted, params } = compose(this.book, recipe, { params: { ...source.params, ...source.textures }, attributes }, item);
+      const made = { ...source, params: { ...source.params }, textures: { ...source.textures } };
+      for (const [name, value] of Object.entries(params)) made[name.startsWith("g_t") ? "textures" : "params"][name] = Array.isArray(value) && value.length === 1 ? value[0] : value;
+      await Promise.all(wanted.map(async (texture) => {
+        made.textures[texture.name] = await this.run(texture, size, textures);
+      }));
+      return made;
+    } finally {
+      textures.dispose();
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.busy--;
+    }
   }
 
   program(shader, params) {
@@ -104,10 +109,10 @@ export class Finishes {
     return this.programs.get(key);
   }
 
-  async run({ name, shader, params }, size) {
+  async run({ name, shader, params }, size, textures) {
     const program = this.program(shader, params);
     const [maps] = await Promise.all([
-      Promise.all(Object.entries(program.textures).map(async ([slot, about]) => [slot, await (about.layers ? this.stack(about, params, size) : this.input(params[slot], about, size))])),
+      Promise.all(Object.entries(program.textures).map(async ([slot, about]) => [slot, await (about.layers ? this.stack(about, params, size, textures) : this.input(params[slot], about, size, textures))])),
       program.ready,
     ]);
     await this.turns.next(PAINTING);
@@ -134,8 +139,8 @@ export class Finishes {
   }
 
   /** Several textures as the layers of one. */
-  async stack({ layers, ...about }, params, size) {
-    const images = await Promise.all(layers.map((name) => this.input(params[name], about, size)));
+  async stack({ layers, ...about }, params, size, textures) {
+    const images = await Promise.all(layers.map((name) => this.input(params[name], about, size, textures)));
     const target = new THREE.WebGLArrayRenderTarget(size, size, images.length, {
       colorSpace: about.color ? THREE.SRGBColorSpace : THREE.NoColorSpace, depthBuffer: false, generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
@@ -155,8 +160,8 @@ export class Finishes {
     return target.texture;
   }
 
-  async input(name, { color, plain }, size) {
-    const texture = name && (await this.textures.get(name, { color, largest: size }).catch(() => null));
+  async input(name, { color, plain }, size, textures) {
+    const texture = name && (await textures.get(name, { color, largest: size }).catch(() => null));
     if (texture) return texture;
     const key = plain.join();
     if (!this.plain.has(key)) {
