@@ -200,7 +200,11 @@ export class RoundEffects {
           put(system, 1, end);
         },
       };
-      const impact = { name: `${IMPACT}impact_concrete.vpcf`, from, length: 1.5, at: end, reach: 100, start: (system) => put(system, 0, end, normal && upright(normal)) };
+      const impact = { name: `${IMPACT}impact_concrete.vpcf`, from, length: 1.5, at: end, reach: 100, start: (system, now) => {
+        put(system, 0, end, upright(normal));
+        // The nearer the eye, the denser the dust.
+        put(system, 5, now.eye.position);
+      } };
       return [...(normal ? [impact] : []), flash(gun.flash, false), flash(gun.view, true), ...(gun.every && count % gun.every === 0 ? [tracer] : [])];
     });
   }
@@ -244,7 +248,7 @@ export class RoundEffects {
       this.settled = show.to(tick - plan.from, until, now) && this.settled;
       this.ball.center.copy(place(plan.at));
       this.ball.radius = plan.reach * INCH;
-      if (plan.held || this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at, held: plan.held });
+      if (plan.held || this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at, held: plan.held, veil: plan.held ? 1 : (this.game.smokes?.through(now.eye.position, plan.at) ?? 1) });
     }
     this.cards.lay(shows, { world: camera, held: hands?.camera }, this.marks.filter(({ from }) => from <= tick).map(({ material, mark }) => [material, mark]));
     return this.settled;

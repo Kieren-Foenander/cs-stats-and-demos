@@ -300,7 +300,8 @@ export class Cards {
   }
 
   /**
-   * Lays out the cards of `shows` = [{system, share, at, held}] for this picture. `cameras` are the ones the world
+   * Lays out the cards of `shows` = [{system, share, at, held, veil}] for this picture; smokes cannot cover the glow,
+   * so `veil` says how much of it gets through them. `cameras` are the ones the world
    * and what is held are seen through, `marks` = [[material, mark]] what else is on the walls.
    */
   lay(shows, cameras, marks = []) {
@@ -322,7 +323,7 @@ export class Cards {
     }
   }
 
-  layOne(system, { share, at }, pass, seen, order) {
+  layOne(system, { share, at, veil }, pass, seen, order) {
     if (!system.count) return order;
     system.looks ??= drawn(system.def).map((def) => {
       const painter = this.painter(def);
@@ -338,6 +339,7 @@ export class Cards {
       });
       if (!cards) continue;
       painter.tell(batch.material.uniforms, system, look);
+      if (painter.glows) batch.material.uniforms.uOverbright.value *= veil;
       if (batch.material.uniforms.uLit.value) {
         system.lit ??= surroundings(system.def.m_nLightingControlPoint >= 0 ? system.point(system.def.m_nLightingControlPoint).position : at, this.game.lighting);
         this.game.surround(batch.material, system.lit.cubemap, system.lit.probe);
