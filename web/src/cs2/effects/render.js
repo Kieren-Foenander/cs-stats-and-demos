@@ -266,7 +266,8 @@ export class Cards {
     this.eye = { value: new THREE.Vector3() };
     const shared = { tDepth: this.depth, uClip: this.clip, uAhead: this.ahead, uEye: this.eye };
     this.marks = new Marks(game.textures, book.decals, shared);
-    this.lights = new Lights(shared);
+    this.picture = { value: null };
+    this.lights = new Lights(game, { ...shared, tPicture: this.picture });
   }
 
   /** Fetches what these systems and their children are drawn with, and has the graphics card ready the shaders. */
@@ -362,6 +363,7 @@ export class Cards {
     const marked = name === "world" && (this.marks.any || this.lights.count > 0);
     if (!cards && !glows && !marked) return;
     this.depth.value = target.depthTexture;
+    this.picture.value = target.texture;
     this.clip.value.set(camera.near, camera.far);
     const way = camera.getWorldDirection(new THREE.Vector3());
     this.ahead.value.set(way.z, way.x, way.y);
