@@ -24,6 +24,18 @@ _Avoid_: Encounter, duel window
 One exchange of fire between the Match Report's player and a single enemy, from shortly before the first bullet to the last bullet or the kill.
 _Avoid_: Fight, engagement
 
+**Insights**:
+Everything the coach reads out of one Demo beyond the Match Report: how each Round stood, every kill with what was against both players, and every grenade. Kept per Demo and worked out again when their version changes.
+_Avoid_: Analysis, coaching insights
+
+**Reason**:
+A disadvantage a player had in a kill, found by a fixed rule and shown with its evidence, such as being flashed or low on health.
+_Avoid_: Cause, mistake
+
+**Round Odds**:
+The chance that a side wins a Round from players alive, bomb and gear, learned from the Rounds in the player's own Demos.
+_Avoid_: Win probability model, expected rounds
+
 **Traced Shot**:
 One bullet's path rebuilt from the Demo and compared with the enemy's hitboxes, with a verdict saying whether aim, spread or the map decided it.
 _Avoid_: Hit marker, impact
