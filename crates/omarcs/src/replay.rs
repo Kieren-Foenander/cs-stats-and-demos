@@ -92,6 +92,8 @@ pub struct Sticker {
 pub struct Charm {
     pub kit: u32,
     pub seed: u32,
+    /// The sticker in it, for the one that holds stickers.
+    pub sticker: Option<u32>,
     pub offset: [f32; 3],
 }
 

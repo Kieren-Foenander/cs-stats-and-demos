@@ -48,6 +48,8 @@ export function load(name) {
 
 /** What the exporter noted about a mesh's material. */
 const vmatOf = (node) => node.material?.userData.vmat;
+/** The place for a sticker that covers all of a part. */
+const WHOLE = [0, 0, 1, 0];
 /** Not drawn, but stickers run on over it where a gun has a gap. */
 const bridges = (node) => /sticker_gaps/.test(vmatOf(node)?.Name);
 /** The exporter's name of the part a mesh belongs to. */
@@ -190,21 +192,22 @@ export class Looks {
     const small = async (name) => {
       const part = await this.dress(await load(name), point, {});
       materials.push(...part.materials);
-      return part.root;
+      return part;
     };
     const { stickers, statTrak, nameTag, charm } = gun;
     // Something missing only leaves a gun plainer.
     await Promise.allSettled([
       stickers.length && addStickers(this, root, meshes, places[shape], stickers).then((made) => materials.push(...made)),
-      statTrak !== null && pointOf("stattrak") && small(gun.model.startsWith("knife") ? "part-stattrak-knife" : "part-stattrak").then((counter) => {
+      statTrak !== null && pointOf("stattrak") && small(gun.model.startsWith("knife") ? "part-stattrak-knife" : "part-stattrak").then(({ root: counter }) => {
         setCount(counter, statTrak);
         attach(root, counter, pointOf("stattrak"));
       }),
-      nameTag && pointOf("nametag") && small("part-nametag").then((plate) => {
+      nameTag && pointOf("nametag") && small("part-nametag").then(({ root: plate }) => {
         materials.push(addName(this, plate, nameTag));
         attach(root, plate, pointOf("nametag"));
       }),
-      charm && small(`charm-${this.book.keychains[charm.kit]}`).then((figure) => {
+      charm && small(`charm-${this.book.keychains[charm.kit]}`).then(async ({ root: figure, meshes }) => {
+        if (charm.sticker) materials.push(...await addStickers(this, figure, meshes, [WHOLE], [{ place: 0, kit: charm.sticker, wear: 0, offset: [0, 0], rotation: 0 }]));
         const [x, y, z] = charm.offset;
         figure.position.set(y, z, x).multiplyScalar(INCH);
         root.updateMatrixWorld(true);

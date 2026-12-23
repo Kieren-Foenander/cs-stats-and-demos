@@ -67,12 +67,12 @@ export function addName({ game, textures }, plate, name) {
   canvas.height = 64;
   canvas.width = Math.round((canvas.height * width) / height);
   const pen = canvas.getContext("2d");
-  pen.font = `600 ${canvas.height * 0.62}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+  pen.font = `600 ${canvas.height * 0.44}px "Barlow Condensed", "Arial Narrow", sans-serif`;
   pen.textAlign = "center";
   pen.textBaseline = "middle";
-  // Clear ink bleeds dark at its edges, never light.
-  pen.fillStyle = "#100e0c";
-  pen.fillText(name, canvas.width / 2, canvas.height * 0.54, canvas.width * 0.8);
+  pen.fillStyle = "#d8d4cc";
+  // The lower part of the plate has print of its own.
+  pen.fillText(name, canvas.width / 2, canvas.height * 0.4, canvas.width * 0.9);
   const ink = new THREE.CanvasTexture(canvas);
   Object.assign(ink, { flipY: false, colorSpace: THREE.SRGBColorSpace, anisotropy: 8, userData: { average: [0, 0, 0] } });
   const material = game.modelMaterial({ name: "name", shader: "csgo_weapon", params: { F_TRANSLUCENT: 1, F_OVERLAY: 1, g_flMetalness: 0 }, textures: { g_tColor: ink } }, { textures });

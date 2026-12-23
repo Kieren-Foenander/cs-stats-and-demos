@@ -389,7 +389,7 @@ pub fn stickers(attributes: &BTreeMap<u32, u32>) -> Vec<Sticker> {
         .collect()
 }
 
-/// Attributes from 299 hold a charm, its offset and its pattern.
+/// Attributes from 299 hold a charm, its offset and its pattern; 321 a sticker.
 pub fn charm(attributes: &BTreeMap<u32, u32>) -> Option<Charm> {
     let kit = *attributes.get(&299)?;
     let offset = |number: u32| {
@@ -400,6 +400,7 @@ pub fn charm(attributes: &BTreeMap<u32, u32>) -> Option<Charm> {
     (kit != 0).then(|| Charm {
         kit,
         seed: attributes.get(&306).copied().unwrap_or(0),
+        sticker: attributes.get(&321).copied().filter(|kit| *kit != 0),
         offset: [300, 301, 302].map(offset),
     })
 }
