@@ -196,7 +196,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
     const eyes = viewer?.viewpoint() ?? null;
     const scoped = eyes !== null && !round.dead(eyes, tick) && round.track(eyes, "scoped", tick) && round.track(eyes, "zoom", tick) <= 40;
     scope.hidden = !scoped;
-    const sniper = eyes !== null && ["awp", "ssg08", "scar20", "g3sg1"].includes(viewer.gunOf(round.ticks.row(eyes, Math.floor(tick))));
+    const sniper = eyes !== null && ["awp", "ssg08", "scar20", "g3sg1"].includes(viewer.gunOf(round.ticks.row(eyes, Math.floor(tick)), eyes, tick)?.model);
     cross.hidden = eyes === null || Boolean(scoped) || sniper || round.dead(eyes, tick);
     const look = `${eyes}|${stage.clientHeight}`;
     if (!cross.hidden && follow.cross !== look) {

@@ -168,8 +168,9 @@ export class Stage {
     return Object.fromEntries(Object.entries(sides).map(([side, guns]) => [side, [...guns].filter(Boolean)]));
   }
 
+  /** What `state` has in hand, or null. */
   gunOf(state, player, tick) {
-    return this.world.looks.gun(this.guns[state.weapon], this.held(player, tick), state.side);
+    return state && this.world.looks.gun(this.guns[state.weapon], this.held(player, tick), state.side);
   }
 
   /** Someone at a tick. The dead stay where they fell, `fallen` ticks ago. */
