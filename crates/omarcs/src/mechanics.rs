@@ -594,6 +594,7 @@ mod tests {
                 weapon: "ak47".to_owned(),
             }],
             bullets: vec![],
+            bullet_hits: vec![],
             ticks: TickObservations::from_samples(ticks, &[round()]),
             tick_rows: 0,
         }

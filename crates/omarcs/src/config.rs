@@ -153,9 +153,44 @@ pub fn detect_active_steam_id(paths: Option<&[PathBuf]>) -> Option<String> {
     None
 }
 
+/// Settings CS2 keeps for the active Steam account, such as `viewmodel_fov`.
+pub fn game_settings(names: &[&str]) -> Vec<(String, String)> {
+    let Some(account) = detect_active_steam_id(None)
+        .and_then(|id| id.parse::<u64>().ok())
+        .map(|id| id & 0xffff_ffff)
+    else {
+        return Vec::new();
+    };
+    [data_home().join("Steam"), home_dir().join(".steam/steam")]
+        .iter()
+        .find_map(|steam| {
+            let file = format!("userdata/{account}/730/local/cfg/cs2_user_convars_0_slot0.vcfg");
+            fs::read_to_string(steam.join(file)).ok()
+        })
+        .map(|text| matching_settings(&text, names))
+        .unwrap_or_default()
+}
+
+fn matching_settings(text: &str, names: &[&str]) -> Vec<(String, String)> {
+    let line = Regex::new(r#"(?m)^\s*"([a-z0-9_]+)"\s+"([^"]*)"\s*$"#).unwrap();
+    line.captures_iter(text)
+        .filter(|found| names.iter().any(|name| found[1].starts_with(name)))
+        .map(|found| (found[1].to_owned(), found[2].to_owned()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_only_the_requested_game_settings() {
+        let text = "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"viewmodel_fov\"\t\t\"68\"\n\t\t\"password\"\t\t\"secret\"\n\t}\n}\n";
+        assert_eq!(
+            matching_settings(text, &["viewmodel_"]),
+            [("viewmodel_fov".to_owned(), "68".to_owned())]
+        );
+    }
 
     #[test]
     fn detects_most_recent_steam_account() {

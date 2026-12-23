@@ -152,7 +152,7 @@ impl Mesh {
         ])
     }
 
-    fn closest_hit(&self, origin: [f32; 3], direction: [f32; 3], max_t: f32) -> Option<f32> {
+    pub fn closest_hit(&self, origin: [f32; 3], direction: [f32; 3], max_t: f32) -> Option<f32> {
         let root = self.root?;
         let mut stack = vec![root];
         let mut closest = None;
@@ -243,7 +243,12 @@ fn geometry_path(map_name: &str) -> Option<PathBuf> {
     {
         return Some(output);
     }
-    extract_physics(&binary, &vpk, map_name, &output, &metadata, signature)
+    extract_physics(&binary, &vpk, map_name, &output, &metadata, signature).or_else(|| {
+        // The exporter exits cleanly even when a CS2 update changed a format it
+        // cannot read. Geometry from before the update beats having none.
+        eprintln!("Warning: could not export {map_name} geometry from the installed CS2 version");
+        output.exists().then_some(output)
+    })
 }
 
 fn valid_map_name(map_name: &str) -> bool {
@@ -270,6 +275,8 @@ fn extract_physics(
 ) -> Option<PathBuf> {
     let temporary = tempfile_dir(map_name)?;
     let status = Command::new(binary)
+        // On failure it writes `exceptions.txt` to its working directory.
+        .current_dir(&temporary)
         .args([
             "-i",
             &vpk.to_string_lossy(),
@@ -370,10 +377,10 @@ fn occludes(name: &str) -> bool {
 }
 
 fn vrf_binary() -> PathBuf {
-    data_home().join("omarcs/vrf/Source2Viewer-CLI")
+    crate::autofetch::vrf_root().join("Source2Viewer-CLI")
 }
 
-fn cs2_maps_root() -> Option<PathBuf> {
+pub fn cs2_maps_root() -> Option<PathBuf> {
     let home = home_dir();
     let candidates = [
         data_home().join("Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo/maps"),

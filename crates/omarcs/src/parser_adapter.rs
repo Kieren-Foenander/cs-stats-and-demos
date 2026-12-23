@@ -38,6 +38,8 @@ const EVENTS: &[&str] = &[
     "player_blind",
     "weapon_fire",
     "fire_bullets",
+    "bullet_damage",
+    "player_bullet_hit",
 ];
 
 #[derive(Debug, Serialize)]

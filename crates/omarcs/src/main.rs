@@ -1,14 +1,20 @@
 mod application;
 mod autofetch;
+mod ballistics;
+mod bunzip;
 mod coaching;
 mod config;
+mod duels;
+mod game_files;
 mod geometry;
 mod highlights;
+mod hitbox;
 mod match_facts;
 mod mechanics;
 mod metrics;
 mod parser_adapter;
 mod report;
+mod serve;
 mod spray;
 mod storage;
 mod ticks;
@@ -109,6 +115,27 @@ enum Command {
         player: String,
         #[arg(long)]
         pretty: bool,
+    },
+    /// Open the local website with match history and the 3D duel viewer.
+    Serve {
+        #[arg(long, default_value_t = 31983)]
+        port: u16,
+        /// Folder holding the built website.
+        #[arg(long)]
+        web_root: Option<PathBuf>,
+    },
+    #[command(hide = true)]
+    Bunzip { archive: PathBuf, output: PathBuf },
+    /// Trace every bullet in the player's duels.
+    Duels {
+        demo: PathBuf,
+        /// SteamID64 or exact in-demo player name.
+        player: String,
+        #[arg(long)]
+        pretty: bool,
+        /// Report how well traced bullets agree with server-confirmed hits.
+        #[arg(long)]
+        calibrate: bool,
     },
     /// Assemble a Match Report for one player.
     Report {
@@ -215,6 +242,37 @@ fn run() -> Result<u8> {
             let stats = metrics::calculate(&facts, player);
             let mechanics = mechanics::calculate(&facts, player, mesh.as_ref());
             print_json(&coaching::calculate(&stats, &mechanics), pretty)?;
+        }
+        Command::Serve { port, web_root } => {
+            return serve::run(serve::Options {
+                port,
+                web_root: web_root.unwrap_or_else(|| {
+                    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist"))
+                }),
+            });
+        }
+        Command::Bunzip { archive, output } => {
+            autofetch::unpack(&archive, &output)?;
+        }
+        Command::Duels {
+            demo,
+            player,
+            pretty,
+            calibrate,
+        } => {
+            let parsed = parser_adapter::parse(&demo)?;
+            let facts = match_facts::MatchFacts::from_output(parsed.output);
+            let player = metrics::resolve_player(&facts, &player)?;
+            let mesh = geometry::load_map_mesh(&facts.map);
+            let timeline = duels::Timeline::new(&facts.ticks);
+            if calibrate {
+                print_json(&duels::calibrate(&facts, &timeline, mesh.as_ref()), pretty)?;
+            } else {
+                print_json(
+                    &duels::calculate(&facts, &timeline, player, mesh.as_ref()),
+                    pretty,
+                )?;
+            }
         }
         Command::Report {
             demo,

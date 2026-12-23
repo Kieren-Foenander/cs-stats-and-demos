@@ -138,6 +138,45 @@ are target-relative at every shot, while wall spam and shots without a
 visible enemy are excluded. Low sample counts are labelled rather than
 presented as reliable coaching.
 
+## In the browser
+
+`omarcs serve` shows your whole match history at <http://localhost:31983>. Pick a
+match, pick a Duel, and it replays in 3D from your point of view. CS2 and Steam do
+not need to be running. Click any bullet to zoom in on where it went and read why:
+your aim was on or off, spread helped or hurt, or something was in the way.
+
+It is drawn from CS2's own files: the maps with the lighting baked into them, their
+distant scenery, the player models and the first-person arms and guns, with your
+own viewmodel position and crosshair. Not shown yet are weapon and agent skins,
+smokes and other effects, recoil shake, and scopes.
+
+It needs [Bun](https://bun.sh), an installed copy of CS2 and a browser with hardware
+acceleration. From a source checkout:
+
+```bash
+cargo build --release -p omarcs
+(cd web && bun install && bun run build)
+target/release/omarcs serve
+```
+
+The first Duel you open on each map takes one to four minutes while its shapes are
+exported into `~/.local/share/omarcs/web/`, 100 to 600 MB per map. Textures are not
+copied, the site reads them from CS2. To export ahead of time, run
+`bun run assets de_inferno` in `web/`; after CS2 updates, a map is exported again
+the next time you open it.
+The server only accepts connections from this computer.
+
+Keys: Space plays and pauses, Left/Right moves between bullets, `,` and `.` step one
+tick, `1` to `3` change camera, Escape goes back.
+
+Bullet paths come from the random seed stored in the Demo and match the
+directions the game records for confirmed hits to within a few hundredths of a
+degree. The body they are compared with is approximate: Demos do not store
+running or leaning poses, so a bullet that passes within about 8 cm of someone
+can be called wrong. Shotguns are not traced. The same data is available as JSON
+with `omarcs duels DEMO PLAYER --pretty`; add `--calibrate` to check the
+model against the hits a Demo confirms.
+
 ## Automatic matches
 
 Background Steam discovery is opt-in.
@@ -226,7 +265,7 @@ Local setup downloads Source2Viewer; the first Steam refresh (or optional
 | Archive | License | Use |
 |---------|---------|-----|
 | [boiler-writter](https://github.com/akiver/boiler-writter) 1.7.0 | MIT | Valve match discovery |
-| [Source2Viewer-CLI](https://github.com/ValveResourceFormat/ValveResourceFormat) 20.0 | MIT | CS2 map geometry |
+| [Source2Viewer-CLI](https://github.com/ValveResourceFormat/ValveResourceFormat) 21.2 | MIT | CS2 map geometry |
 
 The boiler-writter archive includes Valve's `libsteam_api.so`
 redistributable. Helpers stay on this computer and are not re-downloaded
@@ -237,6 +276,7 @@ Vendored in this repository:
 | Project | License | Use |
 |---------|---------|-----|
 | [LaihoE/demoparser](https://github.com/LaihoE/demoparser) at `57f24c76776ac176e893833f3a5b4aad718a8196` | MIT | Demo parser (`vendor/demoparser`) |
+| [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat) | MIT | Surface shading, ported to WebGL (`web/src/cs2` and `web/tools/sight.mjs`) |
 
 ## License
 

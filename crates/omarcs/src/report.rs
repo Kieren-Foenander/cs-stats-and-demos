@@ -15,7 +15,8 @@ use crate::metrics::{self, PlayerMetrics};
 use crate::parser_adapter;
 use crate::spray::{self, SprayBurst};
 
-pub const ANALYSIS_VERSION: u32 = 7;
+/// 8: re-analyses reports that lost map geometry to the December 2026 update.
+pub const ANALYSIS_VERSION: u32 = 8;
 
 pub struct ReportMeta {
     pub path: String,
@@ -222,6 +223,7 @@ mod tests {
             blinds: vec![],
             shots: vec![],
             bullets: vec![],
+            bullet_hits: vec![],
             ticks: TickObservations::empty(),
             tick_rows: 0,
         }
@@ -240,7 +242,7 @@ mod tests {
         let report = assemble(&quiet_facts(), PLAYER, meta(), None);
         let value = serde_json::to_value(&report).expect("json");
 
-        assert_eq!(value["analysisVersion"], 7);
+        assert_eq!(value["analysisVersion"], 8);
         assert_eq!(value["id"], "abcdef0123456789");
         assert_eq!(value["checksum"], "abcdef0123456789deadbeefcafebabe");
         assert_eq!(value["path"], "/tmp/match.dem");

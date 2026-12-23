@@ -588,6 +588,7 @@ mod tests {
                 },
             ],
             bullets: vec![],
+            bullet_hits: vec![],
             ticks,
             tick_rows: 0,
         }

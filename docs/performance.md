@@ -16,6 +16,19 @@ omarCS optimizes elapsed time from discovering a new Demo to publishing its Matc
 
 These wall-clock figures describe the development machine and are not portable CI assertions. Regression gates should compare revisions on the same machine and fixture.
 
+## Decompression
+
+On a 229 MB Demo, parsing takes 0.22 seconds and the whole report about 0.8, but
+`bzip2 -dc` took 8.8. bzip2 blocks are independent, so `bunzip.rs` finds the block
+boundaries and decodes them in parallel: 1.2 seconds with identical output on
+the same 20-thread machine. It falls back to the sequential decoder if anything
+looks wrong.
+
+A rewrite in Blood was measured on 2026-12-23 (Blood 0.0.19 against Rust, both
+through LLVM) with the 114,241 compressed frames of the same Demo. Snappy took
+about 45 ms in both, and a bit-reader like the entity decoder's about 680 ms in
+both, with equal checksums. The language is not what limits omarCS.
+
 ## Parity gates
 
 1. The vendored parser must retain the upstream fixture checksum before its output construction is changed.

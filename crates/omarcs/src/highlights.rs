@@ -217,6 +217,7 @@ mod tests {
             blinds: vec![],
             shots: vec![],
             bullets: vec![],
+            bullet_hits: vec![],
             ticks: TickObservations::empty(),
             tick_rows: 0,
         }

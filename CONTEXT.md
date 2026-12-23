@@ -20,6 +20,14 @@ _Avoid_: Analysis payload, result object
 A continuous interval beginning when a living enemy first becomes visible and ending with damage or expiry of the one-second window.
 _Avoid_: Encounter, duel window
 
+**Duel**:
+One exchange of fire between the Match Report's player and a single enemy, from shortly before the first bullet to the last bullet or the kill.
+_Avoid_: Fight, engagement
+
+**Traced Shot**:
+One bullet's path rebuilt from the Demo and compared with the enemy's hitboxes, with a verdict saying whether aim, spread or the map decided it.
+_Avoid_: Hit marker, impact
+
 **Spray**:
 A qualifying burst of at least five bullets from a supported rifle, beginning while settled and associated with a visible enemy.
 _Avoid_: Burst, recoil sequence

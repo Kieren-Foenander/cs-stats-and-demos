@@ -13,12 +13,12 @@ fn bootstrap_scans_locally_without_steam_or_systemd() {
     let root =
         std::env::temp_dir().join(format!("omarcs-bootstrap-{}-{stamp}", std::process::id()));
     let data = root.join("data");
-    let vrf = data.join("omarcs/vrf");
+    let vrf = data.join("omarcs/vrf-21.2");
     fs::create_dir_all(&vrf).unwrap();
     for name in ["Source2Viewer-CLI", "libSkiaSharp.so", "libspirv-cross.so"] {
         fs::write(vrf.join(name), "").unwrap();
     }
-    fs::write(vrf.join(".version"), "20.0\n").unwrap();
+    fs::write(vrf.join(".version"), "21.2\n").unwrap();
     // Existing helper stubs make the old automatic setup fail immediately,
     // without downloading anything or connecting to the real Steam session.
     let helper = data.join("omarcs/boiler-writter");

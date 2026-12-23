@@ -122,14 +122,39 @@ pub struct ShotFact {
     pub weapon: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BulletFact {
     pub tick: i32,
     pub player: Option<PlayerId>,
     pub item_definition: Option<i32>,
     pub origin: [f32; 3],
+    /// View angles plus recoil: where the gun pointed, before random spread.
     pub angles: [f32; 3],
+    pub seed: Option<u32>,
+    pub inaccuracy: f32,
+    pub spread: f32,
+    pub recoil_index: f32,
+    /// Server tick of the shot command. Pairs a bullet with its hit.
+    pub attack_tick: Option<i32>,
+    /// Ticks between the shot and the older world the shooter was seeing.
+    pub rewind_ticks: Option<f32>,
+}
+
+/// A bullet the server confirmed hit a player.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulletHitFact {
+    pub tick: i32,
+    pub attacker: Option<PlayerId>,
+    pub victim: Option<PlayerId>,
+    pub attack_tick: Option<i32>,
+    pub direction: [f32; 3],
+    pub distance: f32,
+    pub penetrations: i32,
+    pub hit_group: i32,
+    pub damage: i32,
+    pub kill: bool,
 }
 
 #[derive(Debug)]
@@ -142,6 +167,7 @@ pub struct MatchFacts {
     pub blinds: Vec<BlindFact>,
     pub shots: Vec<ShotFact>,
     pub bullets: Vec<BulletFact>,
+    pub bullet_hits: Vec<BulletHitFact>,
     pub ticks: TickObservations,
     pub tick_rows: usize,
 }
@@ -178,6 +204,8 @@ impl MatchFacts {
         let mut blinds = Vec::new();
         let mut shots = Vec::new();
         let mut bullets = Vec::new();
+        let mut bullet_hits = Vec::<BulletHitFact>::new();
+        let mut hit_details = Vec::new();
 
         for event in &output.game_events {
             collect_players(event, &mut players);
@@ -237,8 +265,43 @@ impl MatchFacts {
                     item_definition: field(event, "item_def_index").and_then(as_i32),
                     origin: vector(event, "origin"),
                     angles: vector(event, "angles"),
+                    seed: field(event, "seed").and_then(as_u32),
+                    inaccuracy: field(event, "inaccuracy").and_then(as_f32).unwrap_or(0.0),
+                    spread: field(event, "spread").and_then(as_f32).unwrap_or(0.0),
+                    recoil_index: field(event, "recoil_index").and_then(as_f32).unwrap_or(0.0),
+                    attack_tick: field(event, "attack_tick_count").and_then(as_i32),
+                    rewind_ticks: rewind_ticks(event),
                 }),
+                "bullet_damage" => bullet_hits.push(BulletHitFact {
+                    tick: event.tick,
+                    attacker: player_id(event, "attacker_steamid"),
+                    victim: player_id(event, "victim_steamid"),
+                    attack_tick: field(event, "attack_tick_count").and_then(as_i32),
+                    direction: vector(event, "damage_dir"),
+                    distance: field(event, "distance").and_then(as_f32).unwrap_or(0.0),
+                    penetrations: field(event, "num_penetrations")
+                        .and_then(as_i32)
+                        .unwrap_or(0),
+                    hit_group: 0,
+                    damage: 0,
+                    kill: false,
+                }),
+                "player_bullet_hit" => hit_details.push((
+                    event.tick,
+                    field(event, "hit_group").and_then(as_i32).unwrap_or(0),
+                    field(event, "damage").and_then(as_i32).unwrap_or(0),
+                    field(event, "is_kill").and_then(as_bool).unwrap_or(false),
+                )),
                 _ => {}
+            }
+        }
+
+        // The server sends both messages once per hit, in the same order.
+        if hit_details.len() == bullet_hits.len() {
+            for (hit, (tick, hit_group, damage, kill)) in bullet_hits.iter_mut().zip(hit_details) {
+                if hit.tick == tick {
+                    (hit.hit_group, hit.damage, hit.kill) = (hit_group, damage, kill);
+                }
             }
         }
 
@@ -273,6 +336,7 @@ impl MatchFacts {
             blinds,
             shots,
             bullets,
+            bullet_hits,
             ticks,
             tick_rows,
         }
@@ -404,6 +468,15 @@ fn collect_players(event: &GameEvent, players: &mut BTreeMap<PlayerId, String>) 
     }
 }
 
+fn rewind_ticks(event: &GameEvent) -> Option<f32> {
+    let shot = field(event, "shot_tick").and_then(as_i32)?;
+    let seen = field(event, "render_tick_count").and_then(as_i32)?;
+    let fraction = field(event, "render_tick_frac").and_then(as_f32)?;
+    let rewind = (shot - seen) as f32 - fraction;
+    // Servers rewind a few hundred milliseconds at most.
+    (-2.0..=24.0).contains(&rewind).then_some(rewind)
+}
+
 fn real_damage(event: &GameEvent) -> i32 {
     let damage = field(event, "dmg_health")
         .and_then(as_i32)
@@ -472,6 +545,13 @@ fn as_f32(value: &Variant) -> Option<f32> {
         Variant::F32(value) => Some(*value),
         Variant::I32(value) => Some(*value as f32),
         Variant::U32(value) => Some(*value as f32),
+        _ => None,
+    }
+}
+
+fn as_u32(value: &Variant) -> Option<u32> {
+    match value {
+        Variant::U32(value) => Some(*value),
         _ => None,
     }
 }

@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use ureq::ResponseExt;
 use zip::ZipArchive;
 
-use crate::{application, config};
+use crate::{application, bunzip, config};
 
 const GSI_HOST: &str = "127.0.0.1";
 const GSI_PORT: u16 = 31982;
@@ -29,9 +29,9 @@ const IDLE_DISCOVERY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const MAX_SKIPPED: usize = 20;
 const HELPER_URL: &str = "https://github.com/akiver/boiler-writter/releases/download/v1.7.0/boiler-writter-linux-1.7.0.zip";
 const HELPER_SHA256: &str = "f3c85acebb55a8c8eefb1334db4fce2cda397dc50eb8ecdb5664cedbc900f7ff";
-const VRF_VERSION: &str = "20.0";
-const VRF_URL: &str = "https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/20.0/cli-linux-x64.zip";
-const VRF_SHA256: &str = "3e8af47cd6ce52e8068904f2aa1dda23c56a6b96a8310b25090f0711cda76a8a";
+const VRF_VERSION: &str = "21.2";
+const VRF_URL: &str = "https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/21.2/cli-linux-x64.zip";
+const VRF_SHA256: &str = "e097d2d69854fa28d2ae7bd3698de23fc922f64a89037abedb3ed8b34527f8ba";
 const MAX_COMPRESSED_DEMO_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_DEMO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -40,6 +40,10 @@ fn runtime_root() -> PathBuf {
 }
 fn demos_root() -> PathBuf {
     config::data_home().join("omarcs/demos")
+}
+/// Versioned, so an older installed omarCS keeps the exporter it expects.
+pub fn vrf_root() -> PathBuf {
+    config::data_home().join(format!("omarcs/vrf-{VRF_VERSION}"))
 }
 fn helper_root() -> PathBuf {
     config::data_home().join("omarcs/boiler-writter")
@@ -456,6 +460,42 @@ fn decompress_demo(compressed: &Path, game_state: &GameState) -> Result<PathBuf>
     })
 }
 
+/// Unpacks one replay. Used to time decompression on its own.
+pub fn unpack(archive: &Path, output: &Path) -> Result<()> {
+    let source = File::open(archive)?;
+    let mapped = unsafe { memmap2::Mmap::map(&source)? };
+    let mut output = File::create(output)?;
+    if bunzip::decompress(&mapped, MAX_DEMO_BYTES, &mut output, || true)?.is_none() {
+        decompress_sequentially(&source, MAX_DEMO_BYTES, &mut output, || true)?;
+    }
+    Ok(())
+}
+
+fn decompress_sequentially(
+    compressed: &File,
+    maximum: u64,
+    output: &mut File,
+    allowed: impl Fn() -> bool,
+) -> Result<()> {
+    let mut source = BzDecoder::new(compressed);
+    let mut buffer = [0_u8; 1024 * 1024];
+    let mut written = 0_u64;
+    loop {
+        let count = source.read(&mut buffer).context("decompressing replay")?;
+        if count == 0 {
+            return Ok(());
+        }
+        if !allowed() {
+            return Err(InterruptedForGame.into());
+        }
+        written += count as u64;
+        if written > maximum {
+            bail!("Replay exceeds the decompressed size limit");
+        }
+        output.write_all(&buffer[..count])?;
+    }
+}
+
 fn decompress_demo_with_limit(
     compressed: &Path,
     maximum: u64,
@@ -464,23 +504,16 @@ fn decompress_demo_with_limit(
     let demo = compressed.with_extension("");
     let partial = demo.with_extension("dem.part");
     let result = (|| -> Result<()> {
-        let mut source = BzDecoder::new(File::open(compressed)?);
+        let source = File::open(compressed)?;
+        // Safety: this process wrote the replay and nothing else modifies it.
+        let mapped = unsafe { memmap2::Mmap::map(&source)? };
         let mut output = File::create(&partial)?;
-        let mut buffer = [0_u8; 1024 * 1024];
-        let mut written = 0_u64;
-        loop {
-            let count = source.read(&mut buffer).context("decompressing replay")?;
-            if count == 0 {
-                break;
-            }
-            if !allowed() {
-                return Err(InterruptedForGame.into());
-            }
-            written += count as u64;
-            if written > maximum {
-                bail!("Replay exceeds the decompressed size limit");
-            }
-            output.write_all(&buffer[..count])?;
+        let decoded = bunzip::decompress(&mapped, maximum, &mut output, &allowed);
+        if !allowed() {
+            return Err(InterruptedForGame.into());
+        }
+        if decoded?.is_none() {
+            decompress_sequentially(&source, maximum, &mut output, &allowed)?;
         }
         drop(output);
         let mut header = [0; 8];
@@ -548,7 +581,11 @@ impl AutoFetcher {
         })?;
         let urls = query_recent_urls()?;
         let mut queue = self.state.queue.clone();
-        for url in urls.iter().rev().filter(|url| needs_import(&self.state, url)) {
+        for url in urls
+            .iter()
+            .rev()
+            .filter(|url| needs_import(&self.state, url))
+        {
             if !queue.contains(url) {
                 queue.push(url.clone());
             }
@@ -840,8 +877,8 @@ fn install_helper() -> Result<()> {
     )
 }
 
-fn install_vrf() -> Result<()> {
-    let root = config::data_home().join("omarcs/vrf");
+pub fn install_vrf() -> Result<()> {
+    let root = vrf_root();
     fs::create_dir_all(&root)?;
     let required = ["Source2Viewer-CLI", "libSkiaSharp.so", "libspirv-cross.so"];
     if fs::read_to_string(root.join(".version"))

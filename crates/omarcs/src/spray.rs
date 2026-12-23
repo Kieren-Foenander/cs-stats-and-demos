@@ -428,6 +428,7 @@ mod tests {
             item_definition: Some(7),
             origin: [0.0, 0.0, 64.0],
             angles: [0.0, yaw, 0.0],
+            ..BulletFact::default()
         }
     }
 
@@ -472,6 +473,7 @@ mod tests {
             blinds: vec![],
             shots: vec![],
             bullets,
+            bullet_hits: vec![],
             ticks: TickObservations::from_samples(ticks, &[round()]),
             tick_rows: 0,
         }

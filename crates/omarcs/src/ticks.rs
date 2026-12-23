@@ -316,6 +316,15 @@ impl TickObservations {
         &self.weapons[usize::from(self.weapon[index])]
     }
 
+    /// Position of the held weapon in `weapon_names`.
+    pub fn weapon_index(&self, index: usize) -> usize {
+        usize::from(self.weapon[index])
+    }
+
+    pub fn weapon_names(&self) -> &[String] {
+        &self.weapons
+    }
+
     pub fn spotted_by(&self, index: usize) -> &[PlayerId] {
         let start = self.spotted_start[index] as usize;
         let end = self.spotted_start[index + 1] as usize;
