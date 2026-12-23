@@ -26,7 +26,7 @@ export function trends(picked) {
         ["Damage per round", "to enemies' health", (match) => average(rounds(match), (round) => round.me.damage), (value) => value.toFixed(0)],
         ["KAST", "of rounds with a kill, assist, survival or trade", (match) => share(rounds(match), (round) => round.me.kast), percent],
         ["Fights won", "of all your kills and deaths", (match) => share(fights(match), (fight) => fight.won), percent],
-        ["Rounds swung", "your kills less your deaths, in chance to win each round", (match) => average(rounds(match), (round) => round.impact), (value) => `${value < 0 ? "−" : "+"}${Math.abs(value * 100).toFixed(1)}%`],
+        ["Rounds gained", "your kills less your deaths, in chance to win each round", (match) => average(rounds(match), (round) => round.impact), (value) => `${value < 0 ? "−" : "+"}${Math.abs(value * 100).toFixed(1)}%`],
         ["Deaths traded", "of your deaths", (match) => share(deaths(match), (death) => death.traded), percent],
         ["Grenades thrown", "per round", (match) => average(rounds(match), (round) => round.me.threw.length), (value) => value.toFixed(1)],
       ].map((chart) => line(matches, ...chart)))),

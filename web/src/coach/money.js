@@ -31,7 +31,7 @@ export function money({ rounds }) {
     h("div", { class: "figures" },
       figure(counted(percent(rate(pistols, (round) => round.won)), "Pistol rounds", () => rows(pistols)), `of ${count(pistols.length)} pistol rounds won`),
       figure(dollars(mean(known, ({ me }) => me.equipment)), "worth of gear on you, per round"),
-      figure(h("span", {}, counted(count(lived.length), "Lost rounds you lived through", () => rows(lived)), ` of ${count(lost.length)}`), "lost rounds you lived through and kept your gear")),
+      figure([counted(count(lived.length), "Lost rounds you lived through", () => rows(lived)), ` of ${count(lost.length)}`], "lost rounds you lived through and kept your gear")),
     section("Rounds won by what both teams bought", "Judged by the average worth of what each player carried as the round began: a full buy is $3,500 or more, saving is less than $1,500.",
       h("div", { class: "scroll" }, h("table", { class: "facts grid" },
         h("thead", {}, h("tr", {}, h("th", { class: "left" }, "Your team"), ORDER.map((buy) => h("th", { class: "left" }, `They: ${BUYS[buy].toLowerCase()}`)))),

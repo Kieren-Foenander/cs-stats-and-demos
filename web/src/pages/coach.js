@@ -11,6 +11,8 @@ import { h, mapName, plural } from "../ui.js";
 
 const TABS = [["", "What to work on", focus], ["deaths", "Deaths", deaths], ["fights", "Fights", fights], ["grenades", "Grenades", grenades], ["money", "Money", money], ["maps", "Maps", maps], ["trends", "Over time", trends]];
 
+const reading = ({ ready, total, missing }) => `Reading your demos: ${ready} of ${total - Object.keys(missing).length} matches analysed so far`;
+
 /** The tab and filters live in the address, so going back keeps them. */
 export async function coachPage(tab = "", query = "") {
   const [, title, draw] = TABS.find(([name]) => name === (tab ?? "")) ?? TABS[0];
@@ -47,7 +49,7 @@ export async function coachPage(tab = "", query = "") {
     const gone = Object.values(progress.missing).filter((why) => why === "gone").length;
     const unreadable = Object.keys(progress.missing).length - gone;
     state.textContent = progress.working
-      ? `Reading your demos: ${progress.ready} of ${progress.total} matches analysed so far`
+      ? reading(progress)
       : [`${count(picked.rounds.length)} rounds in ${plural(picked.matches.length, "match").replace("matchs", "matches")}`, gone && `${gone} older demos are no longer on disk`, unreadable && `${unreadable} could not be read`].filter(Boolean).join(". ");
     content.replaceChildren(...(picked.rounds.length ? [draw(picked, filters, library)].flat(2).filter(Boolean) : [h("p", {}, progress.working ? "The first matches will show up here in a moment." : "No rounds with these filters.")]));
   }
@@ -56,7 +58,7 @@ export async function coachPage(tab = "", query = "") {
     library = await loadInsights().catch(() => library);
     // Redrawing under someone's pointer is worse than being a match behind.
     if (library.progress.ready !== before.ready && (before.ready < 5 || !library.progress.working)) render();
-    else if (library.progress.working) state.textContent = `Reading your demos: ${library.progress.ready} of ${library.progress.total} matches analysed so far`;
+    else if (library.progress.working) state.textContent = reading(library.progress);
     if (library.progress.working) timer = setTimeout(follow, 4000);
   }
 
