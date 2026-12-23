@@ -94,7 +94,7 @@ export class Finishes {
   async run({ name, shader, params }, size) {
     const program = this.program(shader, params);
     const [maps] = await Promise.all([
-      Promise.all(Object.entries(program.textures).map(async ([slot, { color, plain }]) => [slot, await this.input(params[slot], color, plain, size)])),
+      Promise.all(Object.entries(program.textures).map(async ([slot, about]) => [slot, await (about.layers ? this.stack(about, params, size) : this.input(params[slot], about, size))])),
       program.ready,
     ]);
     const color = COLORS.has(name);
@@ -106,15 +106,41 @@ export class Finishes {
     uniforms.stored.value = !color;
     for (const [slot, otherwise] of Object.entries(program.inputs)) uniforms[`p_${slot}`].value.fromArray([...[params[slot] ?? otherwise].flat().map(Number), 0, 0, 0]);
     for (const [slot, texture] of maps) uniforms[slot].value = texture;
-    const before = this.renderer.getRenderTarget();
-    this.renderer.setRenderTarget(target);
-    this.renderer.render(program.quad, this.camera);
-    this.renderer.setRenderTarget(before);
+    this.draw(program.quad, target);
+    for (const [, texture] of maps) texture.userData.stack?.dispose();
     target.texture.userData = { average: [0.5, 0.5, 0.5], target };
     return target.texture;
   }
 
-  async input(name, color, plain, size) {
+  draw(quad, target, layer) {
+    const before = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(target, layer);
+    this.renderer.render(quad, this.camera);
+    this.renderer.setRenderTarget(before);
+  }
+
+  /** Several textures as the layers of one. */
+  async stack({ layers, ...about }, params, size) {
+    const images = await Promise.all(layers.map((name) => this.input(params[name], about, size)));
+    const target = new THREE.WebGLArrayRenderTarget(size, size, images.length, {
+      colorSpace: about.color ? THREE.SRGBColorSpace : THREE.NoColorSpace, depthBuffer: false, generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
+    });
+    this.copy ??= new THREE.Mesh(QUAD, new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, uniforms: { image: { value: null } },
+      vertexShader: "in vec2 vTexCoord; out vec2 at; void main() { at = vTexCoord; gl_Position = vec4(vTexCoord * 2.0 - 1.0, 0.0, 1.0); }",
+      fragmentShader: "precision highp float; uniform sampler2D image; in vec2 at; out vec4 color; void main() { color = texture(image, at); }",
+    }));
+    this.copy.frustumCulled = false;
+    images.forEach((image, layer) => {
+      this.copy.material.uniforms.image.value = image;
+      this.draw(this.copy, target, layer);
+    });
+    target.texture.userData = { stack: target };
+    return target.texture;
+  }
+
+  async input(name, { color, plain }, size) {
     const texture = name && (await this.textures.get(name, { color, largest: size }).catch(() => null));
     if (texture) return texture;
     const single = new THREE.DataTexture(new Uint8Array(plain.map((value) => value * 255)), 1, 1);
@@ -128,5 +154,6 @@ export class Finishes {
       this.release(key);
     }
     for (const { quad } of this.programs.values()) quad.material.dispose();
+    this.copy?.material.dispose();
   }
 }

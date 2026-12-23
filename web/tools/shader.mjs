@@ -15,6 +15,9 @@ const FUNCTIONS = `sin cos tan frac floor ceil saturate clamp:3 lerp:3 dot4:2 do
   MatrixColorTint normalize_safe Remap01ScaleOffset radians degrees
   MatrixColorTint2:2 MatrixColorTint3:3 RemapVal:5 RemapValClamped:5`.split(/\s+/).map((entry) => entry.split(":")).map(([name, count = 1]) => [name, Number(count)]);
 const OPERATORS = { 0x0a: "||", 0x0b: "&&", 0x0d: "==", 0x0e: "!=", 0x0f: ">", 0x10: ">=", 0x11: "<", 0x12: "<=", 0x13: "+", 0x14: "-", 0x15: "*", 0x16: "/" };
+/** The browser reads at most 32 textures at once. When there are more, these come stacked, four to one. */
+const UNITS = 32;
+const STACKED = ["g_tDamage", "g_tGrime"];
 const LIBRARY = /* glsl */ `
 float saturate(float a) { return clamp(a, 0.0, 1.0); }
 vec2 saturate(vec2 a) { return clamp(a, 0.0, 1.0); }
@@ -23,6 +26,27 @@ vec4 saturate(vec4 a) { return clamp(a, 0.0, 1.0); }
 vec4 SrgbGammaToLinear(vec4 a) { return mix(a / 12.92, pow((a + 0.055) / 1.055, vec4(2.4)), step(vec4(0.04045), a)); }
 vec4 SrgbLinearToGamma(vec4 a) { return mix(a * 12.92, 1.055 * pow(a, vec4(1.0 / 2.4)) - 0.055, step(vec4(0.0031308), a)); }
 ${[2, 3, 4].flatMap((size) => ["float", "vec2", "vec3", "vec4"].map((type) => `vec${size} spread${size}(${type} a) { return vec${size}(a${type === "float" ? "" : ".x"}); }`)).join("\n")}
+/* Matrices are kept by row, the way the shaders multiply with them. */
+mat4 MatrixMultiply(mat4 a, mat4 b) { return b * a; }
+const vec3 LUMA = vec3(0.2125, 0.7154, 0.0721);
+/* These two are not in the compiled shaders: they run before them. Their sums were found by holding gloves against the game's own pictures of them. */
+/* A tint gives its hue to the brightness that was there. */
+mat4 MatrixColorTint2(vec4 tint, vec4 amount) {
+  if (tint.r == tint.g && tint.g == tint.b) return mat4(1.0);
+  vec3 hue = tint.rgb / dot(tint.rgb, LUMA);
+  mat4 tinted = mat4(vec4(LUMA * hue.r, 0.0), vec4(LUMA * hue.g, 0.0), vec4(LUMA * hue.b, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+  return tinted * amount.x + mat4(1.0) * (1.0 - amount.x);
+}
+/* Contrast around the average, brightness, which may be a little below nothing, then saturation. */
+mat4 MatrixColorCorrect2(vec4 change, vec4 average) {
+  vec3 grey = LUMA * (1.0 - change.y);
+  mat3 rows = mat3(grey, grey, grey) + mat3(change.y);
+  float brightness = max(0.0, (change.z + 0.4) / 1.4);
+  vec3 lift = average.rgb * (1.0 - change.x) * brightness;
+  float scale = change.x * brightness;
+  return mat4(vec4(rows[0] * scale, dot(rows[0], lift)), vec4(rows[1] * scale, dot(rows[1], lift)), vec4(rows[2] * scale, dot(rows[2], lift)), vec4(0.0, 0.0, 0.0, 1.0));
+}
+#define TextureAverageColor(image) textureLod(image, vec2(0.5), 99.0)
 vec4 addressU, addressV;
 vec2 address(vec2 uv) {
   vec2 mirrored = 1.0 - abs(mod(uv, 2.0) - 1.0), kept = clamp(uv, 0.0, 1.0);
@@ -30,6 +54,7 @@ vec2 address(vec2 uv) {
 }
 vec4 addressed(sampler2D image, vec2 uv) { return texture(image, address(uv)); }
 vec4 addressedGrad(sampler2D image, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(image, address(uv), dx, dy); }
+vec4 stackedGrad(float layer, sampler2DArray image, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(image, vec3(uv, layer), dx, dy); }
 `;
 
 export class Shader {
@@ -63,17 +88,19 @@ export class Shader {
     const setup = [];
     const input = (name) => {
       const variable = described.get(name) ?? variables.find(({ m_szName }) => m_szName === name) ?? this.other(stage, name);
+      // Only asked about, not a number: see TextureAverageColor.
+      if (/^g_t[A-Z]/.test(name)) return name;
       inputs[name] ??= variable?.m_flDefault ?? variable?.m_intDefault ?? [0, 0, 0, 0];
       return `p_${name}`;
     };
-    const compute = (name, bytes) => functions.push(`vec4 make_${name}() { ${this.expression(bytes, input)} }`) && `make_${name}()`;
-    const source = (name) => {
+    const compute = (name, bytes, type = "vec4") => functions.push(`${type} make_${name}() { ${this.expression(bytes, input)} }`) && `make_${name}()`;
+    const source = (name, type) => {
       const variable = described.get(name);
-      if ([COMPUTED, REMADE].includes(variable?.m_sourceType) && variable.m_pCompiledExpression?.length) return compute(name, variable.m_pCompiledExpression);
+      if ([COMPUTED, REMADE].includes(variable?.m_sourceType) && variable.m_pCompiledExpression?.length) return compute(name, variable.m_pCompiledExpression, /^mat/.exec(type) ? type : "vec4");
       return input(name);
     };
     for (const [type, name] of globals) {
-      const value = described.get(name)?.m_sourceType === VIEWPORT ? "vec4(0.0, 0.0, 1.0, 1.0)" : source(name);
+      const value = described.get(name)?.m_sourceType === VIEWPORT ? "vec4(0.0, 0.0, 1.0, 1.0)" : source(name, type);
       setup.push(`${name} = ${type === "bool" ? `${value}.x != 0.0` : `${type}(${value}${{ float: ".x", int: ".x", uint: ".x", vec2: ".xy", vec3: ".xyz", ivec2: ".xy", ivec3: ".xyz" }[type] ?? ""})`};`);
     }
     if (body.includes("addressed")) {
@@ -85,19 +112,24 @@ export class Shader {
     }
     // Textures for values keep what the game stores: its shaders undo the gamma its textures add.
     const ending = stage === "ps" ? "  if (stored) output_0.rgb = SrgbLinearToGamma(output_0).rgb;\n}\n" : "}\n";
+    const stacks = textures.length > UNITS ? STACKED : [];
+    const stackOf = (name) => stacks.find((stack) => name.startsWith(stack));
+    const single = textures.filter((name) => !stackOf(name));
     const text = [
-      "precision highp float;", "precision highp int;", "precision highp sampler2D;",
-      ...textures.map((name) => `uniform sampler2D ${name};`),
+      "precision highp float;", "precision highp int;", "precision highp sampler2D;", "precision highp sampler2DArray;",
+      ...single.map((name) => `uniform sampler2D ${name};`), ...stacks.map((name) => `uniform sampler2DArray ${name};`),
       ...Object.keys(inputs).map((name) => `uniform vec4 p_${name};`),
       ...varyings, ...globals.map(([type, name]) => `${type} ${name};`), stage === "ps" ? "uniform bool stored;" : "",
-      LIBRARY, ...functions, body.replace("void main()\n{", `void main()\n{\n${setup.join("\n")}`).replace(/}\s*$/, ending),
+      LIBRARY, ...functions, stacks.reduce((text, name) => text.replace(new RegExp(`textureGrad\\(${name}(\\d)`, "g"), (_, number) => `stackedGrad(${number - 1}.0, ${name}`), body).replace("void main()\n{", `void main()\n{\n${setup.join("\n")}`).replace(/}\s*$/, ending),
     ].join("\n");
     return {
       text, inputs,
-      textures: Object.fromEntries(textures.map((name) => {
+      textures: Object.fromEntries([...single, ...stacks].map((stack) => {
+        const layers = stacks.includes(stack) ? textures.filter((name) => stackOf(name) === stack) : undefined;
+        const name = layers?.[0] ?? stack;
         const { m_nTypeSpecificBits = 0, m_nChannelInfoIndex = [-1] } = described.get(name) ?? {};
         const [plain] = channels[m_nChannelInfoIndex[0]]?.m_nInputTextures ?? [];
-        return [name, { color: Boolean(m_nTypeSpecificBits & 1), plain: variables[plain]?.m_flDefault ?? [1, 1, 1, 1] }];
+        return [stack, { layers, color: Boolean(m_nTypeSpecificBits & 1), plain: variables[plain]?.m_flDefault ?? [1, 1, 1, 1] }];
       })),
     };
   }
@@ -177,7 +209,7 @@ function read(text, stage) {
   const textures = [];
   const varyings = [];
   const uniforms = /(?:struct _\d+|cbuffer _Globals_[^{]*)\s*\{([^}]*)\}/.exec(text)?.[1] ?? "";
-  for (const [, type, name] of uniforms.matchAll(/^\s*(\w+) (?:_Globals_\w*?_(?=g_|[a-z]))?(\w+)/gm)) globals.push([TYPES[type] ?? type, name]);
+  for (const [, type, name] of uniforms.matchAll(/^\s*(\w+) (?:_Globals_\w*?_(?=g_|[a-z]))?(\w+)/gm)) if (!/^_m\d/.test(name)) globals.push([TYPES[type] ?? type, name]);
   for (const [, name] of text.matchAll(/(?:uniform texture2D|Texture2D<\w+>) (\w+)/g)) textures.push(name);
   const main = Math.max(text.indexOf("void main()"), text.indexOf("void MainPs_inner()"), text.indexOf("void MainVs_inner()"));
   // Numbers that go between the two programs, by their place.
@@ -200,9 +232,17 @@ function read(text, stage) {
     .replace(/\b[a-z]\w*\b/gi, (word) => (Object.hasOwn(WORDS, word) ? WORDS[word] : word));
   const passed = (name) => name.replace(stage === "vs" ? /\boutput_/g : /\binput_/g, "passed_");
   return {
-    body: passed(`${loose.join("\n")}\n${text.includes("cbuffer") ? spread(body) : body}`), globals, textures,
+    body: passed(`${loose.join("\n")}\n${flat(text.includes("cbuffer") ? spread(body) : body)}`), globals, textures,
     varyings: varyings.map(([way, type, name]) => `${stage === "ps" && way === "out" ? `layout(location = ${name.split("_")[1]}) ` : ""}${way} ${type} ${passed(name)};`),
   };
+}
+
+/** WebGL has no lists of lists. */
+function flat(body) {
+  for (const [, name, outer, inner] of body.matchAll(/^\s*\w+ (\w+)\[(\d+)\]\[(\d+)\];/gm)) {
+    body = body.replace(`${name}[${outer}][${inner}];`, `${name}[${outer * inner}];`).replace(new RegExp(`\\b${name}\\[(\\w+)\\]\\[(\\w+)\\]`, "g"), `${name}[$1 * ${inner} + $2]`);
+  }
+  return body;
 }
 
 /** HLSL can spread one number over a vector, `a.xxx`; GLSL needs a function. */
