@@ -132,13 +132,6 @@ class Painter {
     return batch;
   }
 
-  /** Puts a batch made elsewhere with those of a scene. */
-  keep(batch, scene) {
-    if (!this.pools.has(scene)) this.pools.set(scene, { used: 0, batches: [] });
-    this.pools.get(scene).batches.push(batch);
-    scene.add(batch.mesh);
-  }
-
   /** What the shader needs to know that follows the running system. */
   tell(uniforms, system, look) {
     const { inputs, layers, rows, fixed } = this, { asked, offset } = system.random;
@@ -266,34 +259,45 @@ export class Cards {
     this.eye = { value: new THREE.Vector3() };
     const shared = { tDepth: this.depth, uClip: this.clip, uAhead: this.ahead, uEye: this.eye };
     this.marks = new Marks(game.textures, book.decals, shared);
-    this.lights = new Lights(shared);
+    this.picture = { value: null };
+    this.lights = new Lights(game, { ...shared, tPicture: this.picture });
   }
 
-  /** Fetches what these systems and their children are drawn with, and has the graphics card ready the shaders. */
-  async prepare(names, target) {
-    const { systems } = this.library, wanted = new Set(names);
-    for (const name of wanted) for (const { m_ChildRef } of systems[name]?.m_Children ?? []) wanted.add(m_ChildRef);
-    const painters = [...wanted].flatMap((name) => drawn(systems[name])).map((def) => this.painter(def));
-    for (const name of [...wanted].flatMap((name) => projected(systems[name])).map(materialOf)) this.marks.prepare(name);
-    await Promise.allSettled(painters.map((painter) => painter.ready));
-    const fresh = painters.filter((painter) => painter.loaded && !painter.compiled);
-    if (!fresh.length) return;
-    const { renderer } = this.game, camera = new THREE.PerspectiveCamera(), scenes = [new THREE.Scene(), new THREE.Scene()], batches = [];
-    for (const painter of fresh) {
-      painter.compiled = true;
-      batches.push(new Batch(painter, scenes[Number(painter.glows)]));
-      batches.at(-1).numbers(1);
+  /**
+   * Has everything there is ready before any of it is needed: fetches the pictures, has the graphics card make the
+   * shaders, and draws each thing once, too small to see. What is left for later would hold up the picture it first shows
+   * in. The pictures need not wait for `map`.
+   */
+  prepare(target, map) {
+    return (this.prepared ??= this.rehearse(target, map));
+  }
+
+  async rehearse(target, map) {
+    const { renderer } = this.game, { scene, glow } = this.passes.world, camera = new THREE.PerspectiveCamera(), names = Object.keys(this.book.decals);
+    const painters = Object.values(this.library.systems).flatMap(drawn).map((def) => this.painter(def));
+    await Promise.allSettled([...painters.map((painter) => painter.ready), ...names.map((name) => this.marks.prepare(name))]);
+    await map;
+    this.lay([], {});
+    const pass = this.passes.world;
+    for (const painter of painters.filter(({ loaded }) => loaded)) {
+      const batch = painter.batch(painter.glows ? glow : scene);
+      batch.numbers(1);
+      batch.show(1, 0);
+      pass[painter.glows ? "glows" : "cards"]++;
     }
+    for (const name of names) this.marks.add(name, { at: [0, 0, 0], normal: [0, 0, 1], up: [1, 0, 0], size: [0, 0, 0] });
+    this.lights.lamp().uniforms.uReach.value = 0;
     // What a shader has to put out depends on where it draws to.
-    const waits = [target, this.bloom.source].map((to, at) => {
+    const shaders = [[scene, target], [this.marks.scene, target], [this.lights.scene, target], [glow, this.bloom.source]].map(([each, to]) => {
       renderer.setRenderTarget(to);
-      return renderer.compileAsync(scenes[at], camera);
+      return renderer.compileAsync(each, camera);
     });
     renderer.setRenderTarget(null);
-    await Promise.all(waits);
-    // The first ones of the world, so that the shaders stay.
-    const { scene, glow } = this.passes.world;
-    for (const batch of batches) batch.painter.keep(batch, batch.painter.glows ? glow : scene);
+    await Promise.all(shaders);
+    this.render(renderer, "world", camera, target);
+    this.bloom.render(renderer);
+    renderer.setRenderTarget(null);
+    this.lay([], {});
   }
 
   painter(def) {
@@ -318,7 +322,7 @@ export class Cards {
       }
     }
     for (const pass of Object.values(this.passes)) pass.cards = pass.glows = 0;
-    const views = { world: view(cameras.world), held: cameras.held && view(cameras.held) };
+    const views = { world: cameras.world && view(cameras.world), held: cameras.held && view(cameras.held) };
     const far = ({ at }) => Math.hypot(...at.map((value, k) => value - views.world.eye[k]));
     let order = 0;
     for (const show of shows.map((each) => ({ ...each, far: far(each) })).sort((a, b) => b.far - a.far)) {
@@ -362,6 +366,7 @@ export class Cards {
     const marked = name === "world" && (this.marks.any || this.lights.count > 0);
     if (!cards && !glows && !marked) return;
     this.depth.value = target.depthTexture;
+    this.picture.value = target.texture;
     this.clip.value.set(camera.near, camera.far);
     const way = camera.getWorldDirection(new THREE.Vector3());
     this.ahead.value.set(way.z, way.x, way.y);

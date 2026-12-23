@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { FAR } from "./looks.js";
 import { CASTERS } from "./scene.js";
+import { GETTING } from "./turns.js";
 
 const TICKS = 64;
 /** Metres around the middle of the longest gun that hold all of it. */
@@ -20,7 +21,7 @@ class Prop {
     this.body = new THREE.Group();
     this.sphere = new THREE.Sphere(new THREE.Vector3(), REACH);
     /** Settles once it can be shown. */
-    this.ready = looks.weapon(gun, this.point, { casts: true, size: FAR }).then(({ root, materials }) => {
+    this.ready = Promise.resolve(looks.turns.next(GETTING)).then(() => looks.weapon(gun, this.point, { casts: true, size: FAR })).then(({ root, materials }) => {
       if (this.gone) return looks.free(materials);
       this.materials = materials;
       this.meshes = [];

@@ -79,7 +79,7 @@ void main() {
 }`;
 
 /** Light from the probes around `vPosition`, for what has no baked light. */
-const PROBES = /* glsl */ `
+export const PROBES = /* glsl */ `
 vec3 ProbeCoordinates() {
   vec3 d = vPosition - uProbeOrigin.xyz;
   float c = cos(uProbeOrigin.w), s = sin(uProbeOrigin.w);

@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { FAR, load } from "./looks.js";
 import { CASTERS } from "./scene.js";
 import { INCH } from "./surface.js";
+import { GETTING } from "./turns.js";
 
 const TICKS = 64;
 
@@ -45,10 +46,12 @@ class Puppet {
       this.root = root;
       this.materials.push(...materials);
       this.hand = root.getObjectByName("wpn");
+      this.bones = new Set();
+      root.traverse(({ name }) => this.bones.add(name));
       this.upper = new Set();
       for (const top of ["spine_1", "wpnPivot"]) root.getObjectByName(top)?.traverse(({ name }) => this.upper.add(name));
       this.mixer = new THREE.AnimationMixer(root);
-      for (const { name, duration, tracks } of clips) this.clips.set(name, new THREE.AnimationClip(name, duration, tracks.filter((track) => root.getObjectByName(track.name.split(".")[0]))));
+      for (const { name, duration, tracks } of clips) this.clips.set(name, new THREE.AnimationClip(name, duration, tracks.filter((track) => this.bones.has(track.name.split(".")[0]))));
     });
   }
 
@@ -59,7 +62,9 @@ class Puppet {
     const slot = { group: new THREE.Group(), clips: {} };
     this.held.set(gun, slot);
     slot.group.visible = false;
-    slot.ready = Promise.all([this.looks.weapon(gun, this.point, this), load(`hold-${gun.model}`)]).then(([{ root, materials }, hold]) => {
+    // A round brings about a hundred of these, which would hold up the picture all at once.
+    const turn = Promise.resolve(this.looks.turns.next(GETTING));
+    slot.ready = turn.then(() => Promise.all([this.looks.weapon(gun, this.point, this), load(`hold-${gun.model}`)])).then(([{ root, materials }, hold]) => {
       // Dropped again while it was loading.
       if (this.held.get(gun) !== slot) return this.looks.free(materials);
       const name = (slot.name = `gun${++guns}`);
@@ -92,7 +97,7 @@ class Puppet {
       if (slot.clips[kind]) continue;
       const tracks = clip.tracks.flatMap((track) => {
         const [bone, property] = track.name.split(".");
-        const target = own.get(bone) ?? (this.root.getObjectByName(bone) && (!upper || this.upper.has(bone)) ? bone : null);
+        const target = own.get(bone) ?? (this.bones.has(bone) && (!upper || this.upper.has(bone)) ? bone : null);
         if (!target || bone === "weapon") return [];
         const copy = track.clone();
         copy.name = `${target}.${property}`;
