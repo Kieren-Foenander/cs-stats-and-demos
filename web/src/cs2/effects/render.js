@@ -5,6 +5,7 @@ import { surroundings } from "../volumes.js";
 import { Bloom } from "./bloom.js";
 import { FRAGMENT, MOST_LAYERS, ROPE, SPRITE, TRAIL, VERTEX } from "./cards.js";
 import { number, unit, vector } from "./inputs.js";
+import { Lights, isLight } from "./lights.js";
 import { KINDS, Look, STRIDE } from "./look.js";
 import { Marks, materialOf } from "./marks.js";
 import { Sheets, gradient } from "./sheets.js";
@@ -263,7 +264,9 @@ export class Cards {
     for (const { scene, glow } of Object.values(this.passes)) scene.matrixWorldAutoUpdate = glow.matrixWorldAutoUpdate = false;
     this.bloom = new Bloom();
     this.eye = { value: new THREE.Vector3() };
-    this.marks = new Marks(game.textures, book.decals, { tDepth: this.depth, uClip: this.clip, uAhead: this.ahead, uEye: this.eye });
+    const shared = { tDepth: this.depth, uClip: this.clip, uAhead: this.ahead, uEye: this.eye };
+    this.marks = new Marks(game.textures, book.decals, shared);
+    this.lights = new Lights(shared);
   }
 
   /** Fetches what these systems and their children are drawn with, and has the graphics card ready the shaders. */
@@ -300,12 +303,13 @@ export class Cards {
   }
 
   /**
-   * Lays out the cards of `shows` = [{system, share, at, held, veil}] for this picture; smokes cannot cover the glow,
-   * so `veil` says how much of it gets through them. `cameras` are the ones the world
+   * Lays out the cards of `shows` = [{system, share, at, held, veil, bare}] for this picture; smokes cannot cover the
+   * glow, so `veil` says how much of it gets through them. Of a `bare` one only the marks are there. `cameras` are the ones the world
    * and what is held are seen through, `marks` = [[material, mark]] what else is on the walls.
    */
   lay(shows, cameras, marks = []) {
     this.marks.clear();
+    this.lights.clear();
     for (const [name, mark] of marks) this.marks.add(name, mark);
     for (const { pools } of this.painters.values()) {
       for (const pool of pools.values()) {
@@ -323,13 +327,15 @@ export class Cards {
     }
   }
 
-  layOne(system, { share, at, veil }, pass, seen, order) {
+  layOne(system, { share, at, veil, bare }, pass, seen, order) {
     if (!system.count) return order;
     system.looks ??= drawn(system.def).map((def) => {
       const painter = this.painter(def);
       return { painter, look: new Look(def, system, painter.rows[0]) };
     });
     for (const def of projected(system.def)) this.marks.project(system, def);
+    for (const def of (system.def.m_Renderers ?? []).filter(isLight)) this.lights.shine(system, def);
+    if (bare) return order;
     for (const { painter, look } of system.looks) {
       if (!painter.loaded) continue;
       let batch = null;
@@ -353,7 +359,7 @@ export class Cards {
   /** Draws one pass over `target`; its glow goes into a picture of its own. */
   render(renderer, name, camera, target) {
     const { scene, glow, cards, glows } = this.passes[name];
-    const marked = name === "world" && this.marks.any;
+    const marked = name === "world" && (this.marks.any || this.lights.count > 0);
     if (!cards && !glows && !marked) return;
     this.depth.value = target.depthTexture;
     this.clip.value.set(camera.near, camera.far);
@@ -364,6 +370,7 @@ export class Cards {
       this.eye.value.set(z, x, y).divideScalar(INCH);
       renderer.setRenderTarget(target);
       this.marks.render(renderer, camera);
+      this.lights.render(renderer, camera);
     }
     if (glows) this.bloom.add(renderer, glow, camera, target);
     renderer.setRenderTarget(target);
@@ -375,6 +382,7 @@ export class Cards {
     this.sheets.dispose();
     this.bloom.dispose();
     this.marks.dispose();
+    this.lights.dispose();
   }
 }
 

@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { DISC, Fire } from "./cs2/effects/fire.js";
 import { RATE, System } from "./cs2/effects/system.js";
-import { frame, spin } from "./cs2/effects/vectors.js";
+import { angles, frame, spin } from "./cs2/effects/vectors.js";
 import { valueAt } from "./round.js";
 
 /** Milliseconds a picture may spend on moving particles; after a jump they catch up over the next few. */
@@ -17,9 +17,11 @@ const BLEEDS = [[60, "high"], [25, "med"], [0, "low"]], SPLASH = 172, HEAD = 1;
 const MODELS = { m4a1: "m4a4", glock: "glock18" };
 /** How far a shot into the open goes, and where a gun is from the eyes when nobody sees it: ahead, right, down. */
 const FAR = 8192, HELD = [30, 6, 7];
+/** Where the bomb's lamp is on its model: the attachment "led". */
+const LAMP = [0, 0.16, 0.87];
 const INCH = 0.0254;
 
-/** One effect of a round: a particle system that starts at a tick. */
+/** One effect of a round: a particle system that starts at a tick. `seat` is who would have it in their face. */
 class Show {
   constructor(library, plan) {
     Object.assign(this, { library, plan, steps: 0, system: null, share: 1 });
@@ -70,7 +72,7 @@ export class RoundEffects {
   set(round) {
     this.clear();
     const { grenades, fires } = round.detail;
-    const plans = [...fires.flatMap((fire) => this.burn(fire, grenades)), ...grenades.flatMap((grenade) => this.burst(grenade, fires)), ...this.shoot(round), ...this.bleed(round), ...this.explode(round)];
+    const plans = [...fires.flatMap((fire) => this.burn(fire, grenades)), ...grenades.flatMap((grenade) => this.burst(grenade, fires)), ...this.shoot(round), ...this.bleed(round), ...this.tick(round), ...this.explode(round)];
     this.marks = this.strike(round);
     // Pictures and shaders of what is coming up arrive before it does, most of the time.
     this.ready = this.cards.prepare(plans.map(({ name }) => name), this.game.finish.target);
@@ -126,6 +128,18 @@ export class RoundEffects {
     return [{ name: `${FIRE}explosion_${kind === "molotov" ? "molotov" : "incend"}_air.vpcf`, from: popped, length: 4, at, reach: 400, start }];
   }
 
+  /** The lamp of the planted bomb, which blinks faster the less time is left. */
+  tick({ about, detail }) {
+    const bomb = detail.bombs.at(-1);
+    if (!bomb) return [];
+    const over = about.bomb.find(({ moment }) => moment === "exploded" || moment === "defused")?.tick ?? Infinity, all = bomb.seconds * RATE, blinks = [];
+    const { forward, left, up } = angles(bomb.angles), at = bomb.at.map((value, k) => value + forward[k] * LAMP[0] + left[k] * LAMP[1] + up[k] * LAMP[2]);
+    for (let from = bomb.from + RATE; from < Math.min(over, bomb.to, bomb.from + all); from += RATE * Math.max(0.15, 0.1 + 0.9 * (1 - (from - bomb.from) / all))) {
+      blinks.push({ name: `${BLAST}c4_timer_light.vpcf`, from: Math.round(from), length: 0.5, at, reach: 130, start: (system) => put(system, 0, at) });
+    }
+    return blinks;
+  }
+
   /** The planted bomb going off. */
   explode({ about, detail }) {
     const from = about.bomb.find(({ moment }) => moment === "exploded")?.tick, at = detail.bombs.at(-1)?.at;
@@ -141,7 +155,7 @@ export class RoundEffects {
       const helmet = part === HEAD && valueAt(detail.players[victim]?.helmet, from - 1);
       const eye = shooters.get(`${from} ${shooter}`) ?? at.map((value, k) => value - way[k] * 500);
       return {
-        name: helmet ? `${IMPACT}impact_helmet_headshot.vpcf` : `${BLOOD}${BLEEDS.find(([least]) => damage >= least)[1]}.vpcf`, from, length: helmet ? 2 : 20.5, at, reach: 200,
+        name: helmet ? `${IMPACT}impact_helmet_headshot.vpcf` : `${BLOOD}${BLEEDS.find(([least]) => damage >= least)[1]}.vpcf`, from, length: helmet ? 2 : 20.5, at, reach: 200, seat,
         start: (system) => {
           system.collide = feet && floor(feet[2]);
           // Away from the shooter, back to them, and where they stand.
@@ -248,7 +262,7 @@ export class RoundEffects {
       this.settled = show.to(tick - plan.from, until, now) && this.settled;
       this.ball.center.copy(place(plan.at));
       this.ball.radius = plan.reach * INCH;
-      if (plan.held || this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at, held: plan.held, veil: plan.held ? 1 : (this.game.smokes?.through(now.eye.position, plan.at) ?? 1) });
+      if (plan.held || this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at, held: plan.held, bare: viewpoint !== null && plan.seat === viewpoint, veil: plan.held ? 1 : (this.game.smokes?.through(now.eye.position, plan.at) ?? 1) });
     }
     this.cards.lay(shows, { world: camera, held: hands?.camera }, this.marks.filter(({ from }) => from <= tick).map(({ material, mark }) => [material, mark]));
     return this.settled;
