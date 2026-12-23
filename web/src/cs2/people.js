@@ -206,6 +206,15 @@ export class Actor {
     return (this.sides[side] ??= this.dress(side));
   }
 
+  /** Lets go of bodies on other sides than these. */
+  keep(sides) {
+    for (const [side, puppet] of Object.entries(this.sides)) {
+      if (sides.includes(side)) continue;
+      delete this.sides[side];
+      puppet.dispose();
+    }
+  }
+
   dress(side) {
     const puppet = new Puppet(this.looks, { side, look: this.look, size: FAR });
     puppet.ready = puppet.ready.then(() => {
@@ -297,7 +306,7 @@ export class Actor {
   }
 
   dispose() {
-    for (const puppet of Object.values(this.sides)) puppet.dispose();
+    this.keep([]);
   }
 }
 
@@ -344,6 +353,16 @@ export class Hands {
     const key = `${player} ${side}`;
     if (!this.owners.has(key)) this.owners.set(key, new Puppet(this.looks, { side, look, size, inside: true }));
     return this.owners.get(key);
+  }
+
+  /** Lets go of a player's arms on other sides than these. */
+  keep(sides, player) {
+    for (const [key, puppet] of this.owners) {
+      const [owner, side] = key.split(" ");
+      if (Number(owner) !== player || sides.includes(side)) continue;
+      this.owners.delete(key);
+      puppet.dispose();
+    }
   }
 
   /** Where someone has their gun on screen, as their settings say. */

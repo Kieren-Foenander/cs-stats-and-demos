@@ -154,7 +154,11 @@ export class Stage {
 
   /** Gets everything people wear and hold in the loaded ticks. */
   prepare() {
-    const bodies = this.actors.flatMap((actor) => Object.entries(this.gunsOf(actor.player)).map(([side, guns]) => actor.body(Number(side)).carry(guns)));
+    const bodies = this.actors.flatMap((actor) => {
+      const carried = this.gunsOf(actor.player);
+      for (const people of [actor, this.hands]) people.keep(Object.keys(carried), actor.player);
+      return Object.entries(carried).map(([side, guns]) => actor.body(Number(side)).carry(guns));
+    });
     const arms = this.watched.flatMap((player) => this.armsOf(player, CLOSE).map(([arms, guns]) => arms.carry(guns)));
     return Promise.all([...bodies, ...arms]);
   }

@@ -10,7 +10,7 @@ const DIGITS = 6;
 const PATCHING = 2;
 
 /** Adds stickers to `root`, over the `meshes` of the gun and by its `places` for them. */
-export async function addStickers({ game, textures, turns }, root, meshes, places, stickers) {
+export async function addStickers(looks, root, meshes, places, stickers) {
   const kits = await readStickers();
   return (await Promise.all(stickers.map(async ({ place, kit, wear, offset, rotation }) => {
     if (!places?.[place] || !kits?.kits[kit]) return [];
@@ -21,9 +21,9 @@ export async function addStickers({ game, textures, turns }, root, meshes, place
     const turn = [c, -s, s, c];
     const move = [0.5 - c * x + s * y, 0.5 - s * x - c * y];
     const params = { ...kits.usual, ...kits.kits[kit], g_flSticker0Wear: wear };
-    const material = game.modelMaterial({ name: "sticker", shader: "csgo_weapon_sticker", params, textures: params, turn, move }, { textures });
+    const material = looks.furnish({ name: "sticker", shader: "csgo_weapon_sticker", params, textures: params, turn, move });
     await material.userData.ready;
-    await turns.next(PATCHING);
+    await looks.turns.next(PATCHING);
     for (const mesh of meshes) {
       const geometry = patch(mesh.geometry, turn, move);
       if (!geometry) continue;
@@ -62,7 +62,7 @@ export function attach(root, part, { bone, at, turn }) {
 }
 
 /** Writes a name on its plate. */
-export function addName({ game, textures }, plate, name) {
+export function addName(looks, plate, name) {
   const box = new THREE.Box3().setFromObject(plate, true);
   const [height, width] = [box.max.y - box.min.y, box.max.z - box.min.z];
   const canvas = document.createElement("canvas");
@@ -77,7 +77,7 @@ export function addName({ game, textures }, plate, name) {
   pen.fillText(name, canvas.width / 2, canvas.height * 0.4, canvas.width * 0.9);
   const ink = new THREE.CanvasTexture(canvas);
   Object.assign(ink, { flipY: false, colorSpace: THREE.SRGBColorSpace, anisotropy: 8, userData: { average: [0, 0, 0] } });
-  const material = game.modelMaterial({ name: "name", shader: "csgo_weapon", params: { F_TRANSLUCENT: 1, F_OVERLAY: 1, g_flMetalness: 0 }, textures: { g_tColor: ink } }, { textures });
+  const material = looks.furnish({ name: "name", shader: "csgo_weapon", params: { F_TRANSLUCENT: 1, F_OVERLAY: 1, g_flMetalness: 0 }, textures: { g_tColor: ink } });
   const sheet = new THREE.PlaneGeometry(width, height).rotateY(Math.PI / 2);
   material.addEventListener("dispose", () => {
     ink.dispose();

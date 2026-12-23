@@ -123,11 +123,18 @@ export class Looks {
       params: { ...vmat.IntParams, ...vmat.FloatParams, ...vmat.VectorParams }, textures: vmat.TextureParams ?? {},
     };
     const source = paint ? await this.finishes.paint(plain, paint, size) : plain;
-    const textures = { get: (name, options) => this.textures.get(name, { largest: size, ...options }) };
-    const material = this.game.modelMaterial(source, { textures });
+    const material = this.furnish(source, { largest: size });
     material.userData.finish = source.key;
     if (!casts) material.uniforms.uCastOn = { value: 0 };
     await material.userData.ready;
+    return material;
+  }
+
+  /** A material by its description, which has its textures for as long as it lasts. */
+  furnish(source, usual) {
+    const { get, back } = this.textures.lend();
+    const material = this.game.modelMaterial(source, { textures: { get: (name, options) => get(name, { ...usual, ...options }) } });
+    material.addEventListener("dispose", back);
     return material;
   }
 

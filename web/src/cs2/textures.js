@@ -18,6 +18,8 @@ const FORMATS = {
   33: { pixel: 1, exact: true },
 };
 
+/** Milliseconds that things nothing shows are kept, because the next round shows much of the same. */
+export const KEPT = 8000;
 /** What a graphics card takes in about a millisecond. */
 const BYTES = 1.3e6;
 
@@ -29,6 +31,7 @@ export class Textures {
     this.turns = turns;
     this.gl = renderer.getContext();
     this.cache = new Map();
+    this.lent = new Map();
     this.waiting = [];
     this.active = 0;
     const need = (name) => {
@@ -45,9 +48,32 @@ export class Textures {
 
   /** One texture. `color` ones are stored gamma encoded. */
   get(name, { color = false, largest = 2048, clamp = false, repeat = false } = {}) {
-    const key = [name, color, clamp, largest].join();
+    const key = keyOf(name, { color, largest, clamp });
     if (!this.cache.has(key)) this.cache.set(key, this.load(name, { color, largest, clamp, repeat }));
     return this.cache.get(key);
+  }
+
+  /** For someone who gives all they `get` this way `back`. What nobody has any more goes. */
+  lend() {
+    const keys = [];
+    return {
+      get: (name, options) => {
+        const key = keyOf(name, options);
+        keys.push(key);
+        this.lent.set(key, (this.lent.get(key) ?? 0) + 1);
+        return this.get(name, options);
+      },
+      back: () => setTimeout(() => keys.forEach((key) => this.settle(key)), KEPT),
+    };
+  }
+
+  settle(key) {
+    const others = this.lent.get(key) - 1;
+    this.lent.set(key, others);
+    if (others) return;
+    const loading = this.cache.get(key);
+    this.cache.delete(key);
+    loading?.then((texture) => this.remove(texture), () => {});
   }
 
   /** One of the caller's own, to `remove` after use. */
@@ -163,6 +189,8 @@ export class Textures {
     }
   }
 }
+
+const keyOf = (name, { color = false, largest = 2048, clamp = false } = {}) => [name, color, clamp, largest].join();
 
 function parse(buffer) {
   const view = new DataView(buffer);

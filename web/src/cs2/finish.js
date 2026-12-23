@@ -2,7 +2,7 @@
 // into textures that the ordinary materials then use.
 import * as THREE from "three";
 import { compose, variantOf } from "./composite.js";
-import { Textures } from "./textures.js";
+import { KEPT, Textures } from "./textures.js";
 
 const QUAD = new THREE.BufferGeometry();
 QUAD.setIndex([0, 1, 2, 2, 1, 3]);
@@ -16,8 +16,6 @@ const STRIP = 2 ** 19;
 const PAINTING = 6;
 /** How many are painted side by side; what goes into them takes far more memory than they do. */
 const LANES = 3;
-/** Milliseconds that paint nothing shows is kept. */
-const KEPT = 8000;
 
 export class Finishes {
   /** `book` is what the export made of the game's recipes: looks.json. */
@@ -50,7 +48,7 @@ export class Finishes {
     return { ...(await entry.work), key };
   }
 
-  /** Paint stays a moment longer, because the next round shows much of the same. */
+  /** Paint stays a moment longer. */
   release(key) {
     const entry = this.painted.get(key);
     if (!entry || --entry.users) return;
