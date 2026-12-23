@@ -39,7 +39,7 @@ in vec4 aColor, aSheet;
 in vec3 aFacing;
 
 uniform float uDepthBias, uAnimationRate;
-uniform bool uSizeClampAndFade, uViewAngleFade, uAnyLayerHasSheet, uAlphaReference, uAnimateInFps, uCropFrames;
+uniform bool uGammaColors, uSizeClampAndFade, uViewAngleFade, uAnyLayerHasSheet, uAlphaReference, uAnimateInFps, uCropFrames;
 uniform vec4 uSizeBounds;
 uniform vec2 uViewAngleFadeDots, uFrameZoom, uMotionSheet;
 uniform vec4 uPlacing[LAYERS];
@@ -250,7 +250,7 @@ void main() {
     vec3 center = aCenter - aAxisU * aTurned.w;
     float radius = aTurned.w;
   #endif
-  color.rgb = mix(color.rgb / 12.92, pow((color.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, color.rgb));
+  if (uGammaColors) color.rgb = mix(color.rgb / 12.92, pow((color.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, color.rgb));
 
   /* A trail's ends differ in width; this keeps its picture straight. */
   vWeight = 1.0;
