@@ -153,12 +153,41 @@ impl Mesh {
     }
 
     pub fn closest_hit(&self, origin: [f32; 3], direction: [f32; 3], max_t: f32) -> Option<f32> {
+        self.closest_surface(origin, direction, max_t)
+            .map(|(distance, _)| distance)
+    }
+
+    /// The closest hit and which way the surface there faces, on the side the ray comes from.
+    pub fn closest_surface(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_t: f32,
+    ) -> Option<(f32, [f32; 3])> {
+        let (distance, index) = self.closest_triangle(origin, direction, max_t)?;
+        let Triangle { a, b, c } = self.triangles[index as usize];
+        let normal = cross(sub(b, a), sub(c, a));
+        let toward = if dot(normal, direction) > 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let size = toward / length(normal).max(f32::MIN_POSITIVE);
+        Some((distance, normal.map(|value| value * size)))
+    }
+
+    fn closest_triangle(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_t: f32,
+    ) -> Option<(f32, u32)> {
         let root = self.root?;
         let mut stack = vec![root];
         let mut closest = None;
         while let Some(index) = stack.pop() {
             let node = self.nodes[index as usize];
-            let limit = closest.unwrap_or(max_t);
+            let limit = closest.map_or(max_t, |(distance, _)| distance);
             if !ray_hits_aabb(origin, direction, node.bounds, limit) {
                 continue;
             }
@@ -166,7 +195,7 @@ impl Mesh {
                 if let Some(distance) =
                     triangle_hit(origin, direction, self.triangles[node.left as usize], limit)
                 {
-                    closest = Some(distance);
+                    closest = Some((distance, node.left));
                 }
             } else {
                 stack.push(node.left);
@@ -637,6 +666,19 @@ mod tests {
             target_origin: target,
             target_duck: 0.0,
         }
+    }
+
+    #[test]
+    fn surfaces_face_whoever_looks_at_them() {
+        let wall = Mesh::axis_aligned_box([1.0, 4.0, 100.0], [5.0, 0.0, 64.0]);
+        let (distance, normal) = wall
+            .closest_surface([0.0, 0.0, 64.0], [1.0, 0.0, 0.0], 100.0)
+            .unwrap();
+        assert!((distance - 4.5).abs() < 1e-3 && normal[0] < -0.99);
+        let (_, normal) = wall
+            .closest_surface([20.0, 0.0, 64.0], [-1.0, 0.0, 0.0], 100.0)
+            .unwrap();
+        assert!(normal[0] > 0.99);
     }
 
     #[test]
