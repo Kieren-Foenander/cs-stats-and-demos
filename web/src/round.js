@@ -23,6 +23,50 @@ export function valueAt(track, tick) {
   return low ? track[low - 1][1] : undefined;
 }
 
+/** Demos say where something is while it moves; in between it glides. */
+function between(track, tick) {
+  const next = track.findIndex(([at]) => at > tick);
+  const last = track.at(next < 0 ? -1 : next - 1);
+  if (next === 0) return null;
+  if (next < 0 || track[next][0] - last[0] > 2) return last[1];
+  const share = (tick - last[0]) / (track[next][0] - last[0]);
+  return last[1].map((value, axis) => {
+    const apart = track[next][1][axis] - value;
+    return value + (axis < 3 ? apart : ((apart + 540) % 360) - 180) * share;
+  });
+}
+
+/** The game's own numbers for how a kick dies down, and how much of it the view shows. */
+const KICK = { halving: 8, steady: 18, slowing: 4.5 };
+const VIEW_KICK = 2 * 0.45;
+/** The kick `[down, left]` at a tick, from the last one the Demo has. */
+function settle(track, tick) {
+  let [low, high] = [0, track?.length ?? 0];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (track[middle][0] <= tick) low = middle + 1;
+    else high = middle;
+  }
+  if (!low) return [0, 0];
+  const [since, [down, left, , downward, leftward]] = track[low - 1];
+  const kick = [down, left];
+  const speed = [downward, leftward];
+  // One more step than ticks passed, which is what later kicks agree with.
+  const steps = Math.min(tick - since + 1, 192);
+  if (steps === 192) return [0, 0];
+  for (let step = 0; step < steps; step++) {
+    const faded = kick.map((value) => value * Math.exp(-KICK.halving / SECOND));
+    const size = Math.hypot(...faded);
+    const kept = Math.max(0, 1 - KICK.steady / SECOND / (size || 1));
+    for (const axis of [0, 1]) {
+      const slower = speed[axis] * Math.exp(-KICK.slowing / SECOND);
+      kick[axis] = faded[axis] * kept + ((speed[axis] + slower) / 2) / SECOND;
+      speed[axis] = slower;
+    }
+  }
+  return kick;
+}
+
 export async function loadRound(id, match, number) {
   const about = match.rounds[number - 1];
   if (!about) throw new Error(`this match has no round ${number}`);
@@ -131,6 +175,23 @@ export class Round {
     const at = (Math.min(tick, (this.deaths.get(seat)?.tick ?? Infinity) - 1) - this.detail.from) / 8;
     // The tightest of the moments around now, so it is never late.
     return Math.min(...[-1, 0, 1, 2].map((step) => samples[Math.max(0, Math.min(samples.length - 1, Math.floor(at) + step))])) / 100;
+  }
+
+  /** Guns and the bomb, for the moments nobody carries them. */
+  loose() {
+    const items = [...this.items.values()].filter(({ lying }) => lying.length).map((item) => ({
+      name: item.name, from: Math.max(item.from, this.detail.from), to: item.to,
+      at: (tick) => (valueAt(item.holder, tick) ? null : between(item.lying, tick)),
+    }));
+    const planted = this.detail.bombs.map(({ at, angles, from, to }) => ({ name: "C4 Explosive", from, to: to ?? Infinity, at: () => [...at, ...angles] }));
+    return [...items, ...planted];
+  }
+
+  /** How far the kick of the gun has turned the view: down and left, in degrees. */
+  punch(seat, tick) {
+    const track = this.detail.players[this.steamId(seat)]?.punch;
+    const [low, high] = [settle(track, Math.floor(tick)), settle(track, Math.floor(tick) + 1)];
+    return low.map((value, axis) => (value + (high[axis] - value) * (tick % 1)) * VIEW_KICK);
   }
 
   /** What the clock on top shows: seconds left and what they count down to. */
