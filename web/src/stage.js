@@ -66,6 +66,8 @@ export class Ticks {
   }
 }
 
+const NOTHING = { kind: null, age: 0, since: Infinity };
+
 /** The last map stays on the graphics card, so the next duel opens at once. */
 let kept = null;
 function borrow(map) {
@@ -143,7 +145,7 @@ export class Stage {
     if (!this.running) return;
     wardrobe.turns.watching = false;
     const gunOf = (state, player, tick) => this.gunOf(state, player, tick);
-    for (let player = 0; player < this.ticks.players; player++) this.actors.push(new Actor(wardrobe, this.scene, player, { gunOf, look: this.looks[player] }));
+    for (let player = 0; player < this.ticks.players; player++) this.actors.push(new Actor(wardrobe, this.scene, player, { gunOf, doing: (player, tick) => this.doing(player, tick), look: this.looks[player] }));
     this.hands = new Hands(wardrobe);
     this.resize();
     await this.prepare();
@@ -174,6 +176,11 @@ export class Stage {
   /** What `state` has in hand, or null. */
   gunOf(state, player, tick) {
     return state && this.world.looks.gun(this.guns[state.weapon], this.held(player, tick), state.side);
+  }
+
+  /** What someone is busy with, and for how long; `since` is ticks from their last shot. */
+  doing() {
+    return NOTHING;
   }
 
   /** Someone at a tick. The dead stay where they fell, `fallen` ticks ago. */
@@ -225,7 +232,7 @@ export class Stage {
     const [fov, x, y, z] = look?.viewmodel ?? [];
     hands.hold({ fov, x, y, z, left: look?.leftHanded, ...(player === this.watched[0] && this.viewmodel) });
     const arms = hands.arms(player, state.side, look);
-    const shown = hands.update(arms, this.gunOf(state, player, this.tick), { fired, drawn: this.drawnSince(player, state.weapon) }, this.camera);
+    const shown = hands.update(arms, this.gunOf(state, player, this.tick), { fired, drawn: this.drawnSince(player, state.weapon) }, this.camera, this.doing(player, this.tick));
     return shown ? hands : null;
   }
 

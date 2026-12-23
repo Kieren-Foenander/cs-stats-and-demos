@@ -64,6 +64,10 @@ export class ReplayStage extends Stage {
     return problems;
   }
 
+  doing(player, tick) {
+    return this.round.doing(player, tick);
+  }
+
   follow(player) {
     this.chosen = player;
     if (this.mode === "free") this.setMode("eyes");
