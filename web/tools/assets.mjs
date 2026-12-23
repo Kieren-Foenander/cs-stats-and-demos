@@ -11,6 +11,7 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, meshopt, prune, resample, weld } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
+import { exportEffects } from "./effects.mjs";
 import { addSight, readVisibility } from "./sight.mjs";
 import { backdropName, backdropView, exportWorld, readEntities, readGrade, readLighting, readSky } from "./world.mjs";
 
@@ -72,8 +73,10 @@ const people = Object.entries(PLAYERS).map(([side, model]) => () =>
     clips: ["rifle", "pistol", "knife"].flatMap((kind) => [...STANCES, ...STEPS].map((step) => `anims/world/${kind}/_default_${kind}/${step}_${kind}`)),
   }));
 people.push(() => build("fall.glb", pak, "animation/anims/world/shared/death_chest_a.vnmclip_c", { meshes: null, clips: ["anims/world/shared/death_chest_a"] }));
+const gunModel = (name, kind) => `weapons/models/${kind.includes("/") ? kind : `${name}/weapon_${kind}_${name}`}.vmdl`;
+people.push(() => make("effects.json", pak, (target, folder) => exportEffects(target, folder, pak, Object.fromEntries(Object.entries(GUNS).map(([name, [kind]]) => [name, gunModel(name, kind)])), vrf)));
 const guns = Object.entries(GUNS).flatMap(([name, [kind, folder, ending = folder.split("_").pop(), outside = folder, outsideEnding = ending]]) => [
-  () => build(`gun-${name}.glb`, pak, `weapons/models/${kind.includes("/") ? kind : `${name}/weapon_${kind}_${name}`}.vmdl_c`, { meshes: /body/ }),
+  () => build(`gun-${name}.glb`, pak, `${gunModel(name, kind)}_c`, { meshes: /body/ }),
   // How the arms hold it in first person, and how that differs from its kind in third.
   () => build(`hold-${name}.glb`, pak, `agents/models/${holder(name)}/${holder(name)}.vmdl_c`, {
     meshes: null,
