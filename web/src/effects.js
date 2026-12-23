@@ -158,8 +158,9 @@ export class RoundEffects {
         name: helmet ? `${IMPACT}impact_helmet_headshot.vpcf` : `${BLOOD}${BLEEDS.find(([least]) => damage >= least)[1]}.vpcf`, from, length: helmet ? 2 : 20.5, at, reach: 200, seat,
         start: (system) => {
           system.collide = feet && floor(feet[2]);
-          // Away from the shooter, back to them, and where they stand.
-          put(system, 0, at, helmet ? upright(way.map((value) => -value)) : frame(way));
+          if (helmet) return struck(system, at, way.map((value) => -value), way);
+          // Away from the shooter, where they stand, and back to them.
+          put(system, 0, at, frame(way));
           put(system, 1, eye);
           put(system, 2, at, frame(way.map((value) => -value)));
           put(system, 3, [1, 1, 0]);
@@ -215,7 +216,7 @@ export class RoundEffects {
         },
       };
       const impact = { name: `${IMPACT}impact_concrete.vpcf`, from, length: 1.5, at: end, reach: 100, start: (system, now) => {
-        put(system, 0, end, upright(normal));
+        struck(system, end, normal, way);
         // The nearer the eye, the denser the dust.
         put(system, 5, now.eye.position);
       } };
@@ -294,6 +295,15 @@ function turned(quaternion) {
 function upright(normal) {
   const { forward, left, up } = frame(normal);
   return { forward: left, left: up, up: forward };
+}
+
+/** Places what a bullet does to something hard: up is out of it, then the way a ricochet goes, then back to the gun. */
+function struck(system, at, normal, way) {
+  const into = way.reduce((sum, value, k) => sum + value * normal[k], 0);
+  put(system, 0, at, upright(normal));
+  put(system, 1, at, upright(way.map((value, k) => value - 2 * into * normal[k])));
+  put(system, 2, at, frame(way.map((value) => -value)));
+  put(system, 3, [1, 1, 0]);
 }
 
 /** A number from 0 to 1 that is always the same for the same two. */
