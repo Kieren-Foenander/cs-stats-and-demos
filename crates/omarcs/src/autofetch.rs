@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use ureq::ResponseExt;
 use zip::ZipArchive;
 
+use crate::steam::{self, Check, Link};
 use crate::{application, bunzip, config};
 
 const GSI_HOST: &str = "127.0.0.1";
@@ -26,7 +27,10 @@ const GSI_PORT: u16 = 31982;
 const DISCOVERY_INTERVAL: Duration = Duration::from_secs(30);
 const POST_MATCH_WINDOW: Duration = Duration::from_secs(10 * 60);
 const IDLE_DISCOVERY_INTERVAL: Duration = Duration::from_secs(15 * 60);
-const MAX_SKIPPED: usize = 20;
+const MAX_SKIPPED: usize = 100;
+/// Steam's website lists a month of matches. Forgetting one that is still
+/// listed would download it again.
+const MAX_KNOWN: usize = 500;
 const HELPER_URL: &str = "https://github.com/akiver/boiler-writter/releases/download/v1.7.0/boiler-writter-linux-1.7.0.zip";
 const HELPER_SHA256: &str = "f3c85acebb55a8c8eefb1334db4fce2cda397dc50eb8ecdb5664cedbc900f7ff";
 const VRF_VERSION: &str = "21.2";
@@ -51,6 +55,10 @@ fn helper_root() -> PathBuf {
 fn state_path() -> PathBuf {
     runtime_root().join("autofetch.json")
 }
+/// Exists while someone waits for the running daemon to look for matches.
+fn request_path() -> PathBuf {
+    runtime_root().join("autofetch.request")
+}
 fn utc_now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false)
 }
@@ -69,6 +77,8 @@ pub struct AutoState {
     pub game_phase: String,
     pub pid: u32,
     pub gsi: String,
+    /// A daemon is running that looks for matches when asked to.
+    pub accepts_requests: bool,
     /// Replays removed from the queue after a permanent failure, newest first.
     pub skipped: Vec<SkippedDemo>,
 }
@@ -79,6 +89,24 @@ pub struct SkippedDemo {
     pub name: String,
     pub reason: String,
     pub at: String,
+}
+
+impl AutoState {
+    /// Whether the process that wrote this is busy with matches right now.
+    pub fn working(&self) -> bool {
+        let busy = [
+            "polling",
+            "queued",
+            "downloading",
+            "decompressing",
+            "parsing",
+        ];
+        busy.contains(&self.status.as_str()) && self.writer_alive()
+    }
+
+    fn writer_alive(&self) -> bool {
+        self.pid != 0 && Path::new(&format!("/proc/{}", self.pid)).exists()
+    }
 }
 
 fn record_skip(state: &mut AutoState, name: &str, reason: &str) {
@@ -351,11 +379,35 @@ impl std::fmt::Display for ParseFailed {
 }
 impl std::error::Error for ParseFailed {}
 
+/// The downloaded archive does not unpack to a Demo.
+#[derive(Debug)]
+struct Damaged(String);
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "damaged download: {}", self.0)
+    }
+}
+impl std::error::Error for Damaged {}
+
+/// Whether unpacking failed because of the archive, not because of this
+/// computer (a full disk, for example) or a match that started.
+fn archive_damaged(error: &anyhow::Error) -> bool {
+    !error.chain().any(|cause| {
+        cause.is::<InterruptedForGame>()
+            || cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.raw_os_error().is_some())
+    })
+}
+
 /// Whether a queued replay cannot succeed right now, so it must not hold
 /// back the replays queued after it. A Demo the parser rejects stays on disk,
 /// where the local Demo scan retries it after a parser update.
 fn skips_queue(error: &anyhow::Error) -> bool {
-    replay_unavailable(error) || error.chain().any(|cause| cause.is::<ParseFailed>())
+    replay_unavailable(error)
+        || error
+            .chain()
+            .any(|cause| cause.is::<ParseFailed>() || cause.is::<Damaged>())
 }
 
 /// Valve answers 404 both before a fresh replay finishes uploading (a few
@@ -374,17 +426,72 @@ fn replay_name(url: &str) -> &str {
     url.rsplit('/').next().unwrap_or("match.dem.bz2")
 }
 
-/// Whether discovery should queue a URL Steam lists. Replays skipped as
+/// Whether discovery should queue a URL Steam lists. Fresh replays skipped as
 /// unavailable are queued again, because a 404 right after a match only means
 /// Valve has not finished uploading it yet.
-fn needs_import(state: &AutoState, url: &str) -> bool {
-    let name = replay_name(url);
-    !state.known_urls.iter().any(|known| known == url)
-        || state.skipped.iter().any(|skipped| {
-            skipped.name == name
-                && (skipped.reason.contains("http status: 404")
-                    || skipped.reason.contains("http status: 410"))
-        })
+fn needs_import(state: &AutoState, link: &Link) -> bool {
+    let name = replay_name(&link.url);
+    !state
+        .known_urls
+        .iter()
+        .any(|known| replay_name(known) == name)
+        || link.fresh
+            && state.skipped.iter().any(|skipped| {
+                skipped.name == name
+                    && (skipped.reason.contains("http status: 404")
+                        || skipped.reason.contains("http status: 410"))
+            })
+}
+
+/// Queues what is new, oldest first. `links` start with the newest.
+pub fn queue_links(state: &mut AutoState, links: Vec<Link>) {
+    for link in links.iter().rev() {
+        if needs_import(state, link) && !state.queue.contains(&link.url) {
+            state.queue.push(link.url.clone());
+        }
+    }
+    let mut known = links.into_iter().map(|link| link.url).collect::<Vec<_>>();
+    known.append(&mut state.known_urls);
+    let mut seen = std::collections::HashSet::new();
+    known.retain(|url| seen.insert(url.clone()));
+    known.truncate(MAX_KNOWN);
+    state.known_urls = known;
+    state.status = if state.queue.is_empty() {
+        "idle"
+    } else {
+        "queued"
+    }
+    .to_owned();
+}
+
+/// Asks the running Steam app, by way of the match helper.
+fn helper_links(manual: bool) -> Result<Vec<Link>> {
+    if manual {
+        install_helper()?;
+    }
+    // The helper exits (or is killed after 25 seconds) before downloads
+    // and analysis begin, releasing its Steam connection immediately.
+    let urls = query_recent_urls()?;
+    Ok(urls
+        .into_iter()
+        .map(|url| Link { url, fresh: true })
+        .collect())
+}
+
+/// Steam's website first, for those who signed in, then the running Steam app.
+/// `None` means it is too early to look again.
+fn find_replays(manual: bool) -> Result<Option<Vec<Link>>> {
+    match steam::check(manual) {
+        Check::NotSignedIn => helper_links(manual).map(Some),
+        Check::Links(links) => Ok(Some(links)),
+        Check::TooSoon(problem) if manual => bail!(problem),
+        Check::TooSoon(_) => Ok(None),
+        Check::Failed(problem) => helper_links(manual).map(Some).map_err(|error| {
+            anyhow!(
+                "{problem} Asking the Steam app on this computer did not work either: {error:#}"
+            )
+        }),
+    }
 }
 
 fn download_demo(url: &str, game_state: &GameState) -> Result<PathBuf> {
@@ -393,6 +500,7 @@ fn download_demo(url: &str, game_state: &GameState) -> Result<PathBuf> {
     }
     let root = demos_root();
     fs::create_dir_all(&root)?;
+    steam::check_disk_space(&root)?;
     let name = url
         .rsplit('/')
         .next()
@@ -561,45 +669,34 @@ fn wait_for_import(child: &mut Child, game_state: &GameState) -> Result<()> {
 struct AutoFetcher {
     game_state: GameState,
     state: AutoState,
+    daemon: bool,
 }
 impl AutoFetcher {
-    fn new(game_state: GameState) -> Self {
+    fn new(game_state: GameState, daemon: bool) -> Self {
         Self {
             game_state,
             state: load_state(),
+            daemon,
         }
     }
     fn record(&mut self, update: impl FnOnce(&mut AutoState)) -> Result<()> {
         update(&mut self.state);
+        self.state.pid = std::process::id();
+        self.state.accepts_requests = self.daemon;
         self.state.updated_at = utc_now();
         save_state(&self.state)
     }
-    fn discover(&mut self) -> Result<()> {
+    fn discover(&mut self, manual: bool) -> Result<()> {
         self.record(|state| {
             state.status = "polling".to_owned();
             state.error.clear();
         })?;
-        let urls = query_recent_urls()?;
-        let mut queue = self.state.queue.clone();
-        for url in urls
-            .iter()
-            .rev()
-            .filter(|url| needs_import(&self.state, url))
-        {
-            if !queue.contains(url) {
-                queue.push(url.clone());
-            }
-        }
-        let mut known = urls;
-        known.extend(self.state.known_urls.clone());
-        let mut seen = std::collections::HashSet::new();
-        known.retain(|url| seen.insert(url.clone()));
-        known.truncate(40);
+        let links = find_replays(manual)?;
         self.record(|state| {
-            state.status = if queue.is_empty() { "idle" } else { "queued" }.to_owned();
-            state.known_urls = known;
-            state.queue = queue;
-            state.last_poll_at = utc_now();
+            if links.is_some() {
+                state.last_poll_at = utc_now();
+            }
+            queue_links(state, links.unwrap_or_default());
         })
     }
     fn process_queue(&mut self, player: Option<&str>) -> Result<()> {
@@ -647,7 +744,17 @@ impl AutoFetcher {
                 state.status = "decompressing".to_owned();
                 state.current = name.to_owned();
             })?;
-            decompress_demo(&compressed, &self.game_state)?
+            let demo = decompress_demo(&compressed, &self.game_state).map_err(|error| {
+                if !archive_damaged(&error) {
+                    return error;
+                }
+                // Left in place, it would fail the same way every time and
+                // hold back all replays queued after it.
+                let _ = fs::remove_file(&compressed);
+                Damaged(format!("{error:#}")).into()
+            })?;
+            steam::date_demo(&demo);
+            demo
         };
         self.record(|state| {
             state.status = "parsing".to_owned();
@@ -667,33 +774,71 @@ impl AutoFetcher {
     }
 }
 
-/// One explicit Steam query. No service, GSI listener, polling, or retry loop.
-pub fn refresh_once(player: Option<&str>, quiet: bool) -> Result<u8> {
+/// Held by whoever looks for matches, the daemon for as long as it runs.
+fn lock_fetching() -> Result<Option<File>> {
     fs::create_dir_all(runtime_root())?;
     let lock_file = File::create(runtime_root().join("autofetch.lock"))?;
-    lock_file
-        .try_lock_exclusive()
-        .context("Another Steam fetch is already running")?;
+    Ok(lock_file.try_lock_exclusive().is_ok().then_some(lock_file))
+}
+
+/// Looks for new matches and imports them. If the daemon is running it does
+/// the work instead, once no match is being played.
+pub fn fetch_now() -> Result<()> {
+    if let Some(_lock) = lock_fetching()? {
+        return fetch_and_import(None);
+    }
+    let state = load_state();
+    if !(state.accepts_requests && state.writer_alive()) {
+        bail!(
+            "omarCS is already looking for matches. If this keeps happening, restart it with: systemctl --user restart omarcs-autofetch"
+        );
+    }
+    File::create(request_path())?;
+    Ok(())
+}
+
+/// Whether the daemon still has to start on a request.
+pub fn refresh_requested() -> bool {
+    let state = load_state();
+    state.accepts_requests && state.writer_alive() && request_path().exists()
+}
+
+/// One explicit Steam query. No service, GSI listener, polling, or retry loop.
+pub fn refresh_once(player: Option<&str>, quiet: bool) -> Result<u8> {
+    let _lock = lock_fetching()?.context("Another Steam fetch is already running")?;
+    let result = fetch_and_import(player);
+    // A failed Steam query must not prevent importing demos already on disk.
+    let local_result = application::refresh(player, quiet);
+    result.context("Steam refresh failed; click Refresh demos to try again")?;
+    local_result
+}
+
+fn fetch_and_import(player: Option<&str>) -> Result<()> {
     let game_state = GameState::new();
     game_state.0.lock().unwrap().manual_refresh = true;
-    let mut fetcher = AutoFetcher::new(game_state);
-    let result = (|| -> Result<()> {
-        install_helper()?;
-        // The helper exits (or is killed after 25 seconds) before downloads
-        // and analysis begin, releasing its Steam connection immediately.
-        fetcher.discover()?;
-        fetcher.process_queue(player)
-    })();
+    let mut fetcher = AutoFetcher::new(game_state, false);
+    let result = fetcher
+        .discover(true)
+        .and_then(|()| fetcher.process_queue(player));
     if let Err(error) = &result {
         fetcher.record(|state| {
             state.status = "error".to_owned();
             state.error = format!("{error:#}");
         })?;
     }
-    // A failed Steam query must not prevent importing demos already on disk.
-    let local_result = application::refresh(player, quiet);
-    result.context("Steam refresh failed; click Refresh demos to try again")?;
-    local_result
+    result
+}
+
+/// How long to wait before looking for matches again. The website is not
+/// asked more often after a match, unlike the Steam app on this computer.
+fn next_look(after_match: bool) -> Duration {
+    if steam::signed_in() {
+        steam::CHECK_INTERVAL
+    } else if after_match {
+        DISCOVERY_INTERVAL
+    } else {
+        IDLE_DISCOVERY_INTERVAL
+    }
 }
 
 pub fn run_daemon() -> Result<u8> {
@@ -706,10 +851,9 @@ pub fn run_daemon() -> Result<u8> {
     let game_state = GameState::new();
     let stop = Arc::new(AtomicBool::new(false));
     let server = start_gsi_server(game_state.clone(), stop.clone())?;
-    let mut fetcher = AutoFetcher::new(game_state.clone());
+    let mut fetcher = AutoFetcher::new(game_state.clone(), true);
     fetcher.record(|state| {
         state.status = "idle".to_owned();
-        state.pid = std::process::id();
         state.gsi = format!("http://{GSI_HOST}:{GSI_PORT}/gsi");
         state.game_phase = "unknown".to_owned();
         state.error.clear();
@@ -742,10 +886,20 @@ pub fn run_daemon() -> Result<u8> {
         }
         if let Some(gameover) = gameover_at.filter(|gameover| Some(*gameover) != handled_gameover) {
             handled_gameover = Some(gameover);
-            next_poll = gameover + DISCOVERY_INTERVAL;
+            next_poll = gameover
+                + if steam::signed_in() {
+                    steam::AFTER_MATCH
+                } else {
+                    DISCOVERY_INTERVAL
+                };
             burst_until = gameover + POST_MATCH_WINDOW;
         }
         if game_state.heavy_work_allowed() {
+            let requested = fs::remove_file(request_path()).is_ok();
+            if requested {
+                next_poll = now;
+                work_retry_at = now;
+            }
             let work = (|| -> Result<()> {
                 if now >= work_retry_at {
                     fetcher.process_queue(None)?;
@@ -754,19 +908,14 @@ pub fn run_daemon() -> Result<u8> {
                     }
                 }
                 if now >= next_poll {
-                    fetcher.discover()?;
+                    fetcher.discover(requested)?;
                     if now >= work_retry_at {
                         fetcher.process_queue(None)?;
                         if fetcher.state.queue.is_empty() {
                             work_failures = 0;
                         }
                     }
-                    next_poll = now
-                        + if now < burst_until {
-                            DISCOVERY_INTERVAL
-                        } else {
-                            IDLE_DISCOVERY_INTERVAL
-                        };
+                    next_poll = now + next_look(now < burst_until);
                 }
                 Ok(())
             })();
@@ -784,12 +933,7 @@ pub fn run_daemon() -> Result<u8> {
                     + DISCOVERY_INTERVAL
                         .saturating_mul(factor)
                         .min(IDLE_DISCOVERY_INTERVAL);
-                next_poll = now
-                    + if now < burst_until {
-                        DISCOVERY_INTERVAL
-                    } else {
-                        IDLE_DISCOVERY_INTERVAL
-                    };
+                next_poll = now + next_look(now < burst_until);
             }
         }
         thread::sleep(Duration::from_millis(500));
@@ -945,7 +1089,8 @@ pub fn setup_auto(seed: bool) -> Result<()> {
         ),
     )?;
     let mut state = load_state();
-    if seed && state.known_urls.is_empty() {
+    // Whoever signed in on Steam's website wants the matches it lists.
+    if seed && state.known_urls.is_empty() && !steam::signed_in() {
         state.known_urls = query_recent_urls()?;
         state.queue.clear();
         state.last_poll_at = utc_now();
@@ -1082,6 +1227,11 @@ mod tests {
     #[test]
     fn only_permanent_failures_release_the_queue() {
         assert!(skips_queue(&anyhow::Error::from(ParseFailed(1))));
+        assert!(skips_queue(&anyhow::Error::from(Damaged(String::new()))));
+        assert!(archive_damaged(&anyhow!("invalid data")));
+        assert!(!archive_damaged(&anyhow::Error::from(InterruptedForGame)));
+        let full_disk = std::io::Error::from_raw_os_error(28);
+        assert!(!archive_damaged(&anyhow::Error::from(full_disk)));
         let expired =
             anyhow::Error::from(ureq::Error::StatusCode(404)).context("downloading Valve replay");
         assert!(skips_queue(&expired));
@@ -1109,12 +1259,18 @@ mod tests {
         assert!(replay_unavailable(&not_uploaded));
         record_skip(&mut state, "003_1.dem.bz2", &format!("{not_uploaded:#}"));
         record_skip(&mut state, "002_1.dem.bz2", "parser exited 1");
-        assert!(needs_import(&state, fresh));
-        assert!(!needs_import(&state, broken));
-        assert!(!needs_import(&state, imported));
+        let link = |url: &str, fresh| Link {
+            url: url.into(),
+            fresh,
+        };
+        assert!(needs_import(&state, &link(fresh, true)));
+        // Weeks later a 404 means the replay is gone.
+        assert!(!needs_import(&state, &link(fresh, false)));
+        assert!(!needs_import(&state, &link(broken, true)));
+        assert!(!needs_import(&state, &link(imported, true)));
         assert!(needs_import(
             &state,
-            "http://replay1.valve.net/730/004_1.dem.bz2"
+            &link("http://replay1.valve.net/730/004_1.dem.bz2", false)
         ));
     }
 

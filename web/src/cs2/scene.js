@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { INCH, surfaceMaterial, toLinear } from "./surface.js";
+import { Smokes } from "./smoke.js";
 import { Textures } from "./textures.js";
 import { surroundings } from "./volumes.js";
 
@@ -292,6 +293,12 @@ export class GameScene extends Place {
     await Promise.all(jobs);
   }
 
+  async load(progress) {
+    await super.load(progress);
+    this.smokes = new Smokes(this);
+    await this.smokes.ready.catch((problem) => console.warn(problem.message));
+  }
+
   /** The camera among the distant scenery that matches the one on the map. */
   lookBehind(camera) {
     const { behindCamera, distance } = this;
@@ -363,13 +370,14 @@ export class GameScene extends Place {
     // Eyes adjust while walking, not when jumping to another place or player.
     this.finish.settled = this.stood.distanceTo(camera.position) < 1.5;
     this.stood.copy(camera.position);
-    this.finish.render({ scene: this.behind, camera: this.lookBehind(camera) }, { scene, camera }, overlay);
+    this.finish.render([{ scene: this.behind, camera: this.lookBehind(camera) }, { scene, camera }], this.smokes, overlay);
   }
 
   dispose() {
     super.dispose();
     this.distance?.dispose();
     this.shadow.dispose();
+    this.smokes?.dispose();
     this.finish.dispose();
   }
 }
@@ -501,7 +509,7 @@ class Finish {
     this.renderer = renderer;
     this.exposure = new Exposure(renderer);
     this.settled = false;
-    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
     const table = new THREE.Data3DTexture(new Uint8Array([0, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 255, 255, 255, 0, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255]), 2, 2, 2);
     this.material = new THREE.ShaderMaterial({
       depthTest: false, depthWrite: false, toneMapped: false,
@@ -541,9 +549,9 @@ class Finish {
   }
 
   /** Each of the views covers the ones before it. */
-  draw(views) {
+  draw(views, fresh = true) {
     this.renderer.setRenderTarget(this.target);
-    this.renderer.clear();
+    if (fresh) this.renderer.clear();
     this.renderer.autoClear = false;
     for (const view of views) {
       if (!view) continue;
@@ -553,8 +561,15 @@ class Finish {
     this.renderer.autoClear = true;
   }
 
-  render(...views) {
+  /** Smokes go over the views, and under whatever is held in front of the eye. */
+  render(views, smokes, overlay) {
     this.draw(views);
+    if (smokes?.active) {
+      this.renderer.autoClear = false;
+      smokes.render(this.renderer, views.at(-1).camera, this.target);
+      this.renderer.autoClear = true;
+    }
+    if (overlay) this.draw([overlay], false);
     this.material.uniforms.tExposure.value = this.exposure.update(this.target.texture, this.settled);
     this.quad.render(this.renderer);
   }

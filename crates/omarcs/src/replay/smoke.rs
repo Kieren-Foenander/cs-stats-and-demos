@@ -14,7 +14,8 @@ const VOLUME: usize = 800;
 /// No smoke gets further than this from its centre, in cells of 20 units.
 const REACH: f32 = 11.0;
 
-/// Which cells a smoke fills: one bit each, x first, then y, then z.
+/// Which cells a smoke fills, one bit each, x first, then y, then z. After
+/// those, in the same order, the walls it touches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cloud(Vec<u8>);
 
@@ -120,6 +121,21 @@ impl Cloud {
                 }
             }
         }
+        let mut walls = vec![0; CELLS / 8];
+        for index in (0..CELLS).filter(|index| filled[index / 8] >> (index % 8) & 1 == 1) {
+            let side = SIDE as usize;
+            let at = [index % side, index / side % side, index / side / side];
+            for step in 0..27 {
+                let beside = [step % 3, step / 3 % 3, step / 9];
+                let next = [0, 1, 2].map(|axis| at[axis] as i32 + beside[axis] - 1);
+                if next.iter().all(|value| (0..SIDE).contains(value))
+                    && grid[cell_index(next)] == Cell::Solid
+                {
+                    walls[cell_index(next) / 8] |= 1 << (cell_index(next) % 8);
+                }
+            }
+        }
+        filled.extend(walls);
         Some(Self(filled))
     }
 
@@ -186,6 +202,9 @@ mod tests {
         assert!(cloud.covers(CENTER, [220.0, 200.0, 10.0]));
         assert!(!cloud.covers(CENTER, [280.0, 200.0, 10.0]));
         assert!(!cloud.covers(CENTER, [100.0, 200.0, -30.0]));
+        // The ground right under it is a wall, the air above it is not.
+        let wall = |at| cloud.0[CELLS / 8 + cell_index(at) / 8] >> (cell_index(at) % 8) & 1 == 1;
+        assert!(wall([16, 16, 15]) && !wall([16, 16, 14]) && !wall([16, 16, 30]));
     }
 
     #[test]

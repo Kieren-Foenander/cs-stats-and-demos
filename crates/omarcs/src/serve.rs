@@ -1,10 +1,11 @@
 //! Local website: match history, duels and the data behind the 3D viewer.
 //!
 //! Listens on loopback only. Requests must name a loopback host, so another
-//! website cannot reach it by rebinding its own DNS name. It writes only
-//! the 3D models, exported the first time a map is opened, and the insights
-//! it draws from each Demo. Textures are read from the local CS2 install as
-//! they are asked for.
+//! website cannot reach it by rebinding its own DNS name. By itself it only
+//! writes the 3D models, exported the first time a map is opened, and the
+//! insights it draws from each Demo. Textures are read from the local CS2
+//! install as they are asked for. Signing in to Steam and fetching matches
+//! are POST requests, taken from its own pages only.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -27,7 +28,7 @@ use crate::insights::odds::Odds;
 use crate::insights::view;
 use crate::match_facts::{MatchFacts, PlayerId};
 use crate::storage::Store;
-use crate::{autofetch, config, metrics, parser_adapter};
+use crate::{autofetch, config, metrics, parser_adapter, steam};
 
 /// Parsed Demos kept in memory. One is roughly 100 MB.
 const CACHED_MATCHES: usize = 3;
@@ -49,6 +50,7 @@ struct Site {
     exporting: Mutex<()>,
     archives: Mutex<HashMap<PathBuf, (SystemTime, Arc<Archive>)>>,
     insights: Arc<Library>,
+    steam: Arc<steam::Desk>,
 }
 
 enum Export {
@@ -116,6 +118,7 @@ pub fn run(options: Options) -> Result<u8> {
         exporting: Mutex::default(),
         archives: Mutex::default(),
         insights: Library::open(),
+        steam: Arc::default(),
     });
     for stream in listener.incoming().flatten() {
         let site = Arc::clone(&site);
@@ -133,6 +136,8 @@ impl Site {
         let mut request = String::new();
         reader.read_line(&mut request)?;
         let mut host = String::new();
+        let mut origin = String::new();
+        let mut same_origin = false;
         let mut cross_site = false;
         loop {
             let mut line = String::new();
@@ -142,7 +147,10 @@ impl Site {
             if let Some((name, value)) = line.split_once(':') {
                 if name.eq_ignore_ascii_case("host") {
                     host = value.trim().to_owned();
+                } else if name.eq_ignore_ascii_case("origin") {
+                    origin = value.trim().to_owned();
                 } else if name.eq_ignore_ascii_case("sec-fetch-site") {
+                    same_origin = value.trim() == "same-origin";
                     cross_site = value.trim().eq_ignore_ascii_case("cross-site");
                 }
             }
@@ -154,7 +162,14 @@ impl Site {
                 error("403 Forbidden", "requests from other sites are refused")
             }
             (Some("GET"), Some(target)) => self.route(target),
-            _ => error("405 Method Not Allowed", "only GET is supported"),
+            (Some("POST"), Some(target)) if target.starts_with("/api/") => {
+                if own_page(&host, &origin, same_origin) {
+                    self.act(target)
+                } else {
+                    error("403 Forbidden", "only this website may ask for that")
+                }
+            }
+            _ => error("405 Method Not Allowed", "this address can only be read"),
         };
         let length = match &reply.body {
             Body::Bytes(bytes) => bytes.len() as u64,
@@ -189,6 +204,7 @@ impl Site {
             ["api", "insights"] => Ok(json_reply(self.insights())),
             ["api", "insights", "progress"] => Ok(json_reply(json!(self.insights.progress()))),
             ["api", "insights", id] => self.match_insights(id).map(json_reply),
+            ["api", "steam"] => Ok(json_reply(self.steam.status())),
             ["api", "settings"] => Ok(json_reply(game_look())),
             ["api", "scene", map] => self.scene(map).map(json_reply),
             ["api", "texture", map, largest, name @ ..] => {
@@ -201,6 +217,19 @@ impl Site {
             rest => return static_file(&self.web_root, &rest.join("/")),
         };
         result.unwrap_or_else(|problem| error("404 Not Found", &format!("{problem:#}")))
+    }
+
+    /// Requests that change something. They carry no body and only reach this
+    /// point from a page of this very website.
+    fn act(&self, target: &str) -> Reply {
+        match target.strip_prefix("/api/steam/") {
+            Some(action) => self
+                .steam
+                .act(action)
+                .map(json_reply)
+                .unwrap_or_else(|problem| error("400 Bad Request", &format!("{problem:#}"))),
+            None => error("404 Not Found", "there is no such action"),
+        }
     }
 
     fn matches(&self) -> Result<Value> {
@@ -304,7 +333,11 @@ impl Site {
             .ok()
             .and_then(|number| loaded.facts.rounds.get(number.checked_sub(1)?))
             .with_context(|| format!("no round {round}"))?;
-        Ok(json_reply(loaded.facts.replay.round(&loaded.facts, round)))
+        Ok(json_reply(loaded.facts.replay.round(
+            &loaded.facts,
+            round,
+            loaded.mesh.as_ref(),
+        )))
     }
 
     /// Player state for a tick range: per tick, per player in `players` order,
@@ -586,6 +619,12 @@ fn error(status: &'static str, message: &str) -> Reply {
     }
 }
 
+/// Whether a request comes from this website. Both headers are written by the
+/// browser, and other websites cannot change them.
+fn own_page(host: &str, origin: &str, same_origin: bool) -> bool {
+    same_origin && loopback_host(host) && origin.strip_prefix("http://") == Some(host)
+}
+
 fn static_file(root: &Path, relative: &str) -> Reply {
     let relative = Path::new(relative);
     let plain = relative
@@ -643,6 +682,22 @@ mod tests {
         assert!(!loopback_host("evil.test:31983"));
         assert!(!loopback_host("localhost.evil.test"));
         assert!(!loopback_host(""));
+    }
+
+    #[test]
+    fn only_its_own_pages_can_change_things() {
+        let host = "localhost:31983";
+        assert!(own_page(host, "http://localhost:31983", true));
+        for (origin, same_origin) in [
+            ("http://localhost:31983", false),
+            ("http://localhost:3000", true),
+            ("https://evil.test", true),
+            ("null", true),
+            ("", true),
+        ] {
+            assert!(!own_page(host, origin, same_origin), "{origin}");
+        }
+        assert!(!own_page("evil.test", "http://evil.test", true));
     }
 
     #[test]

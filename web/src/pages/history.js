@@ -11,7 +11,7 @@ export async function historyPage() {
     const wins = shown.filter((match) => match.stats.result === "W").length;
     const average = (key) => shown.reduce((sum, match) => sum + match.stats[key], 0) / (shown.length || 1);
     page.replaceChildren(
-      h("div", { class: "top" }, h("h1", {}, "Matches"), h("span", { class: "soft" }, `${shown.length} played, ${wins} won. Pick one to watch its duels.`)),
+      h("div", { class: "top" }, h("h1", {}, "Matches"), h("span", { class: "soft" }, `${shown.length} played, ${wins} won. Pick one to watch its duels.`), h("a", { class: "aside", href: "#/steam" }, "Get matches from Steam")),
       h("div", { class: "figures" },
         figure(average("rating").toFixed(2), "average rating"),
         figure(average("adr").toFixed(0), "damage per round"),

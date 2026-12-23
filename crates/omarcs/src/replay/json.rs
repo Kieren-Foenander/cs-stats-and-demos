@@ -5,7 +5,15 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{Item, PlayerTracks, Replay};
+use crate::ballistics;
+use crate::duels::Timeline;
+use crate::geometry::Mesh;
 use crate::match_facts::{MatchFacts, PlayerId, RoundFact, Side};
+
+const LONGEST_SHOT: f32 = 8192.0;
+const BEHIND_STEP: usize = 8;
+/// Where that camera wants to be: back from the head, and to its right.
+const BEHIND: [f64; 2] = [105.0, 20.0];
 
 fn text(id: Option<PlayerId>) -> Option<String> {
     id.map(|id| id.0.to_string())
@@ -126,7 +134,7 @@ impl Replay {
     }
 
     /// Everything that happens in a round apart from the players' movement.
-    pub fn round(&self, facts: &MatchFacts, round: &RoundFact) -> Value {
+    pub fn round(&self, facts: &MatchFacts, round: &RoundFact, mesh: Option<&Mesh>) -> Value {
         let (from, to) = span(round);
         let overlaps = |start: i32, end: i32| start <= to && end >= from;
         let inside = |tick: i32| (from..=to).contains(&tick);
@@ -161,12 +169,18 @@ impl Replay {
                 "weapon": damage.weapon,
                 "damage": damage.health_damage,
             })).collect::<Vec<_>>(),
-            "shots": facts.bullets.iter().filter(|bullet| inside(bullet.tick)).map(|bullet| json!([
-                bullet.tick,
-                text(bullet.player),
-                super::rounded(bullet.origin),
-                bullet.angles.map(|angle| (angle * 100.0).round() / 100.0),
-            ])).collect::<Vec<_>>(),
+            "shots": facts.bullets.iter().filter(|bullet| inside(bullet.tick)).map(|bullet| {
+                let way = ballistics::bullet_direction(bullet)
+                    .unwrap_or_else(|| ballistics::aim_direction(bullet));
+                json!([
+                    bullet.tick,
+                    text(bullet.player),
+                    super::rounded(bullet.origin),
+                    way.map(|value| (value * 1e5).round() / 1e5),
+                    mesh.and_then(|mesh| mesh.closest_hit(bullet.origin, way.map(|value| value as f32), LONGEST_SHOT)).map(f32::round),
+                ])
+            }).collect::<Vec<_>>(),
+            "behind": mesh.map(|mesh| behind(facts, mesh, from, to)),
             "fired": facts.shots.iter().filter(|shot| inside(shot.tick)).map(|shot| json!([
                 shot.tick,
                 text(shot.player),
@@ -174,6 +188,58 @@ impl Replay {
             ])).collect::<Vec<_>>(),
         }))
     }
+}
+
+/// How much room there is for a camera over each player's right shoulder, every
+/// `BEHIND_STEP` ticks, in hundredths of the wanted distance. Has to agree with
+/// `behind` in web/src/replay3d.js.
+fn behind(facts: &MatchFacts, mesh: &Mesh, from: i32, to: i32) -> Value {
+    let timeline = Timeline::new(&facts.ticks);
+    let ticks = &facts.ticks;
+    let room = |row: usize| {
+        let origin = ticks.origin(row);
+        let eye = [
+            origin[0],
+            origin[1],
+            origin[2] + 76.0 - 18.0 * ticks.duck_amount(row),
+        ];
+        let pitch = (ticks.pitch(row) * 0.6 + 8.0).clamp(-35.0, 50.0);
+        let [ahead, right, up] = ballistics::basis(f64::from(pitch), f64::from(ticks.yaw(row)));
+        // The camera is not a point, so its corners need room too.
+        [
+            [0.0, 0.0],
+            [7.0, 5.0],
+            [-7.0, 5.0],
+            [7.0, -5.0],
+            [-7.0, -5.0],
+        ]
+        .into_iter()
+        .map(|[across, above]| {
+            let way = [0, 1, 2].map(|axis| {
+                (right[axis] * (BEHIND[1] + across) + up[axis] * above - ahead[axis] * BEHIND[0])
+                    as f32
+            });
+            mesh.closest_hit(eye, way, 1.0).unwrap_or(1.0)
+        })
+        .fold(1.0, f32::min)
+    };
+    facts
+        .players
+        .iter()
+        .map(|player| {
+            let samples = (from..=to)
+                .step_by(BEHIND_STEP)
+                .map(|tick| {
+                    timeline
+                        .row(player.steam_id, tick)
+                        .filter(|row| ticks.health(*row) > 0)
+                        .map_or(100, |row| (room(row) * 100.0) as u8)
+                })
+                .collect::<Vec<_>>();
+            (player.steam_id.0.to_string(), json!(samples))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 impl PlayerTracks {

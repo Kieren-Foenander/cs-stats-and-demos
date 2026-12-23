@@ -73,6 +73,45 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
 
+/** Light from the probes around `vPosition`, for what has no baked light. */
+const PROBES = /* glsl */ `
+vec3 ProbeCoordinates() {
+  vec3 d = vPosition - uProbeOrigin.xyz;
+  float c = cos(uProbeOrigin.w), s = sin(uProbeOrigin.w);
+  vec3 local = (vec3(d.x * c + d.y * s, -d.x * s + d.y * c, d.z) - uProbeLow) / uProbeSize;
+  vec3 margin = 0.5 / uProbeCount;
+  return (clamp(local, margin, 1.0 - margin) * uProbeCount + uProbeAtlas) / uProbeDims;
+}
+vec3 ProbeLight(vec3 at, vec3 n) {
+  at.z /= 6.0;
+  vec3 slice = mix(vec3(0.0, 1.0, 2.0), vec3(3.0, 4.0, 5.0), step(n, vec3(0.0))) / 6.0, w = n * n;
+  return textureLod(tProbes, at + vec3(0.0, 0.0, slice.x), 0.0).rgb * w.x + textureLod(tProbes, at + vec3(0.0, 0.0, slice.y), 0.0).rgb * w.y
+    + textureLod(tProbes, at + vec3(0.0, 0.0, slice.z), 0.0).rgb * w.z;
+}
+`;
+
+/** The map's fog between `uEye` and `vPosition`. */
+const FOG = /* glsl */ `
+vec3 Fog(vec3 color) {
+  vec3 away = (vPosition - uEye) * uPlace.w;
+  float height = (vPosition.z - uPlace.z) * uPlace.w;
+  float distance = length(away);
+  float gradient = pow(clamp(distance * uGradientRange.y + uGradientRange.x, 0.0001, 1.0), uGradientRange.z);
+  if (uGradientRange.w > 0.0) gradient *= pow(clamp(height * uGradientHeight.y + uGradientHeight.x, 0.0001, 1.0), uGradientRange.w);
+  color = mix(color, uGradientColor.rgb, gradient * uGradientColor.a);
+  if (uCubeFog.y > 0.0) {
+    float amount = saturate(pow(max(distance * uCubeFog.y + uCubeFog.x, 0.0001), uCubeFog.w));
+    if (uCubeFogHeight.z > 0.0) amount *= saturate(pow(max(height * uCubeFogHeight.y + uCubeFogHeight.x, 0.0001), uCubeFogHeight.z));
+    float lod = saturate(1.0 - amount * uCubeFog.z) * uCubeFogHeight.w;
+    vec3 d = away / max(distance, 1e-4);
+    vec3 turned = vec3(d.x * uSkyTurn.x + d.y * uSkyTurn.y, -d.x * uSkyTurn.y + d.y * uSkyTurn.x, d.z);
+    color = mix(color, textureLod(tFogSky, turned, lod).rgb * uSkyTurn.z, amount);
+  }
+  return color;
+}`;
+
+export const AIR = PROBES + FOG;
+
 const LIGHTING = /* glsl */ `
 varying vec3 vPosition;
 varying vec3 vNormalWs;
@@ -142,20 +181,7 @@ float BakedShadow(vec2 uv) {
     + textureLod(tShadow, vec2(p.x, q.y), 0.0) * a.x * b.y + textureLod(tShadow, q, 0.0) * b.x * b.y, uSunChannel);
 }
 #else
-vec3 ProbeCoordinates() {
-  vec3 d = vPosition - uProbeOrigin.xyz;
-  float c = cos(uProbeOrigin.w), s = sin(uProbeOrigin.w);
-  vec3 local = (vec3(d.x * c + d.y * s, -d.x * s + d.y * c, d.z) - uProbeLow) / uProbeSize;
-  vec3 margin = 0.5 / uProbeCount;
-  return (clamp(local, margin, 1.0 - margin) * uProbeCount + uProbeAtlas) / uProbeDims;
-}
-vec3 ProbeLight(vec3 at, vec3 n) {
-  at.z /= 6.0;
-  vec3 slice = mix(vec3(0.0, 1.0, 2.0), vec3(3.0, 4.0, 5.0), step(n, vec3(0.0))) / 6.0, w = n * n;
-  return textureLod(tProbes, at + vec3(0.0, 0.0, slice.x), 0.0).rgb * w.x + textureLod(tProbes, at + vec3(0.0, 0.0, slice.y), 0.0).rgb * w.y
-    + textureLod(tProbes, at + vec3(0.0, 0.0, slice.z), 0.0).rgb * w.z;
-}
-#endif
+${PROBES}#endif
 
 vec3 IntoBox(vec3 v) {
   float c = cos(uCubeOrigin.w), s = sin(uCubeOrigin.w);
@@ -163,24 +189,7 @@ vec3 IntoBox(vec3 v) {
 }
 const float LAST_MIP = 6.0;
 
-vec3 Fog(vec3 color) {
-  vec3 away = (vPosition - uEye) * uPlace.w;
-  float height = (vPosition.z - uPlace.z) * uPlace.w;
-  float distance = length(away);
-  float gradient = pow(clamp(distance * uGradientRange.y + uGradientRange.x, 0.0001, 1.0), uGradientRange.z);
-  if (uGradientRange.w > 0.0) gradient *= pow(clamp(height * uGradientHeight.y + uGradientHeight.x, 0.0001, 1.0), uGradientRange.w);
-  color = mix(color, uGradientColor.rgb, gradient * uGradientColor.a);
-  if (uCubeFog.y > 0.0) {
-    float amount = saturate(pow(max(distance * uCubeFog.y + uCubeFog.x, 0.0001), uCubeFog.w));
-    if (uCubeFogHeight.z > 0.0) amount *= saturate(pow(max(height * uCubeFogHeight.y + uCubeFogHeight.x, 0.0001), uCubeFogHeight.z));
-    float lod = saturate(1.0 - amount * uCubeFog.z) * uCubeFogHeight.w;
-    vec3 d = away / max(distance, 1e-4);
-    vec3 turned = vec3(d.x * uSkyTurn.x + d.y * uSkyTurn.y, -d.x * uSkyTurn.y + d.y * uSkyTurn.x, d.z);
-    color = mix(color, textureLod(tFogSky, turned, lod).rgb * uSkyTurn.z, amount);
-  }
-  return color;
-}
-
+${FOG}
 /* The soft edge glow of woven cloth, in place of a highlight. */
 float Fuzz(float rough, float nh, float nl, float nv) {
   float tight = 1.0 / max(rough * rough, 1e-4);
