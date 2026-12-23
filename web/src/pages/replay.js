@@ -236,22 +236,30 @@ export async function replayPage(id, number, startTick, startPlayer) {
     if (round.number < match.rounds.length) openRound(round.number + 1);
   }
 
-  async function openRound(which, playing = state.playing) {
+  /** Another one asked for while waiting plays on if the one before would have. */
+  async function openRound(which, playing = openRound.asked?.playing || state.playing) {
     if (which < 1 || which > match.rounds.length) return;
-    const asked = (openRound.asked = {});
+    const asked = (openRound.asked = { playing });
     state.playing = false;
     stage.classList.add("waiting");
     try {
       const round = await fetchRound(which);
       if (gone || openRound.asked !== asked) return;
-      Object.assign(state, { round, tick: round.from, playing });
-      viewer?.setRound(round);
+      Object.assign(state, { round, tick: round.from });
+      const shown = viewer?.setRound(round);
       history.replaceState(null, "", `#/match/${id}/round/${which}`);
+      render();
+      await shown;
+      if (gone || openRound.asked !== asked) return;
+      state.playing ||= playing;
       render();
     } catch (problem) {
       if (!gone) watching.replaceChildren(h("b", {}, problem.message));
     } finally {
-      stage.classList.remove("waiting");
+      if (openRound.asked === asked) {
+        openRound.asked = null;
+        stage.classList.remove("waiting");
+      }
     }
   }
 

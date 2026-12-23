@@ -791,7 +791,7 @@ export const CONSTRAINTS = {
     const near = number(def.m_fMinDistance), far = number(def.m_fMaxDistance, 100), offset = vector(def.m_CenterOffset);
     const from = transform(def.m_nControlPointNumber);
     return (s) => {
-      const point = def.m_bGlobalCenter ? null : from(s), at = s.vector(POSITION), least = near(s, -1), most = far(s, -1);
+      const point = def.m_bGlobalCenter ? null : from(s), { now: at, last } = s.field(POSITION), born = s.scalar(FIELD.born), least = near(s, -1), most = far(s, -1);
       offset(s, -1, a);
       if (point) {
         turn(a, point, a);
@@ -803,6 +803,8 @@ export const CONSTRAINTS = {
         const distance = length(b), target = distance < least ? least : most >= 0 && distance > most ? most : distance;
         if (target === distance || !distance) continue;
         for (let k = 0; k < 3; k++) at[3 * i + k] = a[k] + (b[k] * target) / distance;
+        // This is what gives some particles their place at all: nobody is to see them come from the middle of the map.
+        if (last && born[i] >= s.shown) last.set(at.subarray(3 * i, 3 * i + 3), 3 * i);
         moved = true;
       }
       return moved;

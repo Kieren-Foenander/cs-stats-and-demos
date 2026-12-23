@@ -24,6 +24,8 @@ const DISTANT = 512;
 /** The upright field of view of players, and below which one looks through a scope. */
 const EYES = 73.74;
 const SCOPED = 50;
+/** About how many milliseconds the first picture of a mesh takes. */
+const REHEARSING = 0.5;
 const DEFAULT_CURVE = [0, 0.15, 0.5, 0.1, 0.2, 0.02, 0.3, 4];
 
 /** Scene metres to the game's inches. */
@@ -286,6 +288,7 @@ export class GameScene extends Place {
     this.behindCamera = new THREE.PerspectiveCamera();
     this.stood = new THREE.Vector3(Infinity);
     this.near = new WeakMap();
+    this.known = new WeakSet();
     renderer.setOpaqueSort(inOrder);
   }
 
@@ -305,9 +308,10 @@ export class GameScene extends Place {
   }
 
   async load(progress) {
+    this.reading = loadCards(this).catch((problem) => void console.warn(problem.message));
     await super.load(progress);
     this.smokes = new Smokes(this);
-    this.cards = await loadCards(this).catch((problem) => void console.warn(problem.message));
+    this.cards = await this.reading;
     await this.smokes.ready.catch((problem) => console.warn(problem.message));
   }
 
@@ -344,17 +348,6 @@ export class GameScene extends Place {
     ]);
   }
 
-  /** Compiles what draws `scene`, away from the picture. */
-  ready(scene) {
-    const { renderer, finish } = this;
-    // What a shader has to put out depends on where it draws to.
-    const before = renderer.getRenderTarget();
-    renderer.setRenderTarget(finish.target);
-    const compiled = renderer.compileAsync(scene, this.behindCamera);
-    renderer.setRenderTarget(before);
-    return compiled;
-  }
-
   /**
    * Draws everything there is once, out of sight. The graphics card otherwise
    * readies each surface when it first comes into view, and the picture stutters.
@@ -363,7 +356,13 @@ export class GameScene extends Place {
     const { renderer, finish } = this;
     await this.sharpen();
     const all = [{ scene: this.behind, camera: this.lookBehind(views[0].camera) }, ...views];
-    await Promise.all(all.map(({ scene }) => this.ready(scene)));
+    const preparing = all.map(({ scene, camera }) => {
+      // What a shader has to put out depends on where it draws to.
+      renderer.setRenderTarget(finish.target);
+      return renderer.compileAsync(scene, camera);
+    });
+    renderer.setRenderTarget(null);
+    await Promise.all(preparing);
     const undo = [];
     for (const { scene } of all) {
       scene.traverse((node) => {
@@ -375,6 +374,36 @@ export class GameScene extends Place {
     this.shadow.render(renderer, views[0].scene, views[0].camera.position);
     finish.draw(all);
     for (const restore of undo) restore();
+  }
+
+  /** The same for models that came later, a few a picture while people are watching. */
+  async rehearse(models, turns) {
+    const { renderer, finish } = this, camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene(), parts = new Map();
+    camera.layers.enableAll();
+    for (const model of models) {
+      const fresh = [];
+      model.traverse((node) => node.isMesh && !this.known.has(node.material) && fresh.push(node));
+      if (fresh.length) parts.set(model, new Set(fresh));
+    }
+    renderer.setRenderTarget(finish.target);
+    const preparing = [...parts].flatMap(([, meshes]) => [...meshes].map((mesh) => {
+      if (this.known.has(mesh.material)) return null;
+      this.known.add(mesh.material);
+      return renderer.compileAsync(mesh, camera, scene);
+    }));
+    renderer.setRenderTarget(null);
+    await Promise.all(preparing);
+    for (const [model, meshes] of parts) {
+      await turns.next(meshes.size * REHEARSING);
+      const before = [];
+      model.traverse((node) => {
+        before.push([node, node.visible]);
+        node.visible = !node.isMesh || meshes.has(node);
+      });
+      finish.draw([{ scene: model, camera }]);
+      renderer.setRenderTarget(null);
+      for (const [node, visible] of before) node.visible = visible;
+    }
   }
 
   /** Relights a moving model from the probes around it. */

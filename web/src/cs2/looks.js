@@ -25,7 +25,7 @@ const DEFAULT_AGENTS = { 2: "tm_phoenix", 3: "ctm_sas" };
 /** Width of painted textures: held up close, and seen on others. */
 export const CLOSE = 2048;
 export const FAR = 1024;
-/** Milliseconds it takes to copy a model. */
+/** About how many milliseconds it takes to dress a model; a round brings about a hundred. */
 const DRESSING = 2;
 
 export function gunModel(name) {
@@ -174,10 +174,7 @@ export class Looks {
     const body = await this.dress(agent, point, {
       casts: !inside, size, keep: (part) => /firstperson/.test(part) === inside && !/defusekit/.test(part) && !(glove && /default_gloves/.test(part)),
     });
-    if (!glove) {
-      await this.game.ready(body.root);
-      return body;
-    }
+    if (!glove) return body;
     let skin;
     agent.scene.traverse((node) => /bare_arm/.test(vmatOf(node)?.Name) && (skin = vmatOf(node)));
     const hands = await this.dress(glove, point, {
@@ -201,7 +198,6 @@ export class Looks {
       body.root.add(mesh);
     }
     letGo(worn, hands.materials);
-    await this.game.ready(body.root);
     return { root: body.root, materials: [...body.materials, ...hands.materials] };
   }
 
@@ -246,7 +242,6 @@ export class Looks {
       node.frustumCulled = false;
       node.onBeforeRender = () => this.game.follow(node.material, point);
     });
-    await this.game.ready(root);
     return { root, materials };
   }
 

@@ -58,6 +58,19 @@ const PARTS = {
   stattrak: "weapons/models/shared/stattrak/stattrak_module", "stattrak-knife": "weapons/models/shared/stattrak/stattrak_module_knife",
   nametag: "weapons/models/shared/nametag/nametag_module",
 };
+/** Whose third-person shot is not named like the rest. */
+const KICKS = { cz75a: "cz75", elite: "right1_elite" };
+/** What people do with a gun other than hold and shoot it, in first and in third person. */
+function moves(kind, folder, ending, outside, outsideEnding) {
+  const [view, world] = ["anims/viewmodel", "anims/world"];
+  if (kind.startsWith("c4")) return [`${view}/${folder}/plant_${ending}`, `${world}/${outside}/planting`, `${world}/${outside}/planting_crouch`];
+  if (kind.startsWith("grenade")) {
+    const throws = ["throw_overhand", "throw_underhand"];
+    return [...["pullpin", ...throws].map((step) => `${view}/${folder}/${step}_${ending}`), ...throws.map((step) => `${world}/${THROWN.join(`/${step}_`)}`)];
+  }
+  // One of them is spelled with two underscores in the game.
+  return [`${view}/${folder}/reload_${ending}`, ...["reload", "reload_crouch", "reload__crouch"].map((step) => `${world}/${outside}/${step}_${outsideEnding}`)];
+}
 const gunModel = (name, kind) => `weapons/models/${kind.includes("/") ? kind : `${name}/weapon_${kind}_${name}`}.vmdl`;
 /** Only the T side's animations include the bomb. */
 const holder = (name) => (name === "c4" ? PLAYERS.t : PLAYERS.ct);
@@ -91,7 +104,13 @@ const guns = Object.entries(GUNS).flatMap(([name, [kind, folder, ending = folder
     clips: ["idle", "idle1", "shoot1", "shoot_right1", "light_miss1", "draw"].map((step) => `anims/viewmodel/${folder}/${step}_${ending}`),
     beside: STANCES.map((step) => `animation/anims/world/${outside}/${step}_${outsideEnding}`),
   }),
+  ...(kind.startsWith("knife") ? [] : [() => build(`move-${name}.glb`, pak, `agents/models/${holder(name)}/${holder(name)}.vmdl_c`, {
+    meshes: null, clips: moves(kind, folder, ending, outside, outsideEnding),
+    // The kick of a shot is a difference too.
+    beside: /grenade|c4/.test(kind) ? [] : [`animation/anims/world/${outside}/shoot_${KICKS[name] ?? outsideEnding}`],
+  })]),
 ]);
+people.push(() => build("defuse.glb", pak, `agents/models/${PLAYERS.ct}/${PLAYERS.ct}.vmdl_c`, { meshes: null, clips: ["defuse_loop_rifle", "defuse_crouch_loop_rifle"].map((name) => `anims/world/shared/defuse/${name}`) }));
 const archives = { pak, shaders: join(game, "shaders_vulkan_dir.vpk") };
 const looks = [() => make("looks.json", pak, exportLooks), async () => {
   const names = await list(pak, "agents/models/", "vmdl_c");

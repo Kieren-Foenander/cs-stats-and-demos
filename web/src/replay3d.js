@@ -13,6 +13,8 @@ const LINGER = 2.5 * SECOND;
 /** Where the camera over a shoulder wants to be: back, and to the right. */
 const BEHIND = [105, 20];
 const FREE_FOV = 60;
+/** The longest a picture stands still for the next round, in milliseconds. */
+const PATIENCE = 2000;
 
 /** The game's fields of view are as wide as a 4:3 screen. */
 const vertical = (fov) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(radians(fov) / 2) * 0.75));
@@ -30,14 +32,20 @@ export class ReplayStage extends Stage {
     this.names = true;
     this.fly = new Fly(this);
     this.tick = round.from;
+    this.still = true;
   }
 
-  setRound(round) {
+  /** Resolves once the round can be shown. The picture stands still until then, or it would stutter with all that is new. */
+  async setRound(round) {
     this.round = round;
     this.ticks = round.ticks;
     this.tick = round.from;
     if (this.loaded) this.fillAir();
-    if (this.hands) this.prepare();
+    if (!this.hands) return;
+    this.still = true;
+    const work = (this.work = this.prepare());
+    await Promise.race([work, new Promise((next) => setTimeout(next, PATIENCE))]);
+    if (this.work === work && this.opened) this.still = false;
   }
 
   fillAir() {
@@ -47,7 +55,7 @@ export class ReplayStage extends Stage {
   }
 
   /** Also everyone's own arms, for when they are looked through, and what lies about in this round. */
-  prepare() {
+  async prepare() {
     const { looks } = this.world;
     this.props ??= new Props(looks, this.scene, place);
     const loose = this.props.set({
@@ -55,13 +63,34 @@ export class ReplayStage extends Stage {
       items: this.round.loose().map(({ name, item, ...rest }) => ({ ...rest, gun: looks.gun(gunModel(name), item) })).filter(({ gun }) => gun),
     });
     const others = this.actors.filter(({ player }) => !this.watched.includes(player)).flatMap(({ player }) => this.armsOf(player).map(([arms, guns]) => arms.carry(guns)));
-    return Promise.all([super.prepare(), loose, ...others]);
+    await Promise.all([super.prepare(), loose, ...others]);
+    if (this.opened) await this.rehearse();
   }
 
+  /** Everyone, their arms and guns, and what lies about, also those nobody sees yet. */
+  rehearse() {
+    const bodies = this.actors.flatMap(({ sides }) => Object.values(sides)), props = this.props.things.map(({ prop }) => ({ root: prop.body }));
+    return this.game.rehearse([...bodies, ...this.hands.owners.values(), ...props].map(({ root }) => root).filter(Boolean), this.world.looks.turns);
+  }
+
+  /** What any round can show is made ready while the map loads. */
   async build(map) {
+    const effects = this.game.reading.then((cards) => cards?.prepare(this.game.finish.target, this.world.loading)).catch((problem) => console.warn(problem.message));
     const problems = await super.build(map);
-    if (this.loaded) this.fillAir();
+    await effects;
+    if (!this.loaded) return problems;
+    const { turns } = this.world.looks;
+    this.fillAir();
+    turns.watching = false;
+    await this.rehearse();
+    turns.watching = true;
+    this.opened = true;
+    this.still = false;
     return problems;
+  }
+
+  doing(player, tick) {
+    return this.round.doing(player, tick);
   }
 
   follow(player) {
@@ -147,6 +176,7 @@ export class ReplayStage extends Stage {
   }
 
   draw(now) {
+    if (this.still) return;
     const viewpoint = this.viewpoint();
     const watched = this.mode === "free" ? null : this.watching();
     if (this.mode === "eyes") this.eye(viewpoint, this.fovOf(viewpoint), this.round.dead(viewpoint, this.tick) ? [] : this.round.punch(viewpoint, this.tick));

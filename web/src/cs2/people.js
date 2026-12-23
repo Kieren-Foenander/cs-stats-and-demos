@@ -14,9 +14,22 @@ const stance = (gun) => (!gun || gun.model.startsWith("knife") || THROWN.has(gun
 
 /** How everyone on a side moves; falling over is a clip of its own. */
 async function movements(side) {
-  const all = await Promise.all([load(side === 2 ? "player-t" : "player-ct"), load("fall")]);
+  const all = await Promise.all([load(side === 2 ? "player-t" : "player-ct"), load("fall"), load("defuse")]);
   return all.flatMap(({ animations }) => animations);
 }
+
+/** What a clip of a gun is for. Those that `add` only hold a difference, `upper` ones leave the legs alone. */
+const CLIPS = [
+  [/^view-(idle|draw|reload|pullpin|plant)/, (clip) => ({ kind: /-([a-z]+)/.exec(clip)[1] })],
+  [/^view-throw_(over|under)hand/, (clip) => ({ kind: clip.includes("under") ? "toss" : "throw" })],
+  [/^view-/, () => ({ kind: "shoot" })],
+  [/^world-reload/, (clip) => ({ kind: clip.includes("crouch") ? "reloadLow" : "reloadBody", upper: true })],
+  [/^world-throw/, (clip) => ({ kind: clip.includes("under") ? "tossBody" : "throwBody", upper: true })],
+  [/^world-planting/, (clip) => ({ kind: clip.includes("crouch") ? "plantLow" : "plantBody" })],
+  [/^world-shoot/, () => ({ kind: "kick", add: true })],
+  [/crouch/, () => ({ kind: "crouch", add: true })],
+  [/./, () => ({ kind: "stand", add: true })],
+];
 
 /** A skeleton that plays clips at an exact time instead of over time. */
 class Puppet {
@@ -32,8 +45,12 @@ class Puppet {
       this.root = root;
       this.materials.push(...materials);
       this.hand = root.getObjectByName("wpn");
+      this.bones = new Set();
+      root.traverse(({ name }) => this.bones.add(name));
+      this.upper = new Set();
+      for (const top of ["spine_1", "wpnPivot"]) root.getObjectByName(top)?.traverse(({ name }) => this.upper.add(name));
       this.mixer = new THREE.AnimationMixer(root);
-      for (const { name, duration, tracks } of clips) this.clips.set(name, new THREE.AnimationClip(name, duration, tracks.filter((track) => root.getObjectByName(track.name.split(".")[0]))));
+      for (const { name, duration, tracks } of clips) this.clips.set(name, new THREE.AnimationClip(name, duration, tracks.filter((track) => this.bones.has(track.name.split(".")[0]))));
     });
   }
 
@@ -61,25 +78,36 @@ class Puppet {
       });
       slot.materials = materials;
       slot.group.add(root);
-      const known = (bone) => this.root.getObjectByName(bone);
-      for (const clip of hold.animations) {
-        const tracks = clip.tracks.flatMap((track) => {
-          const [bone, property] = track.name.split(".");
-          const target = own.get(bone) ?? (known(bone) ? bone : null);
-          if (!target || bone === "weapon") return [];
-          const copy = track.clone();
-          copy.name = `${target}.${property}`;
-          return [copy];
-        });
-        const kind = /^view-(idle|draw)/.exec(clip.name)?.[1] ?? (clip.name.startsWith("view-") ? "shoot" : /crouch/.test(clip.name) ? "crouch" : "stand");
-        slot.clips[kind] ??= `${name}-${kind}`;
-        const adds = clip.name.startsWith("view-") ? THREE.NormalAnimationBlendMode : THREE.AdditiveAnimationBlendMode;
-        this.clips.set(`${name}-${kind}`, new THREE.AnimationClip(`${name}-${kind}`, clip.duration, tracks, adds));
-      }
+      this.learn(slot, own, hold.animations);
       this.hand.add(slot.group);
+      // Nice to have, so nothing waits for it. Knives have none.
+      if (!gun.model.startsWith("knife")) load(`move-${gun.model}`).then(({ animations }) => this.held.get(gun) === slot && this.learn(slot, own, animations), () => {});
     });
     slot.ready.catch(() => this.held.delete(gun));
     return slot.ready;
+  }
+
+  /** Makes the clips of a gun move this body and its `own` parts. */
+  learn(slot, own, animations) {
+    for (const clip of animations) {
+      const { kind, upper, add } = CLIPS.find(([name]) => name.test(clip.name))[1](clip.name);
+      if (slot.clips[kind]) continue;
+      const tracks = clip.tracks.flatMap((track) => {
+        const [bone, property] = track.name.split(".");
+        const target = own.get(bone) ?? (this.bones.has(bone) && (!upper || this.upper.has(bone)) ? bone : null);
+        if (!target || bone === "weapon") return [];
+        const copy = track.clone();
+        copy.name = `${target}.${property}`;
+        return [copy];
+      });
+      const name = (slot.clips[kind] = `${slot.name}-${kind}`);
+      this.clips.set(name, new THREE.AnimationClip(name, clip.duration, tracks, add ? THREE.AdditiveAnimationBlendMode : THREE.NormalAnimationBlendMode));
+    }
+  }
+
+  /** How many seconds a clip lasts, or -1 without it. */
+  length(name) {
+    return this.clips.get(name)?.duration ?? -1;
   }
 
   hold(gun) {
@@ -119,11 +147,11 @@ class Puppet {
     return new THREE.Matrix4().makeTranslation(new THREE.Vector3(...at).multiplyScalar(INCH)).premultiply(node.matrixWorld);
   }
 
-  /** `pose` lists [clip, weight, time in it]; `added` goes on top. */
-  strike(pose, added = []) {
+  /** `pose` lists [clip, weight, time in it]; `added` goes on top. `over` takes the place of both where it moves a bone. */
+  strike(pose, added = [], over = null) {
     const total = pose.reduce((sum, [, weight]) => sum + weight, 0) || 1;
     const used = new Set();
-    for (const [name, share, time] of [...pose, ...added.map(([name, weight, time]) => [name, weight * total, time])]) {
+    for (const [name, share, time] of [...pose, ...added.map(([name, weight, time]) => [name, weight * total, time]), ...(over ? [[over[0], over[1] * OVER * total, over[2]]] : [])]) {
       const weight = share / total;
       const clip = this.clips.get(name);
       if (!clip || weight < 0.001) continue;
@@ -147,8 +175,14 @@ class Puppet {
     }, () => {});
   }
 }
+/** Beside a weight this large all others vanish. */
+const OVER = 1e4;
 /** Gun parts share names between guns, so each gets a number. */
 let guns = 0;
+
+/** Ticks from the start of a throw until the grenade leaves the hand. */
+export const LEAVES = 6;
+const ease = (share) => share * share * (3 - 2 * share);
 
 const SPINE = ["spine_1", "spine_2", "spine_3"];
 const RUN = 225;
@@ -157,8 +191,8 @@ const LEFT = new THREE.Vector3(1, 0, 0);
 
 /** Someone seen from outside. `look` and what `gunOf` gives come from Looks. */
 export class Actor {
-  constructor(looks, scene, player, { gunOf, look }) {
-    Object.assign(this, { looks, scene, player, gunOf, look });
+  constructor(looks, scene, player, { gunOf, doing, look }) {
+    Object.assign(this, { looks, scene, player, gunOf, doing, look });
     this.sides = {};
   }
 
@@ -212,8 +246,27 @@ export class Actor {
     }
     const gun = this.gunOf(state, this.player, tick);
     const own = puppet.hold(gun);
-    puppet.strike(steps(state, tick, stance(gun)), [[own.stand, 1 - state.duck, 0], [own.crouch, state.duck, 0]]);
-    this.lean(puppet, state.pitch);
+    const { kind, age, since } = this.doing(this.player, tick);
+    const time = age / TICKS;
+    const low = state.duck > 0.5;
+    if (kind === "plant" || kind === "defuse") {
+      const clip = kind === "plant" ? own[low ? "plantLow" : "plantBody"] : low ? "world-defuse_crouch_loop_rifle" : "world-defuse_loop_rifle";
+      const length = puppet.length(clip);
+      if (length > 0) return puppet.strike([[clip, 1, kind === "plant" ? time : time % length]]);
+    }
+    const busy = { reload: own[low ? "reloadLow" : "reloadBody"] ?? own.reloadBody, throw: own.throwBody, toss: own.tossBody }[kind];
+    const left = busy ? puppet.length(busy) - time : -1;
+    // Moves blend in and out in a moment instead of jumping.
+    const share = Math.min(1, time / 0.12, left / 0.2);
+    puppet.strike(steps(state, tick, stance(gun)), [[own.stand, 1 - state.duck, 0], [own.crouch, state.duck, 0], ...(since / TICKS < puppet.length(own.kick) ? [[own.kick, 1, since / TICKS]] : [])], share > 0 ? [busy, ease(share), time] : null);
+    this.bare(puppet, gun, kind, age);
+    if (share < 0.5 || kind === "reload") this.lean(puppet, state.pitch);
+    else this.lean(puppet, state.pitch * 0.5);
+  }
+
+  /** A grenade is gone once it has left the hand. */
+  bare(puppet, gun, kind, age) {
+    if (THROWN.has(gun?.model) && (kind === "throw" || kind === "toss") && age >= LEAVES) puppet.held.get(gun).group.visible = false;
   }
 
   /** Bends the back to look up or down, taking arms and gun along. */
@@ -296,17 +349,24 @@ export class Hands {
     this.offset = new THREE.Vector3(-x * this.mirror, z, y).multiplyScalar(INCH);
   }
 
-  /** `since` counts ticks: from the last bullet, and from taking the gun out. */
-  update(puppet, gun, since, camera) {
+  /** `since` counts ticks: from the last bullet, and from taking the gun out. `doing` is what else goes on. */
+  update(puppet, gun, since, camera, { kind, age } = {}) {
     for (const { root } of this.owners.values()) if (root && root !== puppet?.root) root.removeFromParent();
     if (!puppet?.root) return false;
     this.scene.add(puppet.root);
     const own = puppet.hold(gun);
     if (!own.idle) return false;
-    const reach = (kind) => (own[kind] ? puppet.clips.get(own[kind]).duration : -1);
-    const [fired, drawn] = [since.fired / TICKS, since.drawn / TICKS];
-    const pose = fired < reach("shoot") ? [own.shoot, 1, fired] : drawn < reach("draw") ? [own.draw, 1, drawn] : [own.idle, 1, 0];
-    puppet.strike([pose]);
+    const reach = (kind) => puppet.length(own[kind]);
+    const [fired, drawn, time] = [since.fired / TICKS, since.drawn / TICKS, age / TICKS];
+    const pose = () => {
+      if (kind === "pullpin" && own.pullpin && drawn > time) return [own.pullpin, 1, time];
+      if ((kind === "throw" || kind === "toss" || kind === "reload" || kind === "plant") && time < reach(kind)) return [own[kind], 1, time];
+      // With another of the same in the bag, that one comes out.
+      if ((kind === "throw" || kind === "toss") && own[kind] && time - reach(kind) < reach("draw")) return [own.draw, 1, time - reach(kind)];
+      return fired < reach("shoot") ? [own.shoot, 1, fired] : drawn < reach("draw") ? [own.draw, 1, drawn] : [own.idle, 1, 0];
+    };
+    puppet.strike([pose()]);
+    if (THROWN.has(gun.model) && (kind === "throw" || kind === "toss") && age >= LEAVES && time < reach(kind)) puppet.held.get(gun).group.visible = false;
     const { root } = puppet;
     root.quaternion.copy(camera.quaternion).multiply(HALF_TURN);
     root.scale.x = this.mirror;
