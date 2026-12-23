@@ -277,7 +277,7 @@ export class Cards {
     const painters = Object.values(this.library.systems).flatMap(drawn).map((def) => this.painter(def));
     await Promise.allSettled([...painters.map((painter) => painter.ready), ...names.map((name) => this.marks.prepare(name))]);
     await map;
-    this.lay([], { world: camera });
+    this.lay([], {});
     const pass = this.passes.world;
     for (const painter of painters.filter(({ loaded }) => loaded)) {
       const batch = painter.batch(painter.glows ? glow : scene);
@@ -297,7 +297,7 @@ export class Cards {
     this.render(renderer, "world", camera, target);
     this.bloom.render(renderer);
     renderer.setRenderTarget(null);
-    this.lay([], { world: camera });
+    this.lay([], {});
   }
 
   painter(def) {
@@ -322,7 +322,7 @@ export class Cards {
       }
     }
     for (const pass of Object.values(this.passes)) pass.cards = pass.glows = 0;
-    const views = { world: view(cameras.world), held: cameras.held && view(cameras.held) };
+    const views = { world: cameras.world && view(cameras.world), held: cameras.held && view(cameras.held) };
     const far = ({ at }) => Math.hypot(...at.map((value, k) => value - views.world.eye[k]));
     let order = 0;
     for (const show of shows.map((each) => ({ ...each, far: far(each) })).sort((a, b) => b.far - a.far)) {
