@@ -2,6 +2,7 @@
 // exposure, the map's tone curve and its colour grading.
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { Detail } from "./detail.js";
 import { INCH, surfaceMaterial, toLinear } from "./surface.js";
 import { Smokes } from "./smoke.js";
 import { loadCards } from "./effects/render.js";
@@ -17,6 +18,12 @@ const ATTRIBUTES = [
 export const CASTERS = 1;
 /** How far from the fight things still cast a shadow, in metres. */
 export const SHADE = 12;
+/** Width of textures nobody is close to, on the map and in the scenery around it. */
+const NEARBY = 1024;
+const DISTANT = 512;
+/** The upright field of view of players, and below which one looks through a scope. */
+const EYES = 73.74;
+const SCOPED = 50;
 const DEFAULT_CURVE = [0, 0.15, 0.5, 0.1, 0.2, 0.02, 0.3, 4];
 
 /** Scene metres to the game's inches. */
@@ -36,11 +43,12 @@ const FOG = ["uGradientColor", "uGradientRange", "uGradientHeight", "tFogSky", "
 
 /** One exported map: `name` is its file here, `map` the game's own name for it. */
 class Place {
-  constructor(renderer, name, map) {
+  constructor(renderer, name, map, size) {
     this.renderer = renderer;
     this.name = name;
     this.map = map;
     this.textures = new Textures(renderer, map.replaceAll("/", "~"));
+    this.detail = new Detail(this.textures, size);
     this.group = new THREE.Group();
     // Nothing on a map moves, so its thousands of positions need no upkeep.
     this.group.updateMatrixWorld = () => {};
@@ -121,7 +129,7 @@ class Place {
     fill(textures.cubes(`maps/${map}/cubemaps/env_cubemap_array.vtex`), (cubes) => (this.reflections = cubes));
     if (cubemapFog?.sky) {
       const { sky, start, end, falloff, lodBias, height } = cubemapFog;
-      fill(textures.get(sky.texture, { largest: 1024 }), (texture) => {
+      fill(textures.get(sky.texture), (texture) => {
         uniforms.tFogSky.value = texture;
         uniforms.uSkyTurn.value.copy(skyTurn(sky));
         uniforms.uCubeFog.value.set(-start / (end - start), 1 / (end - start), lodBias, falloff);
@@ -148,7 +156,7 @@ class Place {
     for (const { material: number, lightmap, cubemap, probe, start, count, low, high } of groups) {
       const key = `${number},${lightmap}`;
       if (!made.has(key)) {
-        const material = surfaceMaterial(materials[number], { shared: this.uniforms, lighting: this.places(), textures: this.textures, world: true, lightmap });
+        const material = surfaceMaterial(materials[number], { shared: this.uniforms, lighting: this.places(), textures: this.detail, world: true, lightmap });
         made.set(key, material);
         ready.push(material.userData.ready);
       }
@@ -164,6 +172,7 @@ class Place {
       mesh.userData.around = around(cubemap, probe);
       mesh.onBeforeRender = () => this.surround(mesh.material, cubemap, probe);
       this.group.add(mesh);
+      mesh.material.userData.ready.then(() => this.detail.wear(mesh, mesh.material.userData));
     }
     return ready;
   }
@@ -210,6 +219,7 @@ class Place {
   }
 
   dispose() {
+    this.detail.dispose();
     this.textures.dispose();
   }
 }
@@ -269,7 +279,7 @@ class Sight {
 /** The map people play on, with the scenery around it and everything after. */
 export class GameScene extends Place {
   constructor(renderer, map) {
-    super(renderer, map, map);
+    super(renderer, map, map, NEARBY);
     this.shadow = new PlayerShadow(renderer, this.uniforms);
     this.finish = new Finish(renderer);
     this.behind = new THREE.Scene();
@@ -282,9 +292,9 @@ export class GameScene extends Place {
   async prepare({ backdrop, lighting: { sky, grade, exposure } }) {
     this.finish.grade(grade, exposure);
     const jobs = [];
-    if (sky) jobs.push(this.textures.get(sky.texture, { largest: 2048 }).then((texture) => this.behind.add(skyDome(texture, sky)), (problem) => console.warn(problem.message)));
+    if (sky) jobs.push(this.textures.get(sky.texture).then((texture) => this.behind.add(skyDome(texture, sky)), (problem) => console.warn(problem.message)));
     if (backdrop) {
-      const distance = new Place(this.renderer, `${this.map}-sky`, backdrop.map);
+      const distance = new Place(this.renderer, `${this.map}-sky`, backdrop.map, DISTANT);
       for (const name of FOG) distance.uniforms[name] = this.uniforms[name];
       distance.uniforms.uPlace.value.set(...backdrop.origin, backdrop.scale);
       this.distance = distance;
@@ -301,17 +311,37 @@ export class GameScene extends Place {
     await this.smokes.ready.catch((problem) => console.warn(problem.message));
   }
 
+  /** The place among the distant scenery that matches one on the map. */
+  far(point) {
+    const { x, y, z, w: scale } = this.distance?.uniforms.uPlace.value ?? new THREE.Vector4(0, 0, 0, 1);
+    return point.clone().divideScalar(scale).add(new THREE.Vector3(y, z, x).multiplyScalar(INCH));
+  }
+
   /** The camera among the distant scenery that matches the one on the map. */
   lookBehind(camera) {
     const { behindCamera, distance } = this;
-    const { x, y, z, w: scale } = distance?.uniforms.uPlace.value ?? new THREE.Vector4(0, 0, 0, 1);
     behindCamera.copy(camera, false);
-    behindCamera.position.copy(camera.position).divideScalar(scale).add(new THREE.Vector3(y, z, x).multiplyScalar(INCH));
+    behindCamera.position.copy(this.far(camera.position));
     Object.assign(behindCamera, { near: 0.05, far: 20_000 });
     behindCamera.updateProjectionMatrix();
     behindCamera.updateMatrixWorld();
     if (distance) toGame(behindCamera.position, distance.uniforms.uEye.value);
     return behindCamera;
+  }
+
+  /** Has textures as sharp as the picture can show, also where `onlookers` stand, who may be looked through next. */
+  sharpen(camera) {
+    if (camera && !this.detail.due()) return null;
+    const pixels = (fov) => this.finish.target.height / 2 / Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+    let people = (this.onlookers?.() ?? []).map((at) => ({ at, pixels: pixels(EYES) }));
+    // While playing they take turns, looking for everyone at once takes milliseconds.
+    if (camera) people = people.slice((this.turn = ((this.turn ?? 0) + 1) % (people.length || 1)), this.turn + 1);
+    // A scope reaches far, but only where it points.
+    const own = (camera) => ({ at: camera.position, pixels: pixels(camera.fov), view: camera.fov < SCOPED ? new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)) : null });
+    return Promise.all([
+      this.detail.look([...(camera ? [own(camera)] : []), ...people]),
+      this.distance?.detail.look(camera ? [own(this.behindCamera)] : people.map(({ at, pixels }) => ({ at: this.far(at), pixels }))),
+    ]);
   }
 
   /**
@@ -320,6 +350,7 @@ export class GameScene extends Place {
    */
   async compile(...views) {
     const { renderer, finish } = this;
+    await this.sharpen();
     const all = [{ scene: this.behind, camera: this.lookBehind(views[0].camera) }, ...views];
     const preparing = all.map(({ scene, camera }) => {
       // What a shader has to put out depends on where it draws to.
@@ -373,6 +404,7 @@ export class GameScene extends Place {
     this.finish.settled = this.stood.distanceTo(camera.position) < 1.5;
     this.stood.copy(camera.position);
     this.finish.render([{ scene: this.behind, camera: this.lookBehind(camera) }, { scene, camera }], this.smokes, overlay, this.cards);
+    this.sharpen(camera);
   }
 
   dispose() {
@@ -412,7 +444,8 @@ class PlayerShadow {
     const depth = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
     depth.compareFunction = THREE.LessEqualCompare;
     depth.minFilter = depth.magFilter = THREE.LinearFilter;
-    this.target = new THREE.WebGLRenderTarget(size, size, { depthTexture: depth });
+    // Only its depth is ever looked at, so its color is as small as can be.
+    this.target = new THREE.WebGLRenderTarget(size, size, { depthTexture: depth, format: THREE.RedFormat });
     this.camera = new THREE.OrthographicCamera(-SHADE, SHADE, SHADE, -SHADE, 1, 81);
     this.camera.layers.set(CASTERS);
     this.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
