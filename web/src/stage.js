@@ -93,7 +93,8 @@ function release() {
  * `guns` are model names by the weapon numbers in `ticks`. `watched` lists
  * out of whose eyes to look first, by place in `ticks`. `looks` says what each
  * player wears and `held` finds the item a player holds at a tick; without them
- * everyone has the default ones.
+ * everyone has the default ones. `viewmodel` is how the first of `watched` has
+ * their gun on screen, `{fov, x, y, z, left}`; the others' is in their looks.
  */
 export class Stage {
   constructor(element, { map, ticks, weapons, viewmodel, watched, looks = [], held = () => null, progress }) {
@@ -141,7 +142,7 @@ export class Stage {
     if (!this.running) return;
     const gunOf = (state, player, tick) => this.gunOf(state, player, tick);
     for (let player = 0; player < this.ticks.players; player++) this.actors.push(new Actor(wardrobe, this.scene, player, { gunOf, look: this.looks[player] }));
-    this.hands = new Hands(wardrobe, this.viewmodel);
+    this.hands = new Hands(wardrobe);
     this.resize();
     await this.prepare();
   }
@@ -218,9 +219,12 @@ export class Stage {
     if (!this.hands || player === null) return null;
     const state = this.ticks.at(player, this.tick);
     if (!state?.health) return null;
-    const arms = this.hands.arms(player, state.side, this.looks[player]);
-    const shown = this.hands.update(arms, this.gunOf(state, player, this.tick), { fired, drawn: this.drawnSince(player, state.weapon) }, this.camera);
-    return shown ? this.hands : null;
+    const { looks: { [player]: look }, hands } = this;
+    const [fov, x, y, z] = look?.viewmodel ?? [];
+    hands.hold({ fov, x, y, z, left: look?.leftHanded, ...(player === this.watched[0] && this.viewmodel) });
+    const arms = hands.arms(player, state.side, look);
+    const shown = hands.update(arms, this.gunOf(state, player, this.tick), { fired, drawn: this.drawnSince(player, state.weapon) }, this.camera);
+    return shown ? hands : null;
   }
 
   /** Something drawn over the picture at a point in it; returns where, or null. */

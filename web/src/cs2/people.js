@@ -265,12 +265,10 @@ function steps(state, tick, kind) {
 
 /** The arms and guns of whoever the camera looks out of. */
 export class Hands {
-  constructor(looks, { fov = 60, x = 1, y = 1, z = -1 } = {}) {
-    this.scene = new THREE.Scene();
-    const vertical = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) / 2) * 0.75);
-    this.camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(vertical), 1, 0.01, 20);
-    this.offset = new THREE.Vector3(-x, z, y).multiplyScalar(INCH);
+  constructor(looks) {
     this.looks = looks;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.01, 20);
     this.owners = new Map();
   }
 
@@ -279,6 +277,14 @@ export class Hands {
     const key = `${player} ${side}`;
     if (!this.owners.has(key)) this.owners.set(key, new Puppet(this.looks, { side, look, size, inside: true }));
     return this.owners.get(key);
+  }
+
+  /** Where someone has their gun on screen, as their settings say. */
+  hold({ fov = 60, x = 1, y = 1, z = -1, left = false }) {
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) / 2) * 0.75));
+    this.camera.updateProjectionMatrix();
+    this.mirror = left ? -1 : 1;
+    this.offset = new THREE.Vector3(-x * this.mirror, z, y).multiplyScalar(INCH);
   }
 
   /** `since` counts ticks: from the last bullet, and from taking the gun out. */
@@ -294,6 +300,7 @@ export class Hands {
     puppet.strike([pose]);
     const { root } = puppet;
     root.quaternion.copy(camera.quaternion).multiply(HALF_TURN);
+    root.scale.x = this.mirror;
     root.position.copy(this.offset).applyQuaternion(root.quaternion).add(camera.position);
     puppet.point.splice(0, 3, camera.position.z / INCH, camera.position.x / INCH, camera.position.y / INCH);
     this.camera.position.copy(camera.position);

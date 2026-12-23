@@ -55,6 +55,10 @@ void main() {
   vPosition = world.zxy / ${INCH};
   vNormalWs = (mat3(modelMatrix) * objectNormal).zxy;
   vTangentWs = vec4((mat3(modelMatrix) * objectTangent).zxy, frame.w);
+  #ifndef WORLD
+    /* Left-handed people's guns are mirrored. */
+    if (determinant(mat3(modelMatrix)) < 0.0) vTangentWs.w = -vTangentWs.w;
+  #endif
   #ifdef WORLD
     vec2 second = uv2;
     vLight = light;
