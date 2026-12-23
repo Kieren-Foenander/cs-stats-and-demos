@@ -8,7 +8,7 @@ export const signed = (value, digits = 1) => `${value > 0 ? "+" : value < 0 ? "â
 
 /** Label, what it is, whether more is better. */
 const COLUMNS = [
-  ["K"], ["D"], ["A"],
+  ["K"], ["D", "Deaths to an enemy."], ["A"],
   ["Damage", "Damage done to enemies, per round (ADR)."],
   ["KAST", "Rounds with a kill or an assist, survived, or avenged by a teammate."],
   ["HS", "Kills that were headshots."],
@@ -37,10 +37,11 @@ function personRow(match, player, seat) {
   const whole = (key) => sum(parts, ({ his }) => his[key]);
   const you = seat === match.owner;
   const name = you ? "You" : player.name;
+  // Like the Match Report: enemies only, also after the round has ended.
   const kills = match.kills.filter((kill) => kill.killer?.seat === seat);
-  const deaths = match.kills.filter((kill) => kill.victim.seat === seat);
+  const deaths = match.kills.filter((kill) => kill.killer && kill.victim.seat === seat);
   const [firstWon, firstLost] = [kills, deaths].map((list) => list.filter((kill) => kill.opening));
-  const assists = match.kills.filter((kill) => kill.assister === seat);
+  const assists = match.kills.filter((kill) => kill.killer && kill.assister === seat);
   const listed = (text, title, list) => counted(text, `${title}: ${name}`, () => list.map(killRow));
   /** Rounds behind a sum, the ones that made it first. */
   const rounds = (text, title, key, say, chosen = parts.filter(({ his }) => his[key])) =>

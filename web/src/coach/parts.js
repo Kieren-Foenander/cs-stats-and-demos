@@ -34,7 +34,7 @@ export function fightRow(fight, sign = null) {
     title: won ? `You killed ${name}` : name ? `${name} killed you` : "You died",
     detail: `${where(fight)}, ${clock(round, fight.tick)} in, ${place}`,
     more: won ? (sign && me.signs.includes(sign) ? evidence(sign, fight) : `Your ${me.weapon} against ${foe.weapon || "nothing"}`) : why(fight),
-    side: fight.decided ? h("span", { class: "soft" }, "round over") : change(won ? fight.moved : -(fight.before - fight.after)),
+    side: change(won ? fight.moved : -(fight.before - fight.after)),
   };
 }
 

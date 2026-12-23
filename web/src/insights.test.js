@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { alone, habit, lineups, practiceConfig, recent, setpos } from "./insights.js";
 
-const fight = (won, signs = [], more = {}) => ({ won, moved: won ? 0.2 : -0.2, cost: won ? 0 : 0.2, decided: false, me: { signs, mates: 3, nearestMate: 300, ...more.me }, foe: {}, ...more });
+const fight = (won, signs = [], more = {}) => ({ won, moved: won ? 0.2 : -0.2, cost: won ? 0 : 0.2, me: { signs, mates: 3, nearestMate: 300, ...more.me }, foe: {}, ...more });
 const times = (count, make) => Array.from({ length: count }, make);
 
 test("a habit costs the fights it lost beyond the usual", () => {

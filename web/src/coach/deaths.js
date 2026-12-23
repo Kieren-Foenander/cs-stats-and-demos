@@ -17,7 +17,7 @@ export function deaths(picked) {
   return [
     h("div", { class: "figures" },
       figure(counted(count(deaths.length), "Your deaths", () => rows(deaths)), "deaths"),
-      figure(`−${points(mean(deaths.filter((death) => !death.decided), (death) => death.cost))}%`, "chance to win the round, per death"),
+      figure(`−${points(mean(deaths, (death) => death.cost))}%`, "chance to win the round, per death"),
       figure(counted(percent(rate(byEnemy, (death) => death.traded)), "Deaths a teammate traded", () => rows(traded)), "traded by a teammate"),
       figure(counted(percent(rate(byEnemy, (death) => death.me.shots === 0)), "Deaths without firing a bullet", () => rows(quiet)), "without firing back")),
     section("Why you died", "Each death counts once, under the plainest reason. The cost is how much your team's chance to win the round fell, less what a trade won back.",
@@ -26,7 +26,7 @@ export function deaths(picked) {
           open: () => openEvidence(reasonName(name), rows(items, name), REASONS[name].about),
           cells: [
             reasonName(name), REASONS[name].about, count(items.length), bar(items.length / deaths.length),
-            `${points(mean(items.filter((death) => !death.decided), (death) => death.cost))}%`,
+            `${points(mean(items, (death) => death.cost))}%`,
             percent(sum(items, (death) => death.cost) / (total || 1)),
           ],
         })))),

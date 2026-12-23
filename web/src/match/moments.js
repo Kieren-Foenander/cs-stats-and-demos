@@ -19,7 +19,7 @@ function told({ me, clutch, number, match }) {
 export function moments(match) {
   const rounds = match.rounds.filter(({ me, won }) => me && won != null).map((round) => ({ ...round, clutch: round.clutches.find(({ seat }) => seat === match.owner) }));
   const list = (title, chosen) => h("div", {}, h("h3", {}, title), chosen.length ? h("ol", { class: "happened" }, chosen.map((round) => {
-    const fights = match.fights.filter((fight) => fight.round.number === round.number && !fight.decided);
+    const fights = match.fights.filter((fight) => fight.round.number === round.number);
     const good = round.me.impact > 0;
     const telling = fights.reduce((a, b) => ((good ? b.moved > a.moved : b.moved < a.moved) ? b : a));
     // A round that went well is watched from its first kill on.
@@ -53,7 +53,7 @@ export function deathList(match) {
           foe ? h("span", { class: "stack" }, match.players[foe.seat].name, h("span", { class: "soft" }, foe.weapon || fight.weapon)) : "",
           placeName(me.place),
           fight.traded ? "Yes" : "No",
-          fight.decided ? h("span", { class: "soft" }, "round over") : change(-(fight.before - fight.after)),
+          change(-(fight.before - fight.after)),
         ],
       };
     })),

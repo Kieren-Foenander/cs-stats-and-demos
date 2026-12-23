@@ -21,6 +21,9 @@ export async function loadInsights() {
   return kept;
 }
 
+/** Kills after a round has ended change nothing, so nothing is learned from them. */
+const counts = (kill) => kill.before != null;
+
 /** Ties fights, rounds and matches together, so each knows where it belongs. */
 export function arrange({ matches, order }, reports) {
   const about = new Map(reports.map((report) => [report.id, report]));
@@ -29,7 +32,7 @@ export function arrange({ matches, order }, reports) {
     match.steamId = match.players[match.owner].steamId;
     match.rounds = match.rounds.map((round) => ({ ...round, match }));
     const rounds = new Map(match.rounds.map((round) => [round.number, round]));
-    match.fights = match.fights.filter((fight) => rounds.has(fight.round)).map((fight) => arrangeFight(fight, match, rounds.get(fight.round)));
+    match.fights = match.fights.filter((fight) => counts(fight) && rounds.has(fight.round)).map((fight) => arrangeFight(fight, match, rounds.get(fight.round)));
     match.mates = match.mates.map((death) => ({ ...death, match, round: rounds.get(death.round) }));
     match.throws = match.throws.map((thrown) => ({ ...thrown, match, round: rounds.get(thrown.round) }));
     return match;
@@ -50,16 +53,16 @@ export function arrangeMatch(insights, report) {
   }));
   const rounds = new Map(match.rounds.map((round) => [round.number, round]));
   match.kills = match.kills.map((kill) => ({ ...kill, round: rounds.get(kill.round), match }));
-  match.fights = match.kills.filter(({ killer, victim }) => [killer?.seat, victim.seat].includes(match.owner)).map((kill) => arrangeFight(kill, match, kill.round));
+  match.fights = match.kills.filter((kill) => counts(kill) && [kill.killer?.seat, kill.victim.seat].includes(match.owner)).map((kill) => arrangeFight(kill, match, kill.round));
   return match;
 }
 
 export function arrangeFight(fight, match, round) {
   const won = fight.killer?.seat === match.owner;
   const [me, foe] = won ? [fight.killer, fight.victim] : [fight.victim, fight.killer];
-  const moved = fight.before == null ? 0 : fight.before - fight.after;
+  const moved = fight.before - fight.after;
   // A death costs what it took from the round, less what a trade gave back.
-  return { ...fight, match, round, won, me, foe, moved: won ? moved : -moved, cost: won ? 0 : moved - (fight.back ?? 0), decided: fight.before == null };
+  return { ...fight, match, round, won, me, foe, moved: won ? moved : -moved, cost: won ? 0 : moved - (fight.back ?? 0) };
 }
 
 /** Everything the pages count, after the filters. */
@@ -102,8 +105,7 @@ export function group(items, key) {
 
 /** How far apart winning and losing a fight leave the round, on average. */
 export function swing(fights) {
-  const counted = fights.filter((fight) => !fight.decided);
-  return mean(counted.filter((fight) => fight.won), (fight) => fight.moved) + mean(counted.filter((fight) => !fight.won), (fight) => fight.cost);
+  return mean(fights.filter((fight) => fight.won), (fight) => fight.moved) + mean(fights.filter((fight) => !fight.won), (fight) => fight.cost);
 }
 
 /** Things a player can change. The rest of the signs only describe a fight. */
@@ -137,7 +139,7 @@ export function habit(sign, { fights, others, side }) {
 
 /** Dying out of a teammate's reach, priced by the trades it rules out. */
 export function alone({ deaths, others }) {
-  const possible = deaths.filter((death) => death.foe && death.me.mates > 0 && !death.decided);
+  const possible = deaths.filter((death) => death.foe && death.me.mates > 0);
   const near = possible.filter((death) => death.me.nearestMate < TRADE_REACH);
   const items = possible.filter((death) => death.me.nearestMate >= TRADE_REACH);
   const traded = (deaths) => rate(deaths, (death) => death.traded);
