@@ -6,6 +6,8 @@ import { CASTERS } from "./scene.js";
 import { INCH } from "./surface.js";
 
 const TICKS = 64;
+/** About how many milliseconds a gun's further clips take to take in. */
+const LEARNING = 0.5;
 
 const PISTOLS = new Set(["cz75a", "deagle", "elite", "fiveseven", "glock18", "hkp2000", "p250", "revolver", "taser", "tec9", "usp_silencer"]);
 const THROWN = new Set(["hegrenade", "flashbang", "smokegrenade", "decoy", "molotov", "incendiary"]);
@@ -81,7 +83,10 @@ class Puppet {
       this.learn(slot, own, hold.animations);
       this.hand.add(slot.group);
       // Nice to have, so nothing waits for it. Knives have none.
-      if (!gun.model.startsWith("knife")) load(`move-${gun.model}`).then(({ animations }) => this.held.get(gun) === slot && this.learn(slot, own, animations), () => {});
+      if (!gun.model.startsWith("knife")) load(`move-${gun.model}`).then(async ({ animations }) => {
+        await this.looks.turns.next(LEARNING);
+        if (this.held.get(gun) === slot) this.learn(slot, own, animations);
+      }, () => {});
     });
     slot.ready.catch(() => this.held.delete(gun));
     return slot.ready;
