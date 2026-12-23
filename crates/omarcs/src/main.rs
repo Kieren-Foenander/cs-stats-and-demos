@@ -9,6 +9,7 @@ mod game_files;
 mod geometry;
 mod highlights;
 mod hitbox;
+mod insights;
 mod match_facts;
 mod mechanics;
 mod metrics;
@@ -127,6 +128,14 @@ enum Command {
     },
     #[command(hide = true)]
     Bunzip { archive: PathBuf, output: PathBuf },
+    /// Print what the coach pages know about one Demo.
+    Coach {
+        demo: PathBuf,
+        /// SteamID64 or exact in-demo player name.
+        player: String,
+        #[arg(long)]
+        pretty: bool,
+    },
     /// Trace every bullet in the player's duels.
     Duels {
         demo: PathBuf,
@@ -254,6 +263,17 @@ fn run() -> Result<u8> {
         }
         Command::Bunzip { archive, output } => {
             autofetch::unpack(&archive, &output)?;
+        }
+        Command::Coach {
+            demo,
+            player,
+            pretty,
+        } => {
+            let parsed = parser_adapter::parse(&demo)?;
+            let facts = match_facts::MatchFacts::from_output(parsed.output);
+            let player = metrics::resolve_player(&facts, &player)?;
+            let mesh = geometry::load_map_mesh(&facts.map);
+            print_json(&insights::calculate(&facts, player, mesh.as_ref()), pretty)?;
         }
         Command::Duels {
             demo,
