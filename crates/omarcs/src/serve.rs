@@ -276,7 +276,11 @@ impl Site {
             .ok()
             .and_then(|number| loaded.facts.rounds.get(number.checked_sub(1)?))
             .with_context(|| format!("no round {round}"))?;
-        Ok(json_reply(loaded.facts.replay.round(&loaded.facts, round)))
+        Ok(json_reply(loaded.facts.replay.round(
+            &loaded.facts,
+            round,
+            loaded.mesh.as_ref(),
+        )))
     }
 
     /// Player state for a tick range: per tick, per player in `players` order,
