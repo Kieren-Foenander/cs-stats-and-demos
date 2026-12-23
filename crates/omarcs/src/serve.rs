@@ -176,6 +176,10 @@ impl Site {
             ["api", "matches", id] => self.report(id).map(json_reply),
             ["api", "matches", id, "duels"] => self.duels(id).map(json_reply),
             ["api", "matches", id, "ticks"] => self.ticks(id, query),
+            ["api", "matches", id, "replay"] => self.load(id).map(|loaded| {
+                json_reply(loaded.facts.replay.overview(&loaded.facts, loaded.player))
+            }),
+            ["api", "matches", id, "replay", round] => self.replay_round(id, round),
             ["api", "settings"] => Ok(json_reply(game_look())),
             ["api", "scene", map] => self.scene(map).map(json_reply),
             ["api", "texture", map, largest, name @ ..] => {
@@ -261,6 +265,16 @@ impl Site {
             "rounds": facts.rounds,
             "duels": duels,
         }))
+    }
+
+    fn replay_round(&self, id: &str, round: &str) -> Result<Reply> {
+        let loaded = self.load(id)?;
+        let round = round
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| loaded.facts.rounds.get(number.checked_sub(1)?))
+            .with_context(|| format!("no round {round}"))?;
+        Ok(json_reply(loaded.facts.replay.round(&loaded.facts, round)))
     }
 
     /// Player state for a tick range: per tick, per player in `players` order,

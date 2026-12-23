@@ -684,6 +684,7 @@ dependencies = [
  "bzip2",
  "chrono",
  "clap",
+ "csgoproto",
  "fs2",
  "gltf",
  "memmap2",

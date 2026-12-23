@@ -5,18 +5,20 @@ use parser::second_pass::game_events::GameEvent;
 use parser::second_pass::variants::Variant;
 use serde::Serialize;
 
+use crate::replay::Replay;
 use crate::ticks::TickObservations;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct PlayerId(pub u64);
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Side {
     #[serde(rename = "T")]
     Terrorist,
     #[serde(rename = "CT")]
     CounterTerrorist,
+    #[default]
     Unknown,
 }
 
@@ -49,24 +51,26 @@ pub struct PlayerFact {
     pub name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoundMarker {
     pub tick: i32,
     pub kind: RoundMarkerKind,
     pub winner: Side,
+    pub reason: String,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoundMarkerKind {
+    #[default]
     Start,
     FreezeEnd,
     End,
     OfficialEnd,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoundFact {
     pub number: usize,
@@ -75,9 +79,11 @@ pub struct RoundFact {
     pub end_tick: i32,
     pub official_end_tick: i32,
     pub winner: Side,
+    /// Why it ended, in the parser's words, such as `bomb_defused`.
+    pub reason: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KillFact {
     pub weapon: String,
@@ -88,6 +94,23 @@ pub struct KillFact {
     pub attacker_side: Side,
     pub victim_side: Side,
     pub headshot: bool,
+    pub through_smoke: bool,
+    pub through_wall: bool,
+    pub no_scope: bool,
+    pub attacker_blind: bool,
+    pub flash_assist: bool,
+}
+
+/// A player's rating after the match, as shown at the end of it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankFact {
+    pub player: Option<PlayerId>,
+    /// 11 is Premier, 12 Competitive, 7 Wingman.
+    pub kind: i32,
+    pub before: i32,
+    pub after: i32,
+    pub wins: i32,
 }
 
 #[derive(Debug, Serialize)]
@@ -170,6 +193,8 @@ pub struct MatchFacts {
     pub bullet_hits: Vec<BulletHitFact>,
     pub ticks: TickObservations,
     pub tick_rows: usize,
+    pub ranks: Vec<RankFact>,
+    pub replay: Replay,
 }
 
 #[derive(Debug, Serialize)]
@@ -190,7 +215,8 @@ pub struct MatchFactsSummary {
 }
 
 impl MatchFacts {
-    pub fn from_output(output: DemoOutput) -> Self {
+    pub fn from_output(mut output: DemoOutput) -> Self {
+        let replay = Replay::new(std::mem::take(&mut output.replay), &output.game_events);
         let map = output
             .header
             .as_ref()
@@ -206,6 +232,7 @@ impl MatchFacts {
         let mut bullets = Vec::new();
         let mut bullet_hits = Vec::<BulletHitFact>::new();
         let mut hit_details = Vec::new();
+        let mut ranks = Vec::new();
 
         for event in &output.game_events {
             collect_players(event, &mut players);
@@ -228,7 +255,12 @@ impl MatchFacts {
                     assister: player_id(event, "assister_steamid"),
                     attacker_side: player_side(event, "attacker"),
                     victim_side: player_side(event, "user"),
-                    headshot: field(event, "headshot").and_then(as_bool).unwrap_or(false),
+                    headshot: flag(event, "headshot"),
+                    through_smoke: flag(event, "thrusmoke"),
+                    through_wall: field(event, "penetrated").and_then(as_i32).unwrap_or(0) > 0,
+                    no_scope: flag(event, "noscope"),
+                    attacker_blind: flag(event, "attackerblind"),
+                    flash_assist: flag(event, "assistedflash"),
                 }),
                 "player_hurt" => damages.push(DamageFact {
                     tick: event.tick,
@@ -286,6 +318,13 @@ impl MatchFacts {
                     damage: 0,
                     kill: false,
                 }),
+                "rank_update" => ranks.push(RankFact {
+                    player: player_id(event, "user_steamid"),
+                    kind: field(event, "rank_type_id").and_then(as_i32).unwrap_or(0),
+                    before: field(event, "rank_old").and_then(as_i32).unwrap_or(0),
+                    after: field(event, "rank_new").and_then(as_i32).unwrap_or(0),
+                    wins: field(event, "num_wins").and_then(as_i32).unwrap_or(0),
+                }),
                 "player_bullet_hit" => hit_details.push((
                     event.tick,
                     field(event, "hit_group").and_then(as_i32).unwrap_or(0),
@@ -339,6 +378,8 @@ impl MatchFacts {
             bullet_hits,
             ticks,
             tick_rows,
+            ranks,
+            replay,
         }
     }
 
@@ -367,6 +408,7 @@ fn reconstruct_rounds(markers: Vec<RoundMarker>) -> Vec<RoundFact> {
         end_tick: Option<i32>,
         official_end_tick: Option<i32>,
         winner: Side,
+        reason: String,
     }
 
     fn finish(
@@ -391,6 +433,7 @@ fn reconstruct_rounds(markers: Vec<RoundMarker>) -> Vec<RoundFact> {
             end_tick,
             official_end_tick: pending.official_end_tick.unwrap_or(end_tick),
             winner: pending.winner,
+            reason: pending.reason,
         });
     }
 
@@ -406,6 +449,7 @@ fn reconstruct_rounds(markers: Vec<RoundMarker>) -> Vec<RoundFact> {
                     end_tick: None,
                     official_end_tick: None,
                     winner: Side::Unknown,
+                    reason: String::new(),
                 });
             }
             RoundMarkerKind::FreezeEnd => {
@@ -417,6 +461,7 @@ fn reconstruct_rounds(markers: Vec<RoundMarker>) -> Vec<RoundFact> {
                 if let Some(round) = &mut pending {
                     round.end_tick = Some(marker.tick);
                     round.winner = marker.winner;
+                    round.reason = marker.reason;
                 }
             }
             RoundMarkerKind::OfficialEnd => {
@@ -442,7 +487,14 @@ fn round_marker(event: &GameEvent, kind: RoundMarkerKind) -> RoundMarker {
         tick: event.tick,
         kind,
         winner: Side::parse(field(event, "winner")),
+        reason: field(event, "reason")
+            .and_then(as_string)
+            .unwrap_or_default(),
     }
+}
+
+fn flag(event: &GameEvent, name: &str) -> bool {
+    field(event, name).and_then(as_bool).unwrap_or(false)
 }
 
 fn collect_players(event: &GameEvent, players: &mut BTreeMap<PlayerId, String>) {
@@ -686,31 +738,37 @@ mod tests {
                 tick: 10,
                 kind: RoundMarkerKind::Start,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 20,
                 kind: RoundMarkerKind::FreezeEnd,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 100,
                 kind: RoundMarkerKind::End,
                 winner: Side::Terrorist,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 110,
                 kind: RoundMarkerKind::OfficialEnd,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 120,
                 kind: RoundMarkerKind::Start,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 200,
                 kind: RoundMarkerKind::End,
                 winner: Side::CounterTerrorist,
+                ..Default::default()
             },
         ]);
 
@@ -728,36 +786,43 @@ mod tests {
                 tick: 380,
                 kind: RoundMarkerKind::Start,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 1830,
                 kind: RoundMarkerKind::FreezeEnd,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 3026,
                 kind: RoundMarkerKind::End,
                 winner: Side::CounterTerrorist,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 3890,
                 kind: RoundMarkerKind::Start,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 20456,
                 kind: RoundMarkerKind::FreezeEnd,
                 winner: Side::Unknown,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 23866,
                 kind: RoundMarkerKind::End,
                 winner: Side::Terrorist,
+                ..Default::default()
             },
             RoundMarker {
                 tick: 24314,
                 kind: RoundMarkerKind::OfficialEnd,
                 winner: Side::Unknown,
+                ..Default::default()
             },
         ]);
 

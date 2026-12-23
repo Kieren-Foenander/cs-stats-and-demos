@@ -198,6 +198,7 @@ mod tests {
                 end_tick: 9000,
                 official_end_tick: 9300,
                 winner: Side::Terrorist,
+                ..Default::default()
             }],
             kills: times
                 .iter()
@@ -211,6 +212,7 @@ mod tests {
                     victim_side: Side::CounterTerrorist,
                     headshot: false,
                     weapon: "ak47".into(),
+                    ..Default::default()
                 })
                 .collect(),
             damages: vec![],
@@ -220,6 +222,8 @@ mod tests {
             bullet_hits: vec![],
             ticks: TickObservations::empty(),
             tick_rows: 0,
+            ranks: Vec::new(),
+            replay: Default::default(),
         }
     }
     #[test]
@@ -308,6 +312,7 @@ mod tests {
             victim_side: Side::Terrorist,
             headshot: false,
             weapon: "ak47".into(),
+            ..Default::default()
         };
         f.kills.push(death);
         assert_eq!(detect(&f, PlayerId(1))[0].end_tick, 2278);

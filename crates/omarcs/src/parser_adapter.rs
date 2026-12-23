@@ -40,6 +40,20 @@ const EVENTS: &[&str] = &[
     "fire_bullets",
     "bullet_damage",
     "player_bullet_hit",
+    "flashbang_detonate",
+    "hegrenade_detonate",
+    "smokegrenade_detonate",
+    "decoy_started",
+    "bomb_pickup",
+    "bomb_dropped",
+    "bomb_beginplant",
+    "bomb_planted",
+    "bomb_begindefuse",
+    "bomb_abortdefuse",
+    "bomb_defused",
+    "bomb_exploded",
+    "item_purchase",
+    "rank_update",
 ];
 
 #[derive(Debug, Serialize)]

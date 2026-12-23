@@ -396,6 +396,7 @@ mod tests {
             attacker_side,
             victim_side,
             headshot: false,
+            ..Default::default()
         }
     }
 
@@ -447,6 +448,7 @@ mod tests {
                 end_tick: 500,
                 official_end_tick: 600,
                 winner: Side::CounterTerrorist,
+                ..Default::default()
             },
             RoundFact {
                 number: 2,
@@ -455,6 +457,7 @@ mod tests {
                 end_tick: 1400,
                 official_end_tick: 1500,
                 winner: Side::Terrorist,
+                ..Default::default()
             },
             RoundFact {
                 number: 3,
@@ -463,6 +466,7 @@ mod tests {
                 end_tick: 2400,
                 official_end_tick: 2500,
                 winner: Side::CounterTerrorist,
+                ..Default::default()
             },
         ];
         let ticks = TickObservations::from_samples(
@@ -591,6 +595,8 @@ mod tests {
             bullet_hits: vec![],
             ticks,
             tick_rows: 0,
+            ranks: Vec::new(),
+            replay: Default::default(),
         }
     }
 

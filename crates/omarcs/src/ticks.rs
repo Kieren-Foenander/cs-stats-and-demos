@@ -590,6 +590,7 @@ mod tests {
                 end_tick: 500,
                 official_end_tick: 600,
                 winner: Side::CounterTerrorist,
+                ..Default::default()
             },
             RoundFact {
                 number: 2,
@@ -598,6 +599,7 @@ mod tests {
                 end_tick: 1400,
                 official_end_tick: 1500,
                 winner: Side::Terrorist,
+                ..Default::default()
             },
         ]
     }

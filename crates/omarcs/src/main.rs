@@ -13,6 +13,7 @@ mod match_facts;
 mod mechanics;
 mod metrics;
 mod parser_adapter;
+mod replay;
 mod report;
 mod serve;
 mod spray;

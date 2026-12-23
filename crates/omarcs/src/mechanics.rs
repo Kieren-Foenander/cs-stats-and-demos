@@ -513,6 +513,7 @@ mod tests {
             end_tick: 30,
             official_end_tick: 30,
             winner: Side::CounterTerrorist,
+            ..Default::default()
         }
     }
 
@@ -597,6 +598,8 @@ mod tests {
             bullet_hits: vec![],
             ticks: TickObservations::from_samples(ticks, &[round()]),
             tick_rows: 0,
+            ranks: Vec::new(),
+            replay: Default::default(),
         }
     }
 

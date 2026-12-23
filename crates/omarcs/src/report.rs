@@ -226,6 +226,8 @@ mod tests {
             bullet_hits: vec![],
             ticks: TickObservations::empty(),
             tick_rows: 0,
+            ranks: Vec::new(),
+            replay: Default::default(),
         }
     }
 
