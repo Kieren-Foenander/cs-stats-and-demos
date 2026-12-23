@@ -228,7 +228,7 @@ export class RoundEffects {
    * the one in front of the eye as it is drawn there, null for whoever's gun it is as part of the world.
    */
   muzzle({ seat, model, muzzle, eye, way }, held, { viewpoint, actors, hands, camera }) {
-    const own = seat === viewpoint, puppets = own ? hands?.sides : actors[seat]?.sides;
+    const own = seat === viewpoint, puppets = own ? hands?.owners.values() : Object.values(actors[seat]?.sides ?? {});
     let place = null;
     for (const puppet of puppets ?? []) place ??= puppet.muzzle(model, muzzle);
     if (!place) {

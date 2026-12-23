@@ -1,63 +1,53 @@
-/** Reads Valve's KV3 text, as the exporter writes it, into plain objects. */
-export function parseKv3(text) {
-  let at = text.indexOf("-->") + 3;
-  const skip = () => {
-    for (;;) {
-      while (/[\s,]/.test(text[at] ?? "")) at++;
-      if (!text.startsWith("//", at)) return;
-      at = text.indexOf("\n", at);
-    }
+// Valve's text data format, KeyValues3, as the exporter prints it.
+const TOKEN = /\s*(?:<!--[\s\S]*?-->\s*)?(?:#\[([^\]]*)\]|([[\]{},=:])|"((?:[^"\\]|\\.)*)"|([^\s[\]{},=:"]+))/y;
+const NAMED = { true: true, false: false, null: null };
+
+export function parse(text, at = 0) {
+  TOKEN.lastIndex = at;
+  const next = () => {
+    const [found, bytes, mark, string, word] = TOKEN.exec(text) ?? [];
+    if (!found) throw new Error(`cannot read the data at ${at}`);
+    return { bytes, mark, string, word };
   };
-  const word = () => {
-    const start = at;
-    while (/[^\s,=[\]{}:"]/.test(text[at] ?? " ")) at++;
-    if (at === start) throw new Error(`KV3 text makes no sense at ${at}: ${text.slice(at, at + 60)}`);
-    return text.slice(start, at);
-  };
-  const quoted = () => {
-    if (text.startsWith('"""', at)) {
-      const end = text.indexOf('"""', at + 3), inside = text.slice(at + 3, end);
-      at = end + 3;
-      return inside;
-    }
-    let inside = "";
-    for (at++; text[at] !== '"'; at++) inside += text[at] === "\\" ? text[++at] : text[at];
-    at++;
-    return inside;
-  };
-  const value = () => {
-    skip();
-    if (text[at] === "{") {
-      const out = {};
-      for (at++, skip(); text[at] !== "}"; skip()) {
-        const key = text[at] === '"' ? quoted() : word();
-        skip();
-        at++;
-        out[key] = value();
+  const value = ({ bytes, mark, string, word }) => {
+    if (bytes !== undefined) return Buffer.from(bytes.replace(/\s/g, ""), "hex");
+    if (string !== undefined) return string;
+    if (mark === "{") {
+      const object = {};
+      for (let key = next(); key.mark !== "}"; key = next()) {
+        if (key.mark === ",") continue;
+        next();
+        object[key.string ?? key.word] = value(next());
       }
-      at++;
-      return out;
+      return object;
     }
-    if (text[at] === "[") {
-      const out = [];
-      for (at++, skip(); text[at] !== "]"; skip()) out.push(value());
-      at++;
-      return out;
+    if (mark === "[") {
+      const list = [];
+      for (let item = next(); item.mark !== "]"; item = next()) if (item.mark !== ",") list.push(value(item));
+      return list;
     }
-    if (text[at] === '"') return quoted();
-    // Raw bytes, which nothing here needs.
-    if (text[at] === "#") {
-      at = text.indexOf("]", at) + 1;
-      return null;
-    }
-    const plain = word();
-    if (text[at] === ":") {
-      at++;
-      return value();
-    }
-    if (plain === "true" || plain === "false") return plain === "true";
-    if (plain === "null") return null;
-    return Number.isNaN(Number(plain)) ? plain : Number(plain);
+    if (word in NAMED) return NAMED[word];
+    if (!Number.isNaN(Number(word))) return Number(word);
+    // A path with its kind in front, such as resource:"models/a.vmdl".
+    next();
+    return value(next());
   };
-  return value();
+  return value(next());
+}
+
+const FILE = /^\[\d+\/\d+\] (.+)_c$/gm;
+const DATA = '--- Data for block "DATA" ---';
+
+/** The data in the print of one file. */
+export const data = (text) => parse(text, text.indexOf(DATA) + DATA.length);
+
+/** The data of every file in one print, by path. */
+export function* files(text) {
+  for (const [path, print] of prints(text)) if (print.includes(DATA)) yield [path, data(print)];
+}
+
+/** What was printed of every file, by path. */
+export function* prints(text) {
+  const starts = [...text.matchAll(FILE)];
+  for (const [index, { 1: path, index: from }] of starts.entries()) yield [path.trim(), text.slice(from, starts[index + 1]?.index)];
 }

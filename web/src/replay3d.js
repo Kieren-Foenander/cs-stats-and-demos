@@ -1,7 +1,7 @@
 // The 3D view of a whole round: out of anyone's eyes, behind them, or flying.
 import * as THREE from "three";
 import { add } from "./body.js";
-import { gunModel } from "./cs2/people.js";
+import { gunModel } from "./cs2/looks.js";
 import { Props } from "./cs2/props.js";
 import { RoundEffects } from "./effects.js";
 import { SHADE } from "./cs2/scene.js";
@@ -19,7 +19,10 @@ const vertical = (fov) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(radian
 
 export class ReplayStage extends Stage {
   constructor(element, { round, player, ...stage }) {
-    super(element, { ...stage, ticks: round.ticks, watched: [player] });
+    super(element, {
+      ...stage, ticks: round.ticks, watched: [player], looks: round.match.players.map(({ look }) => look),
+      held: (seat, tick) => this.round.items.get(this.round.track(seat, "held", tick)),
+    });
     this.round = round;
     /** Whose replay this is, and whose eyes were asked for. */
     this.chosen = player;
@@ -33,24 +36,31 @@ export class ReplayStage extends Stage {
     this.round = round;
     this.ticks = round.ticks;
     this.tick = round.from;
-    this.dress();
+    if (this.loaded) this.fillAir();
+    if (this.hands) this.prepare();
   }
 
-  /** Puts what belongs to this round into the scene. */
-  dress() {
+  fillAir() {
     this.air = this.round.smokes();
     this.game.smokes?.set(this.air.smokes);
     if (this.game.cards) (this.effects ??= new RoundEffects(this.game)).set(this.round);
-    this.props ??= new Props(this.game, this.scene, place);
-    this.props.set({
+  }
+
+  /** Also everyone's own arms, for when they are looked through, and what lies about in this round. */
+  prepare() {
+    const { looks } = this.world;
+    this.props ??= new Props(looks, this.scene, place);
+    const loose = this.props.set({
       grenades: this.round.detail.grenades,
-      items: this.round.loose().map(({ name, ...item }) => ({ ...item, model: gunModel(name) })).filter(({ model }) => model),
+      items: this.round.loose().map(({ name, item, ...rest }) => ({ ...rest, gun: looks.gun(gunModel(name), item) })).filter(({ gun }) => gun),
     });
+    const others = this.actors.filter(({ player }) => !this.watched.includes(player)).flatMap(({ player }) => this.armsOf(player).map(([arms, guns]) => arms.carry(guns)));
+    return Promise.all([super.prepare(), loose, ...others]);
   }
 
   async build(map) {
     const problems = await super.build(map);
-    if (this.loaded) this.dress();
+    if (this.loaded) this.fillAir();
     return problems;
   }
 
