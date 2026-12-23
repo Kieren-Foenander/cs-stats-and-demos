@@ -36,6 +36,24 @@ export function arrange({ matches, order }, reports) {
   });
 }
 
+/** One match in full, with rounds and fights like the ones above. */
+export function arrangeMatch(insights, report) {
+  const match = { ...insights, id: report.id, report };
+  match.steamId = match.players[match.owner].steamId;
+  match.rounds = match.rounds.map((round) => ({
+    ...round, match,
+    // Rounds before the player joined have no side to win or lose with.
+    won: round.side === "Unknown" ? null : round.winner === round.side,
+    ours: round.side === "T" ? round.t : round.ct,
+    theirs: round.side === "T" ? round.ct : round.t,
+    me: round.players.find(({ seat }) => seat === match.owner),
+  }));
+  const rounds = new Map(match.rounds.map((round) => [round.number, round]));
+  match.kills = match.kills.map((kill) => ({ ...kill, round: rounds.get(kill.round), match }));
+  match.fights = match.kills.filter(({ killer, victim }) => [killer?.seat, victim.seat].includes(match.owner)).map((kill) => arrangeFight(kill, match, kill.round));
+  return match;
+}
+
 export function arrangeFight(fight, match, round) {
   const won = fight.killer?.seat === match.owner;
   const [me, foe] = won ? [fight.killer, fight.victim] : [fight.victim, fight.killer];

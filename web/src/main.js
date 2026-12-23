@@ -34,6 +34,7 @@ async function navigate() {
     if (location.hash !== here) return;
     app.replaceChildren(content);
     leave = content.mounted?.() ?? null;
+    scrollTo(0, history.state?.scroll ?? 0);
   } catch (problem) {
     if (location.hash !== here) return;
     app.replaceChildren(
@@ -42,5 +43,7 @@ async function navigate() {
   }
 }
 
+// Going back to a page shows the part of it that was left.
+addEventListener("click", () => history.replaceState({ scroll: scrollY }, ""), true);
 addEventListener("hashchange", navigate);
 navigate();

@@ -7,7 +7,7 @@ export const percent = (share) => `${Math.round(share * 100)}%`;
 export const points = (chance) => `${Math.abs(chance * 100).toFixed(0)}`;
 export const count = (value) => Math.round(value).toLocaleString("en");
 export const score = ({ report }) => `${report?.stats.roundsFor ?? "?"}:${report?.stats.roundsAgainst ?? "?"}`;
-const clock = (round, tick) => {
+export const clock = (round, tick) => {
   const seconds = Math.max(0, Math.round((tick - round.live) / SECOND));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
@@ -17,7 +17,10 @@ export const replayLink = (match, round, tick, steamId = match.steamId) =>
   `#/match/${match.id}/round/${round.number}/${Math.max(round.live, Math.round(tick - 3 * SECOND))}/${steamId}`;
 
 const where = ({ match, round }) => `${mapName(match.map)} ${score(match)}, round ${round.number}`;
-const change = (moved) => h("b", { class: `num ${moved > 0 ? "won" : moved < 0 ? "lost" : "soft"}` }, moved ? `${moved > 0 ? "+" : "−"}${points(moved)}%` : "0%");
+export function change(moved) {
+  const whole = Math.round(moved * 100);
+  return h("b", { class: `num ${whole > 0 ? "won" : whole < 0 ? "lost" : "soft"}` }, `${whole > 0 ? "+" : whole < 0 ? "−" : ""}${Math.abs(whole)}%`);
+}
 
 /** Everything against someone in the fight they lost, most telling first. */
 export const why = (fight) => fight.me.signs.map((sign) => evidence(sign, fight)).join(". ");

@@ -1,54 +1,70 @@
-import { VERDICTS } from "../body.js";
-import { api, figure, h, mapName, metres, resultClass, when } from "../ui.js";
-import { headline, matchup, played, verdictKey } from "../words.js";
+import { closeEvidence, leaveEvidence, returnEvidence, section } from "../coach/parts.js";
+import { arrangeMatch } from "../insights.js";
+import { duelList } from "../match/duels.js";
+import { deathList, moments } from "../match/moments.js";
+import { roundStory } from "../match/rounds.js";
+import { scoreboard } from "../match/scoreboard.js";
+import { api, figure, h, mapName, resultClass, when } from "../ui.js";
+
+const PREMIER = 11;
+const readInsights = (id) => fetch(`/api/insights/${id}`).then((reply) => reply.json());
 
 export async function matchPage(id) {
-  const [match, data] = await Promise.all([api(`matches/${id}`), api(`matches/${id}/duels`)]);
-  const { stats } = match;
-  document.title = `${mapName(match.map)} ${stats.roundsFor}:${stats.roundsAgainst} · omarCS`;
-  const names = new Map(data.players.map((player) => [player.steamId, player.name]));
-  const mine = data.duels.flatMap((duel) => duel.shots.filter((shot) => shot.shooter === data.player));
-  const list = h("div", {});
-  const filter = h("div", { class: "filters", role: "group", "aria-label": "Which duels" });
-  let everything = false;
+  const [report, first] = await Promise.all([api(`matches/${id}`), readInsights(id)]);
+  const { stats } = report;
+  document.title = `${mapName(report.map)} ${stats.roundsFor}:${stats.roundsAgainst} · omarCS`;
+  const about = h("div", {});
+  const duels = h("div", {}, h("p", { class: "soft" }, "Reading the demo…"));
+  const rank = h("span", { class: "soft" });
+  let timer = 0;
 
-  function render() {
-    const shown = data.duels.filter((duel) => played(duel) && (everything || duel.outcome !== "open"));
-    filter.replaceChildren(...[[false, "Kills and deaths"], [true, "Every exchange of fire"]].map(([all, label]) =>
-      h("button", { "aria-pressed": String(everything === all), onclick: () => { everything = all; render(); } }, label)));
-    const rounds = [...new Set(shown.map((duel) => duel.round))];
-    list.replaceChildren(...rounds.map((round) =>
-      h("section", { class: "round" }, h("h3", {}, `Round ${round}`),
-        h("div", {}, shown.filter((duel) => duel.round === round).map((duel) =>
-          h("a", { class: "duel", href: `#/match/${id}/duel/${duel.id}` },
-            h("b", { class: duel.outcome === "won" ? "won" : duel.outcome === "lost" ? "lost" : "soft" }, headline(duel, names.get(duel.enemy) ?? "Unknown")),
-            h("span", { class: "soft hide" }, `${matchup(duel)}, ${metres(duel.distance)}`),
-            h("span", { class: "soft hide" }, duel.mine.shots ? `You hit ${duel.mine.hits} of ${duel.mine.shots}` : "You didn't shoot"),
-            h("span", { class: "watch" }, "Watch"))))))); 
+  function show(insights) {
+    if (!insights.rounds) {
+      const waiting = !insights.missing && insights.progress?.working;
+      about.replaceChildren(
+        h("p", { class: "problem" }, waiting ? "Working out this match. The rounds and the scoreboard will show up here in a moment."
+          : insights.missing === "gone" ? "The demo of this match is no longer on disk, so only its summary is left."
+            : "This demo could not be analysed, so only its summary is shown."),
+        h("div", { class: "figures" },
+          figure(stats.rating.toFixed(2), "rating"),
+          figure(stats.kills, "kills"),
+          figure(stats.deaths, "deaths"),
+          figure(stats.assists, "assists"),
+          figure(stats.adr.toFixed(0), "damage per round")));
+      if (waiting) timer = setTimeout(async () => show(await readInsights(id).catch(() => insights)), 2000);
+      return;
+    }
+    const match = arrangeMatch(insights, report);
+    if (match.rank?.kind === PREMIER && match.rank.after) {
+      const moved = match.rank.after - match.rank.before;
+      rank.replaceChildren(`Premier ${match.rank.after.toLocaleString("en")}`, match.rank.before > 0 && h("b", { class: `num ${moved < 0 ? "lost" : "won"}` }, ` ${moved < 0 ? "−" : "+"}${Math.abs(moved)}`) || "");
+    }
+    about.replaceChildren(
+      section("Scoreboard", "Pick a number to see the rounds behind it.", scoreboard(match)),
+      section("Round by round", "Dots are your kills, a cross is your death. Below them, what your team and the enemies had bought.", roundStory(match)),
+      section("Your key rounds", "How far your own kills and deaths moved your team's chance to win.", moments(match)),
+      section("Your deaths", null, deathList(match)));
   }
-  render();
+  show(first);
+  api(`matches/${id}/duels`).then(
+    (data) => duels.replaceChildren(...duelList(id, data).filter(Boolean)),
+    () => duels.replaceChildren(h("p", { class: "soft" }, "There is no demo on disk to read them from.")));
 
-  return h("main", { class: "page" },
-    h("nav", { class: "crumbs" }, h("a", { href: "#/" }, "Matches"), h("span", {}, mapName(match.map))),
+  const page = h("main", { class: "page" },
+    h("nav", { class: "crumbs" }, h("a", { href: "#/" }, "Matches"), h("span", {}, mapName(report.map))),
     h("div", { class: "top" },
-      h("h1", {}, mapName(match.map)),
+      h("h1", {}, mapName(report.map)),
       h("span", { class: `num ${resultClass(stats.result)}` }, `${{ W: "Won", L: "Lost" }[stats.result] ?? "Tied"} ${stats.roundsFor}:${stats.roundsAgainst}`),
-      h("span", { class: "soft" }, when(match.playedAt))),
-    h("div", { class: "figures" },
-      figure(stats.rating.toFixed(2), "rating"),
-      figure(stats.kills, "kills"),
-      figure(stats.deaths, "deaths"),
-      figure(stats.assists, "assists"),
-      figure(stats.adr.toFixed(0), "damage per round")),
-    h("h2", {}, "Duels"),
-    h("p", { class: "note" }, "Pick one to watch it play back and see where every bullet went."),
-    filter, list,
-    mine.length > 0 && [
-      h("h2", { class: "later" }, `All ${mine.length} bullets you fired at someone`),
-      h("div", { class: "split" }, Object.entries(VERDICTS).map(([key, { color, label }]) => {
-        const count = mine.filter((shot) => shot.verdict === key).length;
-        return count > 0 && h("i", { title: label, style: { background: color, flexGrow: String(count) } });
-      })),
-      verdictKey(mine, true),
-    ]);
+      h("span", { class: "soft" }, when(report.playedAt)), rank),
+    about,
+    section("Duels", null, duels));
+  page.mounted = () => {
+    closeEvidence();
+    returnEvidence();
+    return () => {
+      clearTimeout(timer);
+      leaveEvidence();
+    };
+  };
+  return page;
 }

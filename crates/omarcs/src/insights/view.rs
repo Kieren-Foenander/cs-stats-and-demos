@@ -29,6 +29,9 @@ fn swing(odds: &Odds, round: &RoundInsight, kill: &Kill, kills: &[Kill]) -> Opti
     let side = kill.victim.side;
     let (before, after) = states(kill)?;
     let before = odds.of(&before, side);
+    // Situations are counted apart, so now and then chance rates the one with
+    // a player less higher. Losing a player is never a gain.
+    let after = odds.of(&after, side).win.min(before.win);
     let back = kill
         .traded
         .and_then(|trade| {
@@ -45,7 +48,7 @@ fn swing(odds: &Odds, round: &RoundInsight, kill: &Kill, kills: &[Kill]) -> Opti
         .unwrap_or(0.0);
     Some(Swing {
         before: before.win,
-        after: odds.of(&after, side).win,
+        after,
         seen: before.rounds,
         back,
     })
