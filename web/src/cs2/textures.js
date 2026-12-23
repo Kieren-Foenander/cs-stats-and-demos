@@ -17,10 +17,15 @@ const FORMATS = {
   33: { pixel: 1, exact: true },
 };
 
+/** What a graphics card takes in about a millisecond. */
+const BYTES = 1.3e6;
+
 export class Textures {
-  constructor(renderer, map) {
+  /** With `turns`, textures wait for theirs before they go to the graphics card. */
+  constructor(renderer, map, turns) {
     this.renderer = renderer;
     this.map = map;
+    this.turns = turns;
     this.gl = renderer.getContext();
     this.cache = new Map();
     this.waiting = [];
@@ -39,8 +44,11 @@ export class Textures {
 
   /** One texture. `color` ones are stored gamma encoded. */
   get(name, { color = false, largest = 2048, clamp = false, repeat = false } = {}) {
-    const key = [name, color, clamp].join();
-    if (!this.cache.has(key)) this.cache.set(key, this.fetch(name, largest).then((data) => this.upload(data, { color, clamp, repeat })));
+    const key = [name, color, clamp, largest].join();
+    if (!this.cache.has(key)) this.cache.set(key, this.fetch(name, largest).then(async (data) => {
+      await this.turns?.next(data.mips.reduce((sum, { bytes }) => sum + bytes.length, 0) / BYTES);
+      return this.upload(data, { color, clamp, repeat });
+    }));
     return this.cache.get(key);
   }
 

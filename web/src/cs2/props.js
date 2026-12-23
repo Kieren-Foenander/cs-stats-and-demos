@@ -13,17 +13,15 @@ const SPIN = 560;
 const TRAILS = { smoke: [0.75, 0.8, 0.86], flash: [1, 0.95, 0.55], he: [1, 0.3, 0.2], molotov: [1, 0.45, 0.08], incendiary: [1, 0.45, 0.08], decoy: [0.4, 0.75, 0.35] };
 const MODELS = { smoke: "smokegrenade", flash: "flashbang", he: "hegrenade", molotov: "molotov", incendiary: "incendiary", decoy: "decoy" };
 
-/** One model somewhere in the world, fetched when it first comes up. */
+/** One model somewhere in the world. */
 class Prop {
   constructor(looks, scene, gun) {
     Object.assign(this, { looks, scene, gun, point: [0, 0, 0], materials: [] });
     this.body = new THREE.Group();
     this.sphere = new THREE.Sphere(new THREE.Vector3(), REACH);
-  }
-
-  fetch() {
-    this.fetched ??= this.looks.weapon(this.gun, this.point, { casts: true, size: FAR }).then(({ root, materials }) => {
-      if (this.gone) return this.looks.free(materials);
+    /** Settles once it can be shown. */
+    this.ready = looks.weapon(gun, this.point, { casts: true, size: FAR }).then(({ root, materials }) => {
+      if (this.gone) return looks.free(materials);
       this.materials = materials;
       this.meshes = [];
       root.traverse((node) => node.isMesh && this.meshes.push(node));
@@ -33,7 +31,6 @@ class Prop {
 
   /** `at` in the game's coordinates, `turn` as a quaternion of the scene. */
   show(at, turn, view, shaded, place) {
-    this.fetch();
     this.body.position.copy(place(at));
     this.body.quaternion.copy(turn);
     this.sphere.center.copy(this.body.position);
@@ -72,6 +69,7 @@ export class Props {
   /**
    * `grenades` as the round lists them, `items` as `{gun, from, to, at(tick)}`
    * where `gun` comes from Looks and `at` gives `[x, y, z, pitch, yaw, roll]` or null while held.
+   * Resolves once all of it can be shown.
    */
   set({ grenades, items }) {
     this.clear();
@@ -94,6 +92,7 @@ export class Props {
         },
       });
     }
+    return Promise.all(this.things.map(({ prop }) => prop.ready));
   }
 
   update(tick, camera, shaded) {

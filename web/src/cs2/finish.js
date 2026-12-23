@@ -11,14 +11,19 @@ QUAD.setAttribute("vColor", new THREE.BufferAttribute(new Float32Array(16).fill(
 
 /** Which of the textures it paints are colors; the others hold plain values. */
 const COLORS = new Set(["g_tColor"]);
+/** About how many milliseconds one takes to paint. */
+const PAINTING = 10;
+/** Milliseconds that paint nothing shows is kept. */
+const KEPT = 8000;
 
 export class Finishes {
-  /** `book` is what the export made of the game's recipes: finishes.json. */
-  constructor(renderer, map, book) {
-    Object.assign(this, { renderer, map, book });
+  /** `book` is what the export made of the game's recipes: looks.json. */
+  constructor(renderer, map, book, turns) {
+    Object.assign(this, { renderer, map, book, turns });
     this.busy = 0;
     this.programs = new Map();
     this.painted = new Map();
+    this.plain = new Map();
     this.camera = new THREE.Camera();
   }
 
@@ -41,11 +46,19 @@ export class Finishes {
     return { ...(await entry.work), key };
   }
 
+  /** Paint stays a moment longer, because the next round shows much of the same. */
   release(key) {
     const entry = this.painted.get(key);
     if (!entry || --entry.users) return;
+    setTimeout(() => {
+      if (!entry.users && this.painted.get(key) === entry) this.remove(key);
+    }, KEPT);
+  }
+
+  remove(key) {
+    const { work } = this.painted.get(key);
     this.painted.delete(key);
-    entry.work.then(({ textures }) => {
+    work.then(({ textures }) => {
       for (const texture of Object.values(textures)) texture.userData?.target?.dispose();
     }, () => {});
   }
@@ -59,7 +72,7 @@ export class Finishes {
 
   async make(source, attributes, recipe, item, size) {
     this.busy++;
-    this.textures ??= new Textures(this.renderer, this.map);
+    this.textures ??= new Textures(this.renderer, this.map, this.turns);
     const { textures, params } = compose(this.book, recipe, { params: { ...source.params, ...source.textures }, attributes }, item);
     const made = { ...source, params: { ...source.params }, textures: { ...source.textures } };
     for (const [name, value] of Object.entries(params)) made[name.startsWith("g_t") ? "textures" : "params"][name] = Array.isArray(value) && value.length === 1 ? value[0] : value;
@@ -97,6 +110,7 @@ export class Finishes {
       Promise.all(Object.entries(program.textures).map(async ([slot, about]) => [slot, await (about.layers ? this.stack(about, params, size) : this.input(params[slot], about, size))])),
       program.ready,
     ]);
+    await this.turns.next(PAINTING);
     const color = COLORS.has(name);
     const target = new THREE.WebGLRenderTarget(size, size, {
       colorSpace: color ? THREE.SRGBColorSpace : THREE.NoColorSpace, depthBuffer: false, generateMipmaps: true,
@@ -132,6 +146,7 @@ export class Finishes {
       fragmentShader: "precision highp float; uniform sampler2D image; in vec2 at; out vec4 color; void main() { color = texture(image, at); }",
     }));
     this.copy.frustumCulled = false;
+    await this.turns.next(PAINTING);
     images.forEach((image, layer) => {
       this.copy.material.uniforms.image.value = image;
       this.draw(this.copy, target, layer);
@@ -143,17 +158,19 @@ export class Finishes {
   async input(name, { color, plain }, size) {
     const texture = name && (await this.textures.get(name, { color, largest: size }).catch(() => null));
     if (texture) return texture;
-    const single = new THREE.DataTexture(new Uint8Array(plain.map((value) => value * 255)), 1, 1);
-    single.needsUpdate = true;
-    return single;
+    const key = plain.join();
+    if (!this.plain.has(key)) {
+      const single = new THREE.DataTexture(new Uint8Array(plain.map((value) => value * 255)), 1, 1);
+      single.needsUpdate = true;
+      this.plain.set(key, single);
+    }
+    return this.plain.get(key);
   }
 
   dispose() {
-    for (const [key, entry] of this.painted) {
-      entry.users = 1;
-      this.release(key);
-    }
+    for (const key of [...this.painted.keys()]) this.remove(key);
     for (const { quad } of this.programs.values()) quad.material.dispose();
+    for (const single of this.plain.values()) single.dispose();
     this.copy?.material.dispose();
   }
 }

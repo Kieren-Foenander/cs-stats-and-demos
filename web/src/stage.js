@@ -131,6 +131,7 @@ export class Stage {
     await Promise.all([world, people]);
     if (this.running && !problems.length) {
       await this.game.compile(this, this.hands);
+      this.world.looks.turns.watching = true;
       this.loaded = true;
     }
     return problems;
@@ -140,6 +141,7 @@ export class Stage {
     const { looks: wardrobe } = this.world;
     await wardrobe.open();
     if (!this.running) return;
+    wardrobe.turns.watching = false;
     const gunOf = (state, player, tick) => this.gunOf(state, player, tick);
     for (let player = 0; player < this.ticks.players; player++) this.actors.push(new Actor(wardrobe, this.scene, player, { gunOf, look: this.looks[player] }));
     this.hands = new Hands(wardrobe);
@@ -149,14 +151,14 @@ export class Stage {
 
   /** Gets everything people wear and hold in the loaded ticks. */
   prepare() {
-    return Promise.all(this.actors.flatMap((actor) => {
-      const { player } = actor;
-      const carried = this.gunsOf(player);
-      return Object.entries(carried).map(([side, guns]) => {
-        const arms = this.watched.includes(player) && this.hands.arms(player, Number(side), this.looks[player], CLOSE).carry(guns);
-        return Promise.all([actor.body(Number(side)).carry(guns), arms]);
-      });
-    }));
+    const bodies = this.actors.flatMap((actor) => Object.entries(this.gunsOf(actor.player)).map(([side, guns]) => actor.body(Number(side)).carry(guns)));
+    const arms = this.watched.flatMap((player) => this.armsOf(player, CLOSE).map(([arms, guns]) => arms.carry(guns)));
+    return Promise.all([...bodies, ...arms]);
+  }
+
+  /** A player's own arms with the guns for them, on every side they are on. */
+  armsOf(player, size) {
+    return Object.entries(this.gunsOf(player)).map(([side, guns]) => [this.hands.arms(player, Number(side), this.looks[player], size), guns]);
   }
 
   /** Every gun someone holds in the loaded ticks, by the side they are on. */

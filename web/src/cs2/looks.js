@@ -9,6 +9,7 @@ import { addName, addStickers, attach, setCount } from "./marks.js";
 import { CASTERS } from "./scene.js";
 import { INCH } from "./surface.js";
 import { Textures } from "./textures.js";
+import { Turns } from "./turns.js";
 
 /** Weapon names as Demos give them, where they differ from the model name. */
 const RENAMED = {
@@ -55,10 +56,18 @@ const bridges = (node) => /sticker_gaps/.test(vmatOf(node)?.Name);
 /** The exporter's name of the part a mesh belongs to. */
 const nameOf = (node) => `${node.parent?.name} ${node.name}`;
 
+/** Skeletons keep their pose on the graphics card, until the materials go. */
+function letGo(meshes, [material]) {
+  const skeletons = new Set(meshes.map(({ skeleton }) => skeleton).filter(Boolean));
+  material?.addEventListener("dispose", () => skeletons.forEach((skeleton) => skeleton.dispose()));
+}
+
 export class Looks {
   constructor(game) {
     this.game = game;
-    this.textures = new Textures(game.renderer, game.map);
+    /** `turns.watching` keeps new things from holding up the picture. */
+    this.turns = new Turns();
+    this.textures = new Textures(game.renderer, game.map, this.turns);
     this.guns = new Map();
     this.items = new WeakMap();
   }
@@ -67,7 +76,7 @@ export class Looks {
   async open() {
     const reply = await fetch("/assets/looks.json");
     this.book = reply.ok ? await reply.json() : null;
-    if (this.book) this.finishes = new Finishes(this.game.renderer, this.game.map, this.book);
+    if (this.book) this.finishes = new Finishes(this.game.renderer, this.game.map, this.book, this.turns);
   }
 
   /** The model someone wears on a side. */
@@ -111,7 +120,8 @@ export class Looks {
       params: { ...vmat.IntParams, ...vmat.FloatParams, ...vmat.VectorParams }, textures: vmat.TextureParams ?? {},
     };
     const source = paint ? await this.finishes.paint(plain, paint, size) : plain;
-    const material = this.game.modelMaterial(source, { textures: this.textures });
+    const textures = { get: (name, options) => this.textures.get(name, { largest: size, ...options }) };
+    const material = this.game.modelMaterial(source, { textures });
     material.userData.finish = source.key;
     if (!casts) material.uniforms.uCastOn = { value: 0 };
     await material.userData.ready;
@@ -146,7 +156,9 @@ export class Looks {
       if (casts) node.layers.enable(CASTERS);
       node.onBeforeRender = () => this.game.follow(node.material, point);
     }));
-    return { root, meshes, materials: await Promise.all(made.values()) };
+    const materials = await Promise.all(made.values());
+    letGo(meshes, materials);
+    return { root, meshes, materials };
   }
 
   /** Someone's body, or only their arms when seen from `inside`. */
@@ -175,6 +187,7 @@ export class Looks {
       mesh.bind(new THREE.Skeleton(mesh.skeleton.bones.map(bone), mesh.skeleton.boneInverses), mesh.bindMatrix);
       body.root.add(mesh);
     }
+    letGo(worn, hands.materials);
     return { root: body.root, materials: [...body.materials, ...hands.materials] };
   }
 
