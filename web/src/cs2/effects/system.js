@@ -25,7 +25,7 @@ function make(kinds, def) {
 }
 
 /** How strongly a function runs now: faded in and out over the system's age, and off outside its phase. */
-function strength(def, seed) {
+export function strength(def, seed) {
   const input = number(def.m_flOpStrength, 1), phase = def.m_nOpEndCapState ?? "PARTICLE_ENDCAP_ALWAYS_ON";
   const inStart = def.m_flOpStartFadeInTime ?? 0, inEnd = Math.max(def.m_flOpEndFadeInTime ?? 0, inStart);
   const over = def.m_flOpEndFadeOutTime ?? 0, outStart = Math.max(def.m_flOpStartFadeOutTime ?? 0, inEnd);
