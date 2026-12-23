@@ -9,6 +9,10 @@ const BUDGET = 9;
 /** Seconds each kind of fire burns if nothing puts it out, and how high up its flames look for a floor. */
 const BURNS = { molotov: 7, incendiary: 5.5 }, FLOOR = 80;
 const FIRE = "particles/inferno_fx/", BLAST = "particles/explosions_fx/";
+/** Weapon names of the game where the model is called something else. */
+const MODELS = { m4a1: "m4a4", glock: "glock18" };
+/** How far a shot into the open goes, and where a gun is from the eyes when nobody sees it: ahead, right, down. */
+const FAR = 8192, HELD = [30, 6, 7];
 const INCH = 0.0254;
 
 /** One effect of a round: a particle system that starts at a tick. */
@@ -18,17 +22,17 @@ class Show {
   }
 
   /** Moves on to `age` in ticks, as far as `until` allows. Returns whether it got there. */
-  to(age, until) {
+  to(age, until, now) {
     const wanted = Math.floor(age) + 1;
     if (wanted < this.steps) this.system = null;
     if (!this.system) {
       this.steps = 0;
       this.system = new System(this.library, this.plan.name, { seed: this.plan.seed });
-      this.plan.start?.(this.system);
+      this.plan.start?.(this.system, now);
     }
-    this.system.watcher = this.watcher;
+    this.system.watcher = now.eye;
     while (this.steps < wanted) {
-      this.plan.step?.(this.system, this.steps);
+      this.plan.step?.(this.system, this.steps, now);
       this.system.advance(1 / RATE);
       this.steps++;
       if (performance.now() > until && this.steps < wanted) break;
@@ -62,7 +66,7 @@ export class RoundEffects {
   set(round) {
     this.clear();
     const { grenades, fires } = round.detail;
-    const plans = [...fires.flatMap((fire) => this.burn(fire, grenades))];
+    const plans = [...fires.flatMap((fire) => this.burn(fire, grenades)), ...this.shoot(round)];
     // Pictures and shaders of what is coming up arrive before it does, most of the time.
     this.ready = this.cards.prepare(plans.map(({ name }) => name), this.game.finish.target);
     this.plans = plans.filter(({ name }) => this.library.systems[name]).map((plan, index) => ({ seed: (plan.from * 7 + index * 129) & 4095, reach: 300, ...plan })).sort((a, b) => a.from - b.from);
@@ -105,28 +109,81 @@ export class RoundEffects {
     ];
   }
 
+  /** The flash and the tracer of every bullet. */
+  shoot({ detail, seats }) {
+    const guns = new Map(detail.fired.map(([tick, steamId, weapon]) => [`${tick} ${steamId}`, weapon.replace("weapon_", "")])), fired = new Map();
+    return detail.shots.flatMap(([from, steamId, eye, way, distance]) => {
+      const name = guns.get(`${from} ${steamId}`), model = MODELS[name] ?? name, gun = this.book.guns[model], seat = seats.get(steamId);
+      if (!gun) return [];
+      const count = fired.get(`${steamId} ${name}`) ?? 0;
+      fired.set(`${steamId} ${name}`, count + 1);
+      // The second place on a silenced gun is the end of its silencer; on a pair of guns it is the other one.
+      const barrel = { seat, model, muzzle: gun.muzzles[model === "elite" ? count % 2 : gun.muzzles.length - 1], eye, way };
+      const flash = ({ name, points }, held) => {
+        const follow = (system, _, now) => {
+          const { at, turned } = now.muzzle(barrel, held);
+          const [ahead = 0] = points[0] ?? [];
+          put(system, 0, at.map((value, k) => value + turned.forward[k] * ahead), turned);
+        };
+        return {
+          name, from, length: 2, at: eye, reach: 120, held, wanted: ({ viewpoint }) => held === (viewpoint === seat), step: follow,
+          start: (system) => Object.entries(points).forEach(([index, at]) => Number(index) && put(system, Number(index), at)),
+        };
+      };
+      const end = eye.map((value, k) => value + way[k] * (distance ?? FAR));
+      const tracer = {
+        name: gun.tracer, from, length: 2, at: eye, reach: Infinity,
+        start: (system, now) => {
+          put(system, 0, now.muzzle(barrel, null).at);
+          put(system, 1, end);
+        },
+      };
+      return [flash(gun.flash, false), flash(gun.view, true), ...(gun.every && count % gun.every === 0 ? [tracer] : [])];
+    });
+  }
+
+  /**
+   * Where a gun's muzzle is and how it is turned, taken from the people as they stand on stage now. `held` asks for
+   * the one in front of the eye as it is drawn there, null for whoever's gun it is as part of the world.
+   */
+  muzzle({ seat, model, muzzle, eye, way }, held, { viewpoint, actors, hands, camera }) {
+    const own = seat === viewpoint, puppets = own ? hands?.sides : actors[seat]?.sides;
+    let place = null;
+    for (const puppet of puppets ?? []) place ??= puppet.muzzle(model, muzzle);
+    if (!place) {
+      const turned = facing(way);
+      return { at: eye.map((value, k) => value + turned.forward[k] * HELD[0] - turned.left[k] * HELD[1] - turned.up[k] * HELD[2]), turned };
+    }
+    const at = new THREE.Vector3().setFromMatrixPosition(place);
+    if (own && held === null) {
+      // Hands have a field of view of their own; this is what lies behind the same spot of the picture.
+      const wider = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.tan(THREE.MathUtils.degToRad(hands.camera.fov) / 2);
+      at.applyMatrix4(camera.matrixWorldInverse).multiply(new THREE.Vector3(wider, wider, 1)).applyMatrix4(camera.matrixWorld);
+    }
+    const [forward, left, up] = [0, 1, 2].map((column) => new THREE.Vector3().setFromMatrixColumn(place, column).normalize()).map(({ x, y, z }) => [z, x, y]);
+    return { at: toGame(at), turned: { forward, left, up } };
+  }
+
   /**
    * Moves everything to `tick` and lays it out for the cameras. Returns whether all of it got there; after a jump
    * that takes a few pictures.
    */
-  update(tick, { camera, held }) {
-    const eye = { position: toGame(camera.position), turned: turned(camera.quaternion) }, until = performance.now() + BUDGET;
+  update(tick, { camera, viewpoint, actors, hands }) {
+    const now = { viewpoint, eye: { position: toGame(camera.position), turned: turned(camera.quaternion) }, muzzle: (barrel, held) => this.muzzle(barrel, held, { viewpoint, actors, hands, camera }) };
+    const until = performance.now() + BUDGET, shows = [];
     this.sight.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const now = new Set(this.plans.filter(({ from, length }) => tick >= from && tick < from + length * RATE));
-    for (const plan of this.running.keys()) if (!now.has(plan)) this.running.delete(plan);
+    const plans = new Set(this.plans.filter(({ from, length, wanted }) => tick >= from && tick < from + length * RATE && (!wanted || wanted(now))));
+    for (const plan of this.running.keys()) if (!plans.has(plan)) this.running.delete(plan);
     this.settled = true;
-    const shows = [];
-    for (const plan of [...now].reverse()) {
+    for (const plan of [...plans].reverse()) {
       let show = this.running.get(plan);
       if (!show) this.running.set(plan, (show = new Show(this.library, plan)));
-      show.watcher = eye;
-      this.settled = show.to(tick - plan.from, until) && this.settled;
-      const [x, y, z] = plan.at;
-      this.ball.center.set(y * INCH, z * INCH, x * INCH);
+      this.settled = show.to(tick - plan.from, until, now) && this.settled;
+      this.ball.center.copy(place(plan.at));
       this.ball.radius = plan.reach * INCH;
-      if (this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at });
+      if (plan.held || this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at, held: plan.held });
     }
-    this.cards.lay(shows, { world: camera, held });
+    this.cards.lay(shows, { world: camera, held: hands?.camera });
     return this.settled;
   }
 
@@ -141,6 +198,7 @@ export class RoundEffects {
   }
 }
 
+const place = ([x, y, z]) => new THREE.Vector3(y * INCH, z * INCH, x * INCH);
 const toGame = ({ x, y, z }) => [z / INCH, x / INCH, y / INCH];
 /** Which way something faces, as control points want it. Cameras look along -z. */
 function turned(quaternion) {
@@ -149,4 +207,11 @@ function turned(quaternion) {
     return [c, a, b];
   };
   return { forward: way(0, 0, -1), left: way(-1, 0, 0), up: way(0, 1, 0) };
+}
+
+/** The same for something that looks along `forward` without leaning. */
+function facing(forward) {
+  const flat = Math.hypot(forward[0], forward[1]) || 1, left = [-forward[1] / flat, forward[0] / flat, 0];
+  const up = [forward[1] * left[2] - forward[2] * left[1], forward[2] * left[0] - forward[0] * left[2], forward[0] * left[1] - forward[1] * left[0]];
+  return { forward: [...forward], left, up };
 }

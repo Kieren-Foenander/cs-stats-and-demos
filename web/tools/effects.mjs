@@ -18,25 +18,29 @@ const EFFECTS = [
 
 /**
  * The muzzle flash each gun's shooting animations ask for (their particle
- * event tagged "muzzleflash"); in first person the one ending in _fps.
+ * event tagged "muzzleflash") and the set of control points they start it
+ * with; in first person the one ending in _fps, with a set of its own.
  * Guns are called what their models are, with their name in weapons.vdata after.
  */
-const FLASHES = {
-  "unified_weapon_fx/uweapon_muzflsh_ak47": ["ak47"],
-  "unified_weapon_fx/uweapon_muzflsh_aug": ["aug"],
-  "unified_weapon_fx/uweapon_muzflsh_riffle": ["m4a4:m4a1", "famas", "galilar", "ump45"],
-  "unified_weapon_fx/uweapon_muzflsh_riffle_lrg": ["sg556"],
-  "unified_weapon_fx/uweapon_muzsilenced_rif": ["m4a1_silencer"],
-  "unified_weapon_fx/weapon_muzzleflash_snip": ["awp", "ssg08"],
-  "unified_weapon_fx/weapon_muzzleflash_snip_ar": ["g3sg1", "scar20"],
-  "unified_weapon_fx/uweapon_muzflsh_mach": ["m249", "negev"],
-  "unified_weapon_fx/uweapon_muzzleflash_subm": ["bizon", "mac10", "mp7", "mp9", "p90"],
-  "unified_weapon_fx/uweapon_muzsilenced_subm": ["mp5sd", "usp_silencer"],
-  "unified_weapon_fx/uweapon_muzflsh_shot": ["mag7", "nova", "sawedoff", "xm1014"],
-  "unified_weapon_fx/uweapon_muzzleflash_pist": ["cz75a", "elite", "fiveseven", "glock18:glock", "hkp2000", "p250", "tec9"],
-  "unified_weapon_fx/uweapon_muzflsh_deagle": ["deagle"],
-  "unified_weapon_fx/uweapon_muzzleflash_pist_revolver": ["revolver"],
-};
+const FLASHES = [
+  ["uweapon_muzflsh_ak47", "game", "game", "ak47"],
+  ["uweapon_muzflsh_aug", "game", "fps_view", "aug"],
+  ["uweapon_muzflsh_riffle", "game", "fps_view", "m4a4:m4a1", "famas", "ump45"],
+  ["uweapon_muzflsh_riffle_lrg", "game", "game", "sg556", "galilar"],
+  ["uweapon_muzsilenced_rif", "thirdperson", "fps_view", "m4a1_silencer"],
+  ["weapon_muzzleflash_snip", "thirdperson", "fps_view", "awp"],
+  ["weapon_muzzleflash_snip", "thirdperson", "ssg08", "ssg08"],
+  ["weapon_muzzleflash_snip_ar", "scar", "scar_fps", "g3sg1", "scar20"],
+  ["uweapon_muzflsh_mach", "thirdperson", "fps_fire", "m249", "negev"],
+  ["uweapon_muzzleflash_subm", "thirdperson", "fps_view", "bizon", "mac10", "mp7", "mp9", "p90"],
+  ["uweapon_muzsilenced_subm", "thirdperson", "fps_view", "mp5sd", "usp_silencer"],
+  ["uweapon_muzflsh_shot", "thirdperson", "fps_fire", "mag7", "nova", "sawedoff", "xm1014"],
+  ["uweapon_muzzleflash_pist", "thirdperson", "fps_view", "cz75a", "fiveseven", "glock18:glock", "hkp2000", "p250"],
+  ["uweapon_muzzleflash_pist", "thirdperson", "primary_fps", "tec9"],
+  ["uweapon_muzzleflash_pist", "primary", "primary_fps", "elite"],
+  ["uweapon_muzflsh_deagle", "preview", "fps_view", "deagle"],
+  ["uweapon_muzzleflash_pist_revolver", "thirdperson", "fps_view", "revolver"],
+];
 /** The marks bullets leave: decal group Impact.Concrete. */
 const HOLES = [1, 2, 3, 4, 5].map((which) => `materials/decals/concrete/concrete${which}.vmat`);
 
@@ -55,13 +59,14 @@ export async function exportEffects(target, folder, archive, models, vrf) {
 
   const weapons = read("scripts/weapons.vdata");
   const guns = {};
-  const described = await block(Object.values(FLASHES).flat().map((gun) => models[gun.split(":")[0]]), "MDAT");
-  for (const [flash, names] of Object.entries(FLASHES)) {
+  const described = await block(FLASHES.flatMap(([, , , ...names]) => names).map((gun) => models[gun.split(":")[0]]), "MDAT");
+  for (const [flash, outside, held, ...names] of FLASHES) {
+    const [world, view] = [`${PARTICLES}unified_weapon_fx/${flash}.vpcf`, `${PARTICLES}unified_weapon_fx/${flash}_fps.vpcf`];
     for (const [gun, script = gun] of names.map((name) => name.split(":"))) {
       const weapon = inherited(weapons, `weapon_${script}`), every = [weapon.m_nTracerFrequency ?? 0].flat();
       guns[gun] = {
-        flash: `${PARTICLES}${flash}.vpcf`,
-        view: `${PARTICLES}${flash}_fps.vpcf`,
+        flash: { name: world, points: startingPoints(read(world), outside) },
+        view: { name: view, points: startingPoints(read(view), held) },
         muzzles: muzzles(described.get(models[gun])),
         // Silenced guns do without tracers.
         every: /silencer/.test(gun) ? (every[1] ?? every[0]) : every[0],
@@ -86,7 +91,7 @@ export async function exportEffects(target, folder, archive, models, vrf) {
     for (const child of system.m_Children ?? []) gather(child.m_ChildRef);
   };
   for (const effect of EFFECTS) gather(`${PARTICLES}${effect}.vpcf`);
-  for (const { flash, view, tracer } of Object.values(guns)) [flash, view, tracer].forEach(gather);
+  for (const { flash, view, tracer } of Object.values(guns)) [flash.name, view.name, tracer].forEach(gather);
 
   const decals = {};
   for (const [name, text] of await block([...materials], "DATA")) decals[name] = decal(parseKv3(text.slice(text.indexOf("<!-- kv3"))));
@@ -101,6 +106,13 @@ export async function exportEffects(target, folder, archive, models, vrf) {
 function inherited(weapons, name) {
   const own = weapons[name] ?? {};
   return own._base ? { ...inherited(weapons, own._base), ...own } : own;
+}
+
+/** Where one of a system's sets of control points puts them, by number; 0 is off the muzzle. */
+function startingPoints(system, name) {
+  const sets = system?.m_controlPointConfigurations ?? [], set = sets.find(({ m_name }) => m_name === name);
+  if (!set) console.warn(`effects: no control points called ${name}`);
+  return Object.fromEntries((set?.m_drivers ?? []).filter(({ m_vecOffset }) => m_vecOffset?.some(Boolean)).map(({ m_iControlPoint = 0, m_vecOffset }) => [m_iControlPoint, m_vecOffset]));
 }
 
 /** Where shots leave a gun, from its bone: two places for a pair of guns. */

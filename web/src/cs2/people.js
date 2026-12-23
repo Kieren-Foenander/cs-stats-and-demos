@@ -151,6 +151,14 @@ class Puppet {
     return this.held.get(name)?.clips ?? {};
   }
 
+  /** Where the end of the barrel of a gun in hand is, along its bone; `at` is in game units. Null without that gun. */
+  muzzle(name, { bone, at }) {
+    const slot = this.held.get(name), node = this.root.visible && this.root.parent && slot?.group.visible && slot.group.getObjectByName(`${name}-${bone}`);
+    if (!node) return null;
+    node.updateWorldMatrix(true, false);
+    return new THREE.Matrix4().makeTranslation(new THREE.Vector3(...at).multiplyScalar(INCH)).premultiply(node.matrixWorld);
+  }
+
   /** `pose` lists [clip, weight, time in it]; `added` goes on top. */
   strike(pose, added = []) {
     const total = pose.reduce((sum, [, weight]) => sum + weight, 0) || 1;
