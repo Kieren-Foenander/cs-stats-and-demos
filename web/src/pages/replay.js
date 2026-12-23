@@ -244,9 +244,13 @@ export async function replayPage(id, number, startTick, startPlayer) {
     try {
       const round = await fetchRound(which);
       if (gone || openRound.asked !== asked) return;
-      Object.assign(state, { round, tick: round.from, playing });
-      viewer?.setRound(round);
+      Object.assign(state, { round, tick: round.from });
+      const shown = viewer?.setRound(round);
       history.replaceState(null, "", `#/match/${id}/round/${which}`);
+      render();
+      await shown;
+      if (gone || openRound.asked !== asked) return;
+      state.playing = playing;
       render();
     } catch (problem) {
       if (!gone) watching.replaceChildren(h("b", {}, problem.message));
