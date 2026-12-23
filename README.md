@@ -158,7 +158,7 @@ Steam do not need to be running.
 Everything is drawn from CS2's own files: maps with the lighting baked into them,
 agents, gloves, knives, weapon finishes with their stickers and charms, and each
 player's own viewmodel and crosshair. Not shown are flying debris, shell casings,
-defuse kits, knife swings beyond one, and inspecting. Shotguns show one pellet.
+defuse kits, the different knife swings, and inspecting. Shotguns show one pellet.
 
 It needs [Bun](https://bun.sh), an installed copy of CS2 and a browser with hardware
 acceleration. From a source checkout:
