@@ -29,6 +29,8 @@ compressed patch.
   dataframe for omarCS while retaining the upstream parsing design.
 - Player-referencing game events include the compact team number from parser
   metadata, which Match Facts use for round-side and enemy/friendly attribution.
+- `fire_bullets` events include the shot, attack and render ticks, so omarCS can
+  place a target where the server rewound it to for each bullet.
 - Crate-local profile and build dependencies are removed where the containing
   omarCS workspace supplies or no longer needs them.
 - Upstream protobuf generators, their Python wrapper and input checkout,
@@ -43,7 +45,7 @@ SHA-256 digests:
 
 ```text
 a3185b123408deb44304b2c7d2927e4b38ba6aac70b49727d7a75ec6dac769ef  demoparser-upstream.tar.gz
-55536a411f5eb55aa55f939de706bc400c8b220a27af56e6f7b38821106cf95f  OMARCS.patch.gz
+c673a319223ed8c8d5f75e87aaa655b230c2094d720c92ad6487970270f4a0e5  OMARCS.patch.gz
 ```
 
 A reviewer can download the source archive for the pinned commit, verify the

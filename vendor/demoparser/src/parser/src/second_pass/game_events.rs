@@ -1333,6 +1333,25 @@ impl<'a> SecondPassParser<'a> {
             name: "player_scoped".to_string(),
             data: msg.player_scoped.map(Variant::Bool),
         });
+        // The attack and render ticks name the moment the shooter saw, which is
+        // where the server rewinds targets to when it resolves the hit.
+        fields.push(EventField {
+            name: "shot_tick".to_string(),
+            data: msg.tick.map(Variant::I32),
+        });
+        let extra = msg.extra.as_ref();
+        fields.push(EventField {
+            name: "attack_tick_count".to_string(),
+            data: extra.and_then(|extra| extra.attack_tick_count).map(Variant::I32),
+        });
+        fields.push(EventField {
+            name: "render_tick_count".to_string(),
+            data: extra.and_then(|extra| extra.render_tick_count).map(Variant::I32),
+        });
+        fields.push(EventField {
+            name: "render_tick_frac".to_string(),
+            data: extra.and_then(|extra| extra.render_tick_frac).map(Variant::F32),
+        });
         let entity_id = (msg.player.unwrap_or(0) & 0x7FF) as i32;
         fields.push(self.create_player_name_field(entity_id, "user"));
         fields.push(self.create_player_steamid_field(entity_id, "user"));
