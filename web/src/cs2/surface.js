@@ -693,7 +693,8 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
     const holder = { value: options?.fallback ?? shared.white };
     uniforms[uniform] = holder;
     if (!name) return holder;
-    pending.push(textures.get(name, options).then((texture) => {
+    // Painted ones are here already.
+    pending.push((name.isTexture ? Promise.resolve(name) : textures.get(name, options)).then((texture) => {
       holder.value = texture;
       options?.then?.(texture);
     }));

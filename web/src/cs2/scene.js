@@ -342,8 +342,8 @@ export class GameScene extends Place {
   }
 
   /** A material for a model the game places at run time: a player or a gun. */
-  modelMaterial(source, tint = [1, 1, 1, 1]) {
-    const material = surfaceMaterial(source, { shared: this.uniforms, lighting: this.places(), textures: this.textures });
+  modelMaterial(source, { textures = this.textures, tint = [1, 1, 1, 1] } = {}) {
+    const material = surfaceMaterial(source, { shared: this.uniforms, lighting: this.places(), textures });
     material.uniforms.uTint = { value: new THREE.Vector4(...tint) };
     return material;
   }

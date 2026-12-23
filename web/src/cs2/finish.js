@@ -2,6 +2,7 @@
 // into textures that the ordinary materials then use.
 import * as THREE from "three";
 import { compose, variantOf } from "./composite.js";
+import { Textures } from "./textures.js";
 
 const QUAD = new THREE.BufferGeometry();
 QUAD.setIndex([0, 1, 2, 2, 1, 3]);
@@ -13,8 +14,9 @@ const COLORS = new Set(["g_tColor"]);
 
 export class Finishes {
   /** `book` is what the export made of the game's recipes: finishes.json. */
-  constructor(renderer, textures, book) {
-    Object.assign(this, { renderer, textures, book });
+  constructor(renderer, map, book) {
+    Object.assign(this, { renderer, map, book });
+    this.busy = 0;
     this.programs = new Map();
     this.painted = new Map();
     this.camera = new THREE.Camera();
@@ -29,14 +31,23 @@ export class Finishes {
     if (!attributes || !this.book.recipes[recipe]) return source;
     const key = [source.name, recipe, seed, wear, size].join();
     if (!this.painted.has(key)) {
-      const work = this.make(source, attributes, recipe, { seed, wear }, size);
+      const work = this.make(source, attributes, recipe, { seed, wear }, size).finally(() => this.tidy());
       work.catch(() => this.painted.delete(key));
       this.painted.set(key, work);
     }
     return this.painted.get(key);
   }
 
+  /** The patterns and masks that go into a finish are only needed to paint it. */
+  tidy() {
+    if (--this.busy) return;
+    this.textures.dispose();
+    this.textures = null;
+  }
+
   async make(source, attributes, recipe, item, size) {
+    this.busy++;
+    this.textures ??= new Textures(this.renderer, this.map);
     const { textures, params } = compose(this.book, recipe, { params: { ...source.params, ...source.textures }, attributes }, item);
     const made = { ...source, params: { ...source.params }, textures: { ...source.textures } };
     for (const [name, value] of Object.entries(params)) made[name.startsWith("g_t") ? "textures" : "params"][name] = Array.isArray(value) && value.length === 1 ? value[0] : value;

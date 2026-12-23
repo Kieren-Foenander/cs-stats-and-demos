@@ -23,6 +23,32 @@ export function readItems(text) {
   };
 }
 
+/** The number the game knows a file by. */
+export function resourceId(path) {
+  const MIX = 0x5bd1e995;
+  const bytes = Buffer.from(path.toLowerCase());
+  let [first, second] = [(0xedabcdef ^ bytes.length) >>> 0, 0];
+  const mixed = (at) => {
+    const part = Math.imul(bytes.readInt32LE(at), MIX);
+    return Math.imul(part ^ (part >>> 24), MIX);
+  };
+  let at = 0;
+  for (; at + 8 <= bytes.length; at += 8) {
+    first = Math.imul(first, MIX) ^ mixed(at);
+    second = Math.imul(second, MIX) ^ mixed(at + 4);
+  }
+  if (at + 4 <= bytes.length) {
+    first = Math.imul(first, MIX) ^ mixed(at);
+    at += 4;
+  }
+  if (at < bytes.length) second = Math.imul(second ^ bytes.subarray(at).reduceRight((sum, byte) => (sum << 8) | byte, 0), MIX);
+  first = Math.imul(first ^ (second >>> 18), MIX);
+  second = Math.imul(second ^ (first >>> 22), MIX);
+  first = Math.imul(first ^ (second >>> 17), MIX);
+  second = Math.imul(second ^ (first >>> 19), MIX);
+  return String((BigInt(first >>> 0) << 32n) | BigInt(second >>> 0));
+}
+
 /** Valve's older text format. The same list can come in several pieces. */
 function readKeyValues(text) {
   const root = {};

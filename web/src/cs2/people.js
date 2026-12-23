@@ -1,114 +1,53 @@
 // Players and what they hold, posed from the Demo with the game's own
 // animations: whole bodies for others, arms and gun for whoever you look out of.
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
+import { FAR, load } from "./looks.js";
 import { CASTERS } from "./scene.js";
 import { INCH } from "./surface.js";
 
 const TICKS = 64;
 
-/** Weapon names as Demos give them, where they differ from the model name. */
-const RENAMED = {
-  m4a1s: "m4a1_silencer", usps: "usp_silencer", p2000: "hkp2000", dualberettas: "elite", deserteagle: "deagle", r8revolver: "revolver",
-  cz75auto: "cz75a", zeusx27: "taser", ppbizon: "bizon", sg553: "sg556", c4explosive: "c4", highexplosivegrenade: "hegrenade",
-  incendiarygrenade: "incendiary", decoygrenade: "decoy", knifet: "knife_t",
-};
-const PLAIN = new Set(["ak47", "aug", "awp", "famas", "fiveseven", "g3sg1", "galilar", "glock18", "m249", "m4a4", "mac10", "mag7", "mp5sd", "mp7", "mp9", "negev", "nova",
-  "p250", "p90", "sawedoff", "scar20", "ssg08", "tec9", "ump45", "xm1014", "flashbang", "smokegrenade", "molotov"]);
 const PISTOLS = new Set(["cz75a", "deagle", "elite", "fiveseven", "glock18", "hkp2000", "p250", "revolver", "taser", "tec9", "usp_silencer"]);
 const THROWN = new Set(["hegrenade", "flashbang", "smokegrenade", "decoy", "molotov", "incendiary"]);
-
-export function gunModel(name) {
-  const plain = name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (RENAMED[plain]) return RENAMED[plain];
-  if (PLAIN.has(plain)) return plain;
-  return /knife|karambit|bayonet|dagger/.test(plain) ? "knife_ct" : null;
-}
 /** Which body movements it builds on; its own clips only add the difference. */
-const stance = (gun) => (!gun || gun.startsWith("knife") || THROWN.has(gun) ? "knife" : PISTOLS.has(gun) || gun === "c4" ? "pistol" : "rifle");
+const stance = (gun) => (!gun || gun.model.startsWith("knife") || THROWN.has(gun.model) ? "knife" : PISTOLS.has(gun.model) || gun.model === "c4" ? "pistol" : "rifle");
 
-const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-const loaded = new Map();
-function load(name) {
-  if (!loaded.has(name)) {
-    const loading = loader.loadAsync(`/assets/${name}`).then((gltf) => {
-      gltf.scene.traverse(({ geometry }) => geometry?.attributes.tangent && geometry.setAttribute("frame", geometry.attributes.tangent));
-      return gltf;
-    });
-    // A failed download should be tried again, not remembered.
-    loading.catch(() => loaded.delete(name));
-    loaded.set(name, loading);
-  }
-  return loaded.get(name);
-}
-/** Both teams' models; falling over is a clip of its own. */
-export async function loadPlayers() {
-  const [fall, ...sides] = await Promise.all([load("fall.glb"), load("player-t.glb"), load("player-ct.glb")]);
-  return sides.map((gltf) => ({ scene: gltf.scene, animations: [...gltf.animations, ...fall.animations] }));
-}
-export const loadGun = (name) => Promise.all([load(`gun-${name}.glb`), load(`hold-${name}.glb`)]);
-
-/** A copy of a model whose materials are lit from where `point` is. */
-function dress(game, gltf, point, waiting, casts) {
-  const root = SkeletonUtils.clone(gltf.scene);
-  const made = new Map();
-  const drop = [];
-  root.traverse((node) => {
-    if (!node.isMesh) return;
-    const vmat = node.material.userData.vmat;
-    // Marks where stickers would go.
-    if (!vmat || /sticker_gaps/.test(vmat.Name)) return drop.push(node);
-    if (!made.has(vmat.Name)) {
-      const material = game.modelMaterial({
-        name: vmat.Name, shader: vmat.ShaderName.replace(".vfx", ""),
-        params: { ...vmat.IntParams, ...vmat.FloatParams, ...vmat.VectorParams }, textures: vmat.TextureParams ?? {},
-      });
-      if (!casts) material.uniforms.uCastOn = { value: 0 };
-      made.set(vmat.Name, material);
-      waiting.push(material.userData.ready);
-    }
-    node.material = made.get(vmat.Name);
-    node.frustumCulled = false;
-    if (casts) node.layers.enable(CASTERS);
-    node.onBeforeRender = () => game.follow(node.material, point);
-  });
-  for (const node of drop) node.removeFromParent();
-  return { root, materials: [...made.values()] };
+/** How everyone on a side moves; falling over is a clip of its own. */
+async function movements(side) {
+  const all = await Promise.all([load(side === 2 ? "player-t" : "player-ct"), load("fall")]);
+  return all.flatMap(({ animations }) => animations);
 }
 
 /** A skeleton that plays clips at an exact time instead of over time. */
 class Puppet {
-  constructor(game, gltf, casts) {
-    this.game = game;
-    this.casts = casts;
+  /** `inside` is for the arms alone, as their owner sees them. */
+  constructor(looks, { side, look, size, inside = false }) {
+    Object.assign(this, { looks, size, casts: !inside, materials: [] });
     /** Where its light is taken from, in the game's coordinates. */
     this.point = [0, 0, 0];
-    this.waiting = [];
-    const { root, materials } = dress(game, gltf, this.point, this.waiting, casts);
-    this.root = root;
-    this.materials = materials;
-    this.hand = root.getObjectByName("wpn");
-    this.mixer = new THREE.AnimationMixer(root);
-    this.clips = new Map(gltf.animations.map((clip) => {
-      clip.tracks = clip.tracks.filter((track) => root.getObjectByName(track.name.split(".")[0]));
-      return [clip.name, clip];
-    }));
+    this.clips = new Map();
     this.actions = new Map();
     this.held = new Map();
+    this.ready = Promise.all([looks.person(side, look, this.point, { inside, size }), movements(side)]).then(([{ root, materials }, clips]) => {
+      this.root = root;
+      this.materials.push(...materials);
+      this.hand = root.getObjectByName("wpn");
+      this.mixer = new THREE.AnimationMixer(root);
+      for (const { name, duration, tracks } of clips) this.clips.set(name, new THREE.AnimationClip(name, duration, tracks.filter((track) => root.getObjectByName(track.name.split(".")[0]))));
+    });
   }
 
   /** Guns hang from a `weapon` bone that the clips move as the player's `wpn`. */
-  async pick(name) {
-    if (this.held.has(name)) return this.held.get(name).ready;
+  async pick(gun) {
+    await this.ready;
+    if (this.held.has(gun)) return this.held.get(gun).ready;
     const slot = { group: new THREE.Group(), clips: {} };
-    this.held.set(name, slot);
+    this.held.set(gun, slot);
     slot.group.visible = false;
-    this.hand.add(slot.group);
-    slot.ready = loadGun(name).then(async ([gun, hold]) => {
-      const waiting = [];
-      const { root, materials } = dress(this.game, gun, this.point, waiting, this.casts);
+    slot.ready = Promise.all([this.looks.weapon(gun, this.point, this), load(`hold-${gun.model}`)]).then(([{ root, materials }, hold]) => {
+      // Dropped again while it was loading.
+      if (this.held.get(gun) !== slot) return materials.forEach((material) => material.dispose());
+      const name = `gun${++guns}`;
       root.updateMatrixWorld(true);
       const grip = root.getObjectByName("weapon");
       if (grip) root.matrix.copy(grip.matrixWorld).invert();
@@ -120,7 +59,7 @@ class Puppet {
         own.set(node.name, `${name}-${node.name}`);
         node.name = own.get(node.name);
       });
-      this.materials.push(...materials);
+      slot.materials = materials;
       slot.group.add(root);
       const known = (bone) => this.root.getObjectByName(bone);
       for (const clip of hold.animations) {
@@ -133,20 +72,41 @@ class Puppet {
           return [copy];
         });
         const kind = /^view-(idle|draw)/.exec(clip.name)?.[1] ?? (clip.name.startsWith("view-") ? "shoot" : /crouch/.test(clip.name) ? "crouch" : "stand");
-        slot.clips[kind] = `${name}-${kind}`;
+        slot.clips[kind] ??= `${name}-${kind}`;
         const adds = clip.name.startsWith("view-") ? THREE.NormalAnimationBlendMode : THREE.AdditiveAnimationBlendMode;
         this.clips.set(`${name}-${kind}`, new THREE.AnimationClip(`${name}-${kind}`, clip.duration, tracks, adds));
       }
-      await Promise.all(waiting);
+      this.hand.add(slot.group);
     });
-    slot.ready.catch(() => this.held.delete(name));
+    slot.ready.catch(() => this.held.delete(gun));
     return slot.ready;
   }
 
-  hold(name) {
-    if (name) this.pick(name).catch(() => {});
-    for (const [other, { group }] of this.held) group.visible = other === name;
-    return this.held.get(name)?.clips ?? {};
+  hold(gun) {
+    if (gun && !this.held.has(gun)) this.pick(gun).catch(() => {});
+    for (const [other, { group }] of this.held) group.visible = other === gun;
+    return this.held.get(gun)?.clips ?? {};
+  }
+
+  /** Has these guns ready, and lets go of all others. */
+  carry(guns) {
+    for (const [gun, slot] of this.held) {
+      if (guns.includes(gun)) continue;
+      this.held.delete(gun);
+      this.drop(slot);
+    }
+    return Promise.allSettled([this.ready, ...guns.map((gun) => this.pick(gun))]);
+  }
+
+  drop({ group, clips, materials = [] }) {
+    group.removeFromParent();
+    for (const material of materials) material.dispose();
+    for (const name of Object.values(clips)) {
+      this.actions.get(name)?.stop();
+      this.actions.delete(name);
+      this.mixer.uncacheClip(this.clips.get(name));
+      this.clips.delete(name);
+    }
   }
 
   /** `pose` lists [clip, weight, time in it]; `added` goes on top. */
@@ -169,53 +129,59 @@ class Puppet {
   }
 
   dispose() {
-    this.root.removeFromParent();
-    this.mixer.stopAllAction();
-    for (const material of this.materials) material.dispose();
+    this.ready.then(() => {
+      this.carry([]);
+      this.root.removeFromParent();
+      this.mixer.stopAllAction();
+      for (const material of this.materials) material.dispose();
+    }, () => {});
   }
 }
+/** Gun parts share names between guns, so each gets a number. */
+let guns = 0;
 
 const SPINE = ["spine_1", "spine_2", "spine_3"];
 const RUN = 225;
 const WALK = 120;
 const LEFT = new THREE.Vector3(1, 0, 0);
 
-/** Someone seen from outside. */
+/** Someone seen from outside. `look` and what `gunOf` gives come from Looks. */
 export class Actor {
-  constructor(game, scene, gltfs, player, guns) {
-    Object.assign(this, { scene, player, guns });
-    this.sides = gltfs.map((gltf) => {
-      const puppet = new Puppet(game, gltf, true);
-      puppet.root.traverse((node) => {
-        // Arms made for the first person view.
-        if (/firstperson/.test(node.name)) node.visible = false;
-      });
-      puppet.root.visible = false;
-      puppet.spine = SPINE.map((name) => puppet.root.getObjectByName(name)).filter(Boolean).map((bone) => ({ bone, straight: bone.quaternion.clone() }));
+  constructor(looks, scene, player, { gunOf, look }) {
+    Object.assign(this, { looks, scene, player, gunOf, look });
+    this.sides = {};
+  }
+
+  /** Their body on a side, made the first time it is needed. */
+  body(side) {
+    return (this.sides[side] ??= this.dress(side));
+  }
+
+  dress(side) {
+    const puppet = new Puppet(this.looks, { side, look: this.look, size: FAR });
+    puppet.ready = puppet.ready.then(() => {
+      const { root } = puppet;
+      puppet.spine = SPINE.map((name) => root.getObjectByName(name)).filter(Boolean).map((bone) => ({ bone, straight: bone.quaternion.clone() }));
       // The gun has its own bone beside the spine, not on it.
-      puppet.pivot = puppet.root.getObjectByName("wpnPivot");
+      puppet.pivot = root.getObjectByName("wpnPivot");
       puppet.rest = { position: puppet.pivot.position.clone(), quaternion: puppet.pivot.quaternion.clone() };
-      scene.add(puppet.root);
-      return puppet;
     });
-    this.ready = Promise.all(this.sides.flatMap(({ waiting }) => waiting));
+    return puppet;
   }
 
   /** Bodies can be `seen`, cast a shadow, or neither, and then cost nothing. */
   update(state, tick, { seen, casts }, place) {
-    const shown = state && (seen || casts) ? state.side - 2 : -1;
-    this.sides.forEach(({ root }, index) => {
-      if (index !== shown) return root.removeFromParent();
-      root.visible = true;
-      if (!root.parent) this.scene.add(root);
-    });
-    if (shown < 0) return;
-    const puppet = this.sides[shown];
+    const shown = state && (seen || casts) ? state.side : null;
+    for (const [side, { root }] of Object.entries(this.sides)) if (Number(side) !== shown) root?.removeFromParent();
+    if (!shown) return;
+    const puppet = this.body(shown);
     const { root } = puppet;
+    if (!puppet.rest) return;
+    if (!root.parent) this.scene.add(root);
     // Counted too, because a gun can finish loading while its owner is hidden.
-    const look = `${seen}${casts}${puppet.materials.length}`;
-    if (puppet.look !== look) {
-      puppet.look = look;
+    const drawn = `${seen}${casts}${[...puppet.held.values()].filter(({ materials }) => materials).length}`;
+    if (puppet.drawn !== drawn) {
+      puppet.drawn = drawn;
       root.traverse((node) => {
         if (!node.isMesh) return;
         node.layers[seen ? "enable" : "disable"](0);
@@ -234,7 +200,7 @@ export class Actor {
       puppet.strike([["world-death_chest_a", 1, state.fallen / TICKS]]);
       return;
     }
-    const gun = this.guns(state);
+    const gun = this.gunOf(state, this.player, tick);
     const own = puppet.hold(gun);
     puppet.strike(steps(state, tick, stance(gun)), [[own.stand, 1 - state.duck, 0], [own.crouch, state.duck, 0]]);
     this.lean(puppet, state.pitch);
@@ -263,7 +229,7 @@ export class Actor {
   }
 
   dispose() {
-    for (const puppet of this.sides) puppet.dispose();
+    for (const puppet of Object.values(this.sides)) puppet.dispose();
   }
 }
 
@@ -296,33 +262,31 @@ function steps(state, tick, kind) {
   return pose;
 }
 
-/** The arms and gun of whoever the camera looks out of. */
+/** The arms and guns of whoever the camera looks out of. */
 export class Hands {
-  constructor(game, gltfs, { fov = 60, x = 1, y = 1, z = -1 } = {}) {
+  constructor(looks, { fov = 60, x = 1, y = 1, z = -1 } = {}) {
     this.scene = new THREE.Scene();
     const vertical = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) / 2) * 0.75);
     this.camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(vertical), 1, 0.01, 20);
     this.offset = new THREE.Vector3(-x, z, y).multiplyScalar(INCH);
-    this.sides = gltfs.map((gltf) => {
-      const puppet = new Puppet(game, gltf, false);
-      puppet.root.traverse((node) => {
-        if (/thirdperson/.test(node.name)) node.visible = false;
-      });
-      puppet.root.visible = false;
-      this.scene.add(puppet.root);
-      return puppet;
-    });
-    this.ready = Promise.all(this.sides.flatMap(({ waiting }) => waiting));
+    this.looks = looks;
+    this.owners = new Map();
+  }
+
+  /** A player's own arms; `size` is how large to paint their gun. */
+  arms(player, side, look, size = FAR) {
+    const key = `${player} ${side}`;
+    if (!this.owners.has(key)) this.owners.set(key, new Puppet(this.looks, { side, look, size, inside: true }));
+    return this.owners.get(key);
   }
 
   /** `since` counts ticks: from the last bullet, and from taking the gun out. */
-  update(state, gun, since, camera) {
-    const shown = state ? state.side - 2 : -1;
-    this.sides.forEach(({ root }, index) => (root.visible = index === shown));
-    if (shown < 0) return false;
-    const puppet = this.sides[shown];
+  update(puppet, gun, since, camera) {
+    for (const { root } of this.owners.values()) if (root && root !== puppet?.root) root.removeFromParent();
+    if (!puppet?.root) return false;
+    this.scene.add(puppet.root);
     const own = puppet.hold(gun);
-    if (!own.idle) return (puppet.root.visible = false);
+    if (!own.idle) return false;
     const reach = (kind) => (own[kind] ? puppet.clips.get(own[kind]).duration : -1);
     const [fired, drawn] = [since.fired / TICKS, since.drawn / TICKS];
     const pose = fired < reach("shoot") ? [own.shoot, 1, fired] : drawn < reach("draw") ? [own.draw, 1, drawn] : [own.idle, 1, 0];
@@ -342,7 +306,7 @@ export class Hands {
   }
 
   dispose() {
-    for (const puppet of this.sides) puppet.dispose();
+    for (const puppet of this.owners.values()) puppet.dispose();
   }
 }
 /** Models face along +z, cameras along -z. */
