@@ -26,7 +26,8 @@ struct Shelf {
     ready: BTreeMap<String, Arc<MatchInsights>>,
     /// Matches that cannot be looked at, and why.
     missing: BTreeMap<String, &'static str>,
-    total: usize,
+    /// Match ids, first played first.
+    order: Vec<String>,
     looked: bool,
 }
 
@@ -79,13 +80,17 @@ impl Library {
         self.shelf().ready.clone()
     }
 
+    pub fn order(&self) -> Vec<String> {
+        self.shelf().order.clone()
+    }
+
     pub fn progress(&self) -> Progress {
         let shelf = self.shelf();
         Progress {
-            total: shelf.total,
+            total: shelf.order.len(),
             ready: shelf.ready.len(),
             missing: shelf.missing.clone(),
-            working: !shelf.looked || shelf.ready.len() + shelf.missing.len() < shelf.total,
+            working: !shelf.looked || shelf.ready.len() + shelf.missing.len() < shelf.order.len(),
         }
     }
 
@@ -97,7 +102,7 @@ impl Library {
         let reports = Store::open(None)?.matches(1000)?;
         let waiting = {
             let mut shelf = self.shelf();
-            shelf.total = reports.len();
+            shelf.order = in_order(&reports);
             shelf.looked = true;
             reports
                 .iter()
@@ -179,5 +184,50 @@ impl Library {
         fs::write(&temporary, serde_json::to_vec(insights)?)?;
         fs::rename(&temporary, self.file(id))?;
         Ok(())
+    }
+}
+
+/// A report's date is when its Demo was saved, and several are often fetched
+/// at once. Valve's match numbers, which start the file names, only go up, so
+/// they decide between matches of one day.
+fn in_order(reports: &[Value]) -> Vec<String> {
+    let mut keys = reports
+        .iter()
+        .filter_map(|report| {
+            let saved = report["playedAt"].as_str().unwrap_or_default();
+            let number = Path::new(report["path"].as_str().unwrap_or_default())
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.split('_').next()?.parse::<u64>().ok());
+            let day = saved.get(..10).unwrap_or_default();
+            Some((day, number, saved, report["id"].as_str()?))
+        })
+        .collect::<Vec<_>>();
+    keys.sort();
+    keys.into_iter().map(|(.., id)| id.to_owned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn matches_fetched_together_are_put_in_the_order_they_were_played() {
+        let report = |id: &str, saved: &str, name: &str| json!({ "id": id, "playedAt": saved, "path": format!("/demos/{name}.dem") });
+        let reports = [
+            report("c", "2026-10-02T09:00:00Z", "own-recording"),
+            report(
+                "b",
+                "2026-10-01T10:27:01Z",
+                "003845260335795667123_1362747064",
+            ),
+            report(
+                "a",
+                "2026-10-01T10:27:09Z",
+                "003843971585761345624_1403913066",
+            ),
+        ];
+        assert_eq!(in_order(&reports), ["a", "b", "c"]);
     }
 }

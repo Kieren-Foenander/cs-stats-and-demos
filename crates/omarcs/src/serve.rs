@@ -313,6 +313,7 @@ impl Site {
         let odds = Odds::learn(matches.values().map(Arc::as_ref));
         let mut all = view::all(&matches, &odds);
         all["progress"] = json!(self.insights.progress());
+        all["order"] = json!(self.insights.order());
         all
     }
 
