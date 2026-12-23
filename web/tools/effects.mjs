@@ -142,6 +142,7 @@ function trim(value) {
 
 function kept({ m_nType: type, m_nMapType: map = "PF_MAP_TYPE_DIRECT" }, key) {
   if (BY_MAP[map]?.includes(key)) return true;
+  if (/Bias/.test(key)) return type === "PF_TYPE_RANDOM_BIASED";
   if (/^m_flLOD/.test(key)) return /DETAIL_LEVEL/.test(type);
   if (/[nN]oise/.test(key)) return /NOISE/.test(type);
   if (/^m_flRandom|^m_nRandom|^m_bHasRandom/.test(key)) return /RANDOM/.test(type);
