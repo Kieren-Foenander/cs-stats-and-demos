@@ -10,6 +10,7 @@ const EDGE = 6, FILLER = 11, MOST_FILLER = 500, CORE = 150;
 /** Fields of the snapshots. */
 const { position, radius, alpha, normal, scratch } = FIELD;
 
+/** Points are told from the middle of the fire, which starts where its first spot is. */
 const list = () => ({ count: 0, columns: { [position]: [], [radius]: [], [alpha]: [], [normal]: [], [scratch]: [] } });
 function add(points, at, facing, values = {}) {
   points.count++;
@@ -64,6 +65,7 @@ export class Fire {
         }
       }
     });
+    for (const { columns } of [core, edge, filler]) columns[position] = columns[position].map((value, k) => value - first.at[k % 3]);
     return { core, edge, filler };
   }
 }
