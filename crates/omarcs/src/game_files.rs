@@ -9,6 +9,7 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
 
 const DIRECTORY_PART: u16 = 0x7fff;
 const LAST_ENTRY: u16 = 0xffff;
@@ -201,6 +202,77 @@ pub fn texture(file: &[u8], largest: usize) -> Result<Vec<u8>> {
     Ok(reply)
 }
 
+/// The picture inside a compiled SVG.
+pub fn drawing(file: &[u8]) -> Result<&[u8]> {
+    let blocks = word(file, 12)? as usize;
+    let block = (0..blocks)
+        .map(|index| 16 + index * 12)
+        .find(|at| file.get(*at..at + 4) == Some(b"DATA"))
+        .ok_or_else(|| anyhow!("not a drawing"))?;
+    let start = block + 4 + word(file, block + 4)? as usize;
+    let data = slice(file, start, word(file, block + 8)? as usize)?;
+    let find = |mark: &[u8]| data.windows(mark.len()).position(|part| part == mark);
+    let from = find(b"<svg").context("the drawing is empty")?;
+    let end = data
+        .windows(6)
+        .rposition(|part| part == b"</svg>")
+        .context("the drawing is cut short")?;
+    slice(data, from, (end + 6).saturating_sub(from))
+}
+
+/// A map's radar: the world position of the pictures' top left corner, units
+/// per pixel of their 1024, and the floors with the heights they cover.
+pub fn overview(map: &str, text: &str) -> Result<Value> {
+    let mut words = Vec::new();
+    for line in text.lines() {
+        let line = line.split_once("//").map_or(line, |(kept, _)| kept);
+        words.extend(line.split('"').skip(1).step_by(2));
+    }
+    let number = |name: &str| -> Option<f64> {
+        let at = words
+            .iter()
+            .position(|word| word.eq_ignore_ascii_case(name))?;
+        words.get(at + 1)?.trim().parse().ok()
+    };
+    let missing = || format!("the radar of {map} has no position");
+    let mut floors = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        if !word.eq_ignore_ascii_case("AltitudeMax") {
+            continue;
+        }
+        let read = |at: usize| {
+            words
+                .get(at)
+                .and_then(|word| word.trim().parse::<f64>().ok())
+        };
+        let (Some(name), Some(top), Some(bottom)) = (
+            at.checked_sub(1).and_then(|at| words.get(at)),
+            read(at + 1),
+            read(at + 3),
+        ) else {
+            continue;
+        };
+        floors.push((*name, top, bottom));
+    }
+    if floors.is_empty() {
+        floors.push(("default", 1e5, -1e5));
+    }
+    floors.sort_by(|one, other| other.1.total_cmp(&one.1));
+    Ok(json!({
+        "x": number("pos_x").with_context(missing)?,
+        "y": number("pos_y").with_context(missing)?,
+        "scale": number("scale").with_context(missing)?,
+        "floors": floors.into_iter().map(|(name, top, bottom)| {
+            let floor = if name == "default" { String::new() } else { format!("_{name}") };
+            json!({
+                "image": format!("panorama/images/overheadmaps/{map}{floor}_radar_psd.vtex"),
+                "top": top,
+                "bottom": bottom,
+            })
+        }).collect::<Vec<_>>(),
+    }))
+}
+
 /// Stored byte counts per size, when the texture is packed with LZ4.
 fn packed_sizes(file: &[u8], head: usize) -> Result<Option<Vec<usize>>> {
     const PACKED_SIZES: u32 = 4;
@@ -349,6 +421,40 @@ mod tests {
 
         let small = texture(&file, 4).unwrap();
         assert_eq!((small[2], small[4], small.len()), (1, 4, 40));
+    }
+
+    #[test]
+    fn radars_know_their_floors() {
+        let text = r#"
+            "de_x" { "pos_x" "-3453" // upper left "corner"
+            "pos_y" "2887"
+            "scale"	"7"
+            "verticalsections" {
+                "lower" { "AltitudeMax" "-495" "AltitudeMin" "-10000" }
+                "default" { "AltitudeMax" "10000" "AltitudeMin" "-495" } } }"#;
+        let radar = overview("de_x", text).unwrap();
+        assert_eq!(
+            (&radar["x"], &radar["scale"]),
+            (&json!(-3453.0), &json!(7.0))
+        );
+        let image = |floor: usize| radar["floors"][floor]["image"].as_str().unwrap();
+        assert!(image(0).ends_with("/de_x_radar_psd.vtex"));
+        assert!(image(1).ends_with("/de_x_lower_radar_psd.vtex"));
+        assert!(overview("de_x", "").is_err());
+    }
+
+    #[test]
+    fn drawings_lose_everything_around_them() {
+        let mut file = vec![0; 28];
+        file[12] = 1;
+        file[16..20].copy_from_slice(b"DATA");
+        file[20] = 8;
+        let data = b"\x01\x02<?xml?><svg><g/></svg>\n\0";
+        file[24] = data.len() as u8;
+        file.extend(data);
+        assert_eq!(drawing(&file).unwrap(), b"<svg><g/></svg>");
+        assert!(drawing(&file[..30]).is_err());
+        assert!(drawing(&[]).is_err());
     }
 
     #[test]

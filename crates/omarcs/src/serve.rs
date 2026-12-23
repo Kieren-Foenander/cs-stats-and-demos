@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::duels::{self, Timeline};
@@ -185,6 +185,8 @@ impl Site {
             ["api", "texture", map, largest, name @ ..] => {
                 self.texture(map, largest, &name.join("/"))
             }
+            ["api", "radar", map] => self.radar(map).map(json_reply),
+            ["api", "icon", folder, name] => self.icon(folder, name),
             ["assets", rest @ ..] => return static_file(&self.asset_root, &rest.join("/")),
             [""] => return static_file(&self.web_root, "index.html"),
             rest => return static_file(&self.web_root, &rest.join("/")),
@@ -354,6 +356,44 @@ impl Site {
             }
         }
         Err(anyhow!("CS2 has no texture {name}"))
+    }
+
+    fn game_file(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let maps = geometry::cs2_maps_root().context("could not find a local CS2 install")?;
+        self.archive(&maps.with_file_name("pak01_dir.vpk"))?
+            .read(name)
+    }
+
+    /// Where a map's radar pictures belong in the world, highest floor first.
+    fn radar(&self, map: &str) -> Result<Value> {
+        if !map_name(map) {
+            return Err(anyhow!("{map} is not a map name"));
+        }
+        let text = self
+            .game_file(&format!("resource/overviews/{map}.txt"))?
+            .with_context(|| format!("CS2 has no radar for {map}"))?;
+        game_files::overview(map, &String::from_utf8_lossy(&text))
+    }
+
+    /// One of the game's own pictures of a weapon or a kill.
+    fn icon(&self, folder: &str, name: &str) -> Result<Reply> {
+        let folder = match folder {
+            "equipment" => "icons/equipment",
+            "ui" => "icons/ui",
+            "kill" => "hud/deathnotice",
+            _ => bail!("no icons in {folder}"),
+        };
+        let file = name
+            .strip_suffix(".svg")
+            .map(|name| self.game_file(&format!("panorama/images/{folder}/{name}.vsvg_c")))
+            .transpose()?
+            .flatten()
+            .with_context(|| format!("CS2 has no icon {name}"))?;
+        Ok(Reply {
+            status: "200 OK",
+            kind: "image/svg+xml",
+            body: Body::Bytes(game_files::drawing(&file)?.to_vec()),
+        })
     }
 
     /// Opened again when a game update replaces it.

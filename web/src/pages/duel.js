@@ -2,7 +2,8 @@ import { VERDICTS } from "../body.js";
 import { drawBoard } from "../board.js";
 import { crosshair } from "../crosshair.js";
 import { api, h, mapName, prepare } from "../ui.js";
-import { Ticks, Viewer } from "../viewer.js";
+import { Ticks } from "../stage.js";
+import { Viewer } from "../viewer.js";
 import { explain, headline, outcome, played, summary, verdictKey } from "../words.js";
 
 export async function duelPage(id, index) {
@@ -226,7 +227,7 @@ export async function duelPage(id, index) {
     aim.observe(stage);
     cover.replaceChildren(h("p", {}, `Loading ${mapName(data.map)}…`));
     viewer = new Viewer(stage, {
-      map: data.map, ticks, me: seat(data.player), enemy: seat(duel.enemy), shots, weapons: data.weapons, enemyName: enemy, settings: { viewmodel },
+      map: data.map, ticks, me: seat(data.player), enemy: seat(duel.enemy), shots, weapons: data.weapons, enemyName: enemy, viewmodel,
       progress: (share) => cover.replaceChildren(h("p", {}, `Loading ${mapName(data.map)}… ${Math.round(share * 100)}%`)),
     });
     window.omarcs = { viewer, state, select, seek, shots };
