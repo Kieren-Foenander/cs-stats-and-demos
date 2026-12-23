@@ -6,14 +6,16 @@ import { INCH } from "./surface.js";
 /** Small parts are modelled the way three.js stands, bones the way the game does. */
 const UPRIGHT = new THREE.Quaternion(0.5, 0.5, 0.5, 0.5);
 const DIGITS = 6;
+/** Milliseconds it takes to cut a sticker's shape out of a gun. */
+const PATCHING = 2;
 
 /** Adds stickers to `root`, over the `meshes` of the gun and by its `places` for them. */
-export async function addStickers({ game, textures }, root, meshes, places, stickers) {
+export async function addStickers({ game, textures, turns }, root, meshes, places, stickers) {
   const kits = await readStickers();
   return (await Promise.all(stickers.map(async ({ place, kit, wear, offset, rotation }) => {
     if (!places?.[place] || !kits?.kits[kit]) return [];
-    const [across, down, scale, turns] = places[place];
-    const angle = turns * 2 * Math.PI + THREE.MathUtils.degToRad(rotation);
+    const [across, down, scale, round] = places[place];
+    const angle = round * 2 * Math.PI + THREE.MathUtils.degToRad(rotation);
     const [c, s] = [Math.cos(angle) * scale, Math.sin(angle) * scale];
     const [x, y] = [across + offset[0] + 0.5, down + offset[1] + 0.5];
     const turn = [c, -s, s, c];
@@ -21,6 +23,7 @@ export async function addStickers({ game, textures }, root, meshes, places, stic
     const params = { ...kits.usual, ...kits.kits[kit], g_flSticker0Wear: wear };
     const material = game.modelMaterial({ name: "sticker", shader: "csgo_weapon_sticker", params, textures: params, turn, move }, { textures });
     await material.userData.ready;
+    await turns.next(PATCHING);
     for (const mesh of meshes) {
       const geometry = patch(mesh.geometry, turn, move);
       if (!geometry) continue;
@@ -91,15 +94,18 @@ export function addName({ game, textures }, plate, name) {
 /** The part of a mesh that a sticker covers, as a shape of its own. */
 function patch({ index, attributes: { position, normal, frame, skinIndex, skinWeight, uv1 } }, turn, move) {
   if (!uv1) return null;
-  const at = Array.from({ length: uv1.count }, (_, i) => {
+  // Which of the four sides of the sticker each corner is past.
+  const past = new Uint8Array(uv1.count);
+  for (let i = 0; i < uv1.count; i++) {
     const [u, v] = [uv1.getX(i), uv1.getY(i)];
-    return [turn[0] * u + turn[1] * v + move[0], turn[2] * u + turn[3] * v + move[1]];
-  });
+    const [x, y] = [turn[0] * u + turn[1] * v + move[0], turn[2] * u + turn[3] * v + move[1]];
+    past[i] = (x < 0) | ((x > 1) << 1) | ((y < 0) << 2) | ((y > 1) << 3);
+  }
   const used = new Map();
   const triangles = [];
   for (let i = 0; i < index.count; i += 3) {
     const corners = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
-    if ([0, 1].some((axis) => corners.every((corner) => at[corner][axis] < 0) || corners.every((corner) => at[corner][axis] > 1))) continue;
+    if (past[corners[0]] & past[corners[1]] & past[corners[2]]) continue;
     for (const corner of corners) {
       if (!used.has(corner)) used.set(corner, used.size);
       triangles.push(used.get(corner));

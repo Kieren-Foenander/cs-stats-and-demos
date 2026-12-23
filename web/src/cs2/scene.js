@@ -344,6 +344,17 @@ export class GameScene extends Place {
     ]);
   }
 
+  /** Compiles what draws `scene`, away from the picture. */
+  ready(scene) {
+    const { renderer, finish } = this;
+    // What a shader has to put out depends on where it draws to.
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(finish.target);
+    const compiled = renderer.compileAsync(scene, this.behindCamera);
+    renderer.setRenderTarget(before);
+    return compiled;
+  }
+
   /**
    * Draws everything there is once, out of sight. The graphics card otherwise
    * readies each surface when it first comes into view, and the picture stutters.
@@ -352,13 +363,7 @@ export class GameScene extends Place {
     const { renderer, finish } = this;
     await this.sharpen();
     const all = [{ scene: this.behind, camera: this.lookBehind(views[0].camera) }, ...views];
-    const preparing = all.map(({ scene, camera }) => {
-      // What a shader has to put out depends on where it draws to.
-      renderer.setRenderTarget(finish.target);
-      return renderer.compileAsync(scene, camera);
-    });
-    renderer.setRenderTarget(null);
-    await Promise.all(preparing);
+    await Promise.all(all.map(({ scene }) => this.ready(scene)));
     const undo = [];
     for (const { scene } of all) {
       scene.traverse((node) => {

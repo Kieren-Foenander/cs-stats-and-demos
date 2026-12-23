@@ -1,6 +1,7 @@
 // Puts CS2's own compressed textures on the graphics card as they are. The
 // local server reads them out of the game's archives.
 import * as THREE from "three";
+import { download } from "./download.js";
 
 const HEADER = 32;
 const FORMATS = {
@@ -76,9 +77,7 @@ export class Textures {
     if (this.active >= 12) await new Promise((next) => this.waiting.push(next));
     this.active++;
     try {
-      const reply = await fetch(`/api/texture/${this.map}/${largest}/${name}`);
-      if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error ?? `could not read ${name}`);
-      return parse(await reply.arrayBuffer());
+      return parse(await download(`/api/texture/${this.map}/${largest}/${name}`));
     } finally {
       this.active--;
       this.waiting.shift()?.();

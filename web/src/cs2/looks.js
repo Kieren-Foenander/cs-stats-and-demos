@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
+import { download } from "./download.js";
 import { Finishes } from "./finish.js";
 import { addName, addStickers, attach, setCount } from "./marks.js";
 import { CASTERS } from "./scene.js";
@@ -24,6 +25,8 @@ const DEFAULT_AGENTS = { 2: "tm_phoenix", 3: "ctm_sas" };
 /** Width of painted textures: held up close, and seen on others. */
 export const CLOSE = 2048;
 export const FAR = 1024;
+/** Milliseconds it takes to copy a model. */
+const DRESSING = 2;
 
 export function gunModel(name) {
   const plain = name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -36,7 +39,7 @@ const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const loaded = new Map();
 export function load(name) {
   if (!loaded.has(name)) {
-    const loading = loader.loadAsync(`/assets/${name}.glb`).then((gltf) => {
+    const loading = download(`/assets/${name}.glb`).then((bytes) => loader.parseAsync(bytes, "")).then((gltf) => {
       gltf.scene.traverse(({ geometry }) => geometry?.attributes.tangent && geometry.setAttribute("frame", geometry.attributes.tangent));
       return gltf;
     });
@@ -142,6 +145,7 @@ export class Looks {
    * gives the `meshes` that stickers can go on.
    */
   async dress(gltf, point, { casts = false, paint = null, size = FAR, keep = () => true, swap = (vmat) => vmat }) {
+    await this.turns.next(DRESSING);
     const root = SkeletonUtils.clone(gltf.scene);
     const made = new Map();
     const all = [];
@@ -153,6 +157,8 @@ export class Looks {
       if (!made.has(vmat.Name)) made.set(vmat.Name, this.material(vmat, paint, size, casts));
       node.material = await made.get(vmat.Name);
       node.frustumCulled = false;
+      // three.js would measure the posed body when it is first drawn, which takes too long.
+      if (node.isSkinnedMesh) node.boundingSphere = node.geometry.boundingSphere;
       if (casts) node.layers.enable(CASTERS);
       node.onBeforeRender = () => this.game.follow(node.material, point);
     }));
@@ -168,7 +174,10 @@ export class Looks {
     const body = await this.dress(agent, point, {
       casts: !inside, size, keep: (part) => /firstperson/.test(part) === inside && !/defusekit/.test(part) && !(glove && /default_gloves/.test(part)),
     });
-    if (!glove) return body;
+    if (!glove) {
+      await this.game.ready(body.root);
+      return body;
+    }
     let skin;
     agent.scene.traverse((node) => /bare_arm/.test(vmatOf(node)?.Name) && (skin = vmatOf(node)));
     const hands = await this.dress(glove, point, {
@@ -177,17 +186,22 @@ export class Looks {
     // Gloves move with the bones of whoever wears them.
     const worn = [];
     hands.root.traverse((node) => node.isSkinnedMesh && worn.push(node));
+    const parts = new Map();
+    body.root.traverse((node) => parts.has(node.name) || parts.set(node.name, node));
     const bone = (own) => {
-      const same = body.root.getObjectByName(own.name);
       // Some gloves have bones that bodies lack.
-      if (!same) bone(own.parent).add(own);
-      return same ?? own;
+      if (!parts.has(own.name)) {
+        bone(own.parent).add(own);
+        parts.set(own.name, own);
+      }
+      return parts.get(own.name);
     };
     for (const mesh of worn) {
       mesh.bind(new THREE.Skeleton(mesh.skeleton.bones.map(bone), mesh.skeleton.boneInverses), mesh.bindMatrix);
       body.root.add(mesh);
     }
     letGo(worn, hands.materials);
+    await this.game.ready(body.root);
     return { root: body.root, materials: [...body.materials, ...hands.materials] };
   }
 
@@ -232,6 +246,7 @@ export class Looks {
       node.frustumCulled = false;
       node.onBeforeRender = () => this.game.follow(node.material, point);
     });
+    await this.game.ready(root);
     return { root, materials };
   }
 

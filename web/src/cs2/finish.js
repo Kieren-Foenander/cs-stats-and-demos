@@ -11,8 +11,9 @@ QUAD.setAttribute("vColor", new THREE.BufferAttribute(new Float32Array(16).fill(
 
 /** Which of the textures it paints are colors; the others hold plain values. */
 const COLORS = new Set(["g_tColor"]);
-/** About how many milliseconds one takes to paint. */
-const PAINTING = 10;
+/** How many pixels of one are painted in a go, and about how many milliseconds that takes. */
+const STRIP = 2 ** 19;
+const PAINTING = 6;
 /** How many are painted side by side; what goes into them takes far more memory than they do. */
 const LANES = 3;
 /** Milliseconds that paint nothing shows is kept. */
@@ -115,17 +116,24 @@ export class Finishes {
       Promise.all(Object.entries(program.textures).map(async ([slot, about]) => [slot, await (about.layers ? this.stack(about, params, size, textures) : this.input(params[slot], about, size, textures))])),
       program.ready,
     ]);
-    await this.turns.next(PAINTING);
     const color = COLORS.has(name);
     const target = new THREE.WebGLRenderTarget(size, size, {
       colorSpace: color ? THREE.SRGBColorSpace : THREE.NoColorSpace, depthBuffer: false, generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 8,
     });
-    const { uniforms } = program.quad.material;
-    uniforms.stored.value = !color;
-    for (const [slot, otherwise] of Object.entries(program.inputs)) uniforms[`p_${slot}`].value.fromArray([...[params[slot] ?? otherwise].flat().map(Number), 0, 0, 0]);
-    for (const [slot, texture] of maps) uniforms[slot].value = texture;
-    this.draw(program.quad, target);
+    target.scissorTest = true;
+    const rows = Math.min(size, STRIP / size);
+    for (let row = 0; row < size; row += rows) {
+      await this.turns.next(PAINTING);
+      // Others may have painted with the same program in the meantime.
+      const { uniforms } = program.quad.material;
+      uniforms.stored.value = !color;
+      for (const [slot, otherwise] of Object.entries(program.inputs)) uniforms[`p_${slot}`].value.fromArray([...[params[slot] ?? otherwise].flat().map(Number), 0, 0, 0]);
+      for (const [slot, texture] of maps) uniforms[slot].value = texture;
+      target.scissor.set(0, row, size, rows);
+      target.texture.generateMipmaps = row + rows >= size;
+      this.draw(program.quad, target);
+    }
     for (const [, texture] of maps) texture.userData.stack?.dispose();
     target.texture.userData = { average: [0.5, 0.5, 0.5], target };
     return target.texture;
@@ -153,6 +161,7 @@ export class Finishes {
     this.copy.frustumCulled = false;
     await this.turns.next(PAINTING);
     images.forEach((image, layer) => {
+      target.texture.generateMipmaps = layer === images.length - 1;
       this.copy.material.uniforms.image.value = image;
       this.draw(this.copy, target, layer);
     });
