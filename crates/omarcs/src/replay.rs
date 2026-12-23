@@ -3,13 +3,13 @@
 
 mod entities;
 mod json;
-mod smoke;
+pub mod smoke;
 
 use std::collections::BTreeMap;
 
 use parser::second_pass::game_events::GameEvent;
 use parser::second_pass::replay::ReplayLog;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::match_facts::PlayerId;
 use entities::{Entities, Life, definition_name};
@@ -155,7 +155,7 @@ pub struct Item {
     pub to: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GrenadeKind {
     Smoke,

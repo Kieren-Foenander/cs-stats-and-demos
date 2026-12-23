@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use parser::parse_demo::DemoOutput;
 use parser::second_pass::game_events::GameEvent;
 use parser::second_pass::variants::Variant;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::replay::Replay;
 use crate::ticks::TickObservations;
@@ -12,7 +12,9 @@ use crate::ticks::TickObservations;
 #[serde(transparent)]
 pub struct PlayerId(pub u64);
 
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
 pub enum Side {
     #[serde(rename = "T")]
     Terrorist,
