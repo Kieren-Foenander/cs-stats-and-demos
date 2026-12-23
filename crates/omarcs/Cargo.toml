@@ -8,16 +8,22 @@ license = "MIT"
 name = "omarcs"
 path = "src/main.rs"
 
+[features]
+# Lets OMARCS_FAKE_STEAM point at tests/fake_steam.py. Never part of a release.
+fake-steam = []
+
 [dependencies]
 ahash = "0.8"
 anyhow = "1"
+base64 = "0.23"
 bzip2 = "0.6"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive"] }
 gltf = { version = "1", default-features = false, features = ["utils", "names"] }
 fs2 = "0.4"
 memmap2 = "0.9"
 parser = { path = "../../vendor/demoparser/src/parser" }
+qrcode = { version = "0.15", default-features = false }
 regex = "1"
 rusqlite = { version = "0.40", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

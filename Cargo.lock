@@ -188,6 +188,7 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
+ "serde",
  "windows-link",
 ]
 
@@ -681,6 +682,7 @@ version = "0.1.4"
 dependencies = [
  "ahash",
  "anyhow",
+ "base64",
  "bzip2",
  "chrono",
  "clap",
@@ -688,6 +690,7 @@ dependencies = [
  "gltf",
  "memmap2",
  "parser",
+ "qrcode",
  "regex",
  "rusqlite",
  "serde",
@@ -820,6 +823,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quote"

@@ -16,6 +16,7 @@ mod parser_adapter;
 mod report;
 mod serve;
 mod spray;
+mod steam;
 mod storage;
 mod ticks;
 
@@ -55,6 +56,11 @@ enum Command {
         player: Option<String>,
         #[arg(long)]
         quiet: bool,
+    },
+    /// Find matches on Steam's website after signing in with your phone.
+    Steam {
+        #[command(subcommand)]
+        action: steam::Action,
     },
     /// Print the current Dashboard Summary.
     Status {
@@ -177,6 +183,7 @@ fn run() -> Result<u8> {
             }
             return application::refresh(player.as_deref(), quiet);
         }
+        Command::Steam { action } => return steam::run(action),
         Command::Status { pretty } => {
             let store = storage::Store::open(None)?;
             print_json(&store.current_summary()?, pretty)?;
