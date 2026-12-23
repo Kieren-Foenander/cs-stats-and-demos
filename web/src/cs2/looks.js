@@ -155,8 +155,14 @@ export class Looks {
     // Gloves move with the bones of whoever wears them.
     const worn = [];
     hands.root.traverse((node) => node.isSkinnedMesh && worn.push(node));
+    const bone = (own) => {
+      const same = body.root.getObjectByName(own.name);
+      // Some gloves have bones that bodies lack.
+      if (!same) bone(own.parent).add(own);
+      return same ?? own;
+    };
     for (const mesh of worn) {
-      mesh.bind(new THREE.Skeleton(mesh.skeleton.bones.map(({ name }) => body.root.getObjectByName(name)), mesh.skeleton.boneInverses), mesh.bindMatrix);
+      mesh.bind(new THREE.Skeleton(mesh.skeleton.bones.map(bone), mesh.skeleton.boneInverses), mesh.bindMatrix);
       body.root.add(mesh);
     }
     return { root: body.root, materials: [...body.materials, ...hands.materials] };
