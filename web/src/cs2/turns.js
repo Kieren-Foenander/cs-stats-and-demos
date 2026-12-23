@@ -1,5 +1,7 @@
 /** Milliseconds a picture on screen can spare for getting others ready. */
 const SPARE = 6;
+/** About how many a gun takes to dress once its model is here. */
+export const GETTING = 1.5;
 
 /** Spreads work for the graphics card over pictures, while people are `watching`. */
 export class Turns {
