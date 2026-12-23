@@ -32,3 +32,27 @@ export function crosshair(settings, height) {
   for (const bar of bars) draw(...bar, color);
   return svg;
 }
+
+const LETTERS = "ABCDEFGHJKLMNOPQRSTUVWXYZabcdefhijkmnopqrstuvwxyz23456789";
+
+/**
+ * Settings out of the code other players' crosshairs come as in Demos, or null
+ * for one that cannot be read. Dots and T shapes are not known in these yet.
+ */
+export function fromCode(code) {
+  if (!/^CS\w{44}$/.test(code ?? "")) return null;
+  let number = 0n;
+  for (const letter of [...code.slice(2)].reverse()) {
+    const value = LETTERS.indexOf(letter);
+    if (value < 0) return null;
+    number = number * 57n + BigInt(value);
+  }
+  const bytes = number.toString(16).padStart(64, "0").match(/../g).map((pair) => parseInt(pair, 16));
+  const checksum = bytes.slice(1).reduce((sum, value) => sum + value, 0) & 255;
+  if (bytes.length !== 32 || bytes[0] !== checksum || bytes[1] !== 1) return null;
+  const [low, high, , red, green, blue, alpha, , , , , thickness, gap, , length] = bytes.slice(2);
+  return {
+    cl_crosshairstyle: 6, cl_crosshair_screen_height: high * 256 + low, cl_crosshaircolor_r: red, cl_crosshaircolor_g: green, cl_crosshaircolor_b: blue, cl_crosshaircolor_a: alpha,
+    cl_crosshair_thickness: thickness & 63, cl_crosshair_drawoutline: thickness & 64 ? 1 : 0, cl_crosshair_gap: gap, cl_crosshair_length: length,
+  };
+}
