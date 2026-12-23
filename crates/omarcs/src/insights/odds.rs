@@ -105,9 +105,9 @@ fn decided(state: &State) -> Option<bool> {
 }
 
 /// How much better the terrorists' gear is per living player, on a scale
-/// where doubling it is about 0.7. The floor keeps two bad pistols equal.
+/// where doubling it is at most 0.7. The floor keeps pistol rounds even.
 fn gear_edge(state: &State) -> f64 {
-    let average = |gear: u32, alive: u8| f64::from(gear) / f64::from(alive.max(1)) + 800.0;
+    let average = |gear: u32, alive: u8| f64::from(gear) / f64::from(alive.max(1)) + 1500.0;
     if state.t == 0 {
         return 0.0;
     }
