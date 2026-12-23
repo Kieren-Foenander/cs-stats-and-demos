@@ -4,6 +4,8 @@ import { api } from "./ui.js";
 import { Ticks } from "./stage.js";
 
 export const SECOND = 64;
+/** How long a smoke lasts from popping to being gone. */
+const SMOKE = 22.1 * SECOND;
 const ROUND_SECONDS = 115;
 const BOMB_SECONDS = 40;
 /** The server refuses to send more player states than this at once. */
@@ -45,6 +47,8 @@ export const loadMatch = (id) => api(`matches/${id}/replay`);
 export class Round {
   constructor(match, about, detail, ticks) {
     Object.assign(this, { match, about, detail, ticks, number: about.number });
+    // Now and then the end of a smoke is not in the Demo.
+    for (const grenade of detail.grenades) if (grenade.kind === "smoke" && grenade.popped) grenade.ended = Math.min(grenade.ended, grenade.popped + SMOKE);
     this.seats = new Map(match.players.map(({ steamId }, seat) => [steamId, seat]));
     /** The buying is over before most people want to start watching. */
     this.from = Math.max(detail.from, about.live - 6 * SECOND);
@@ -61,6 +65,17 @@ export class Round {
       if (!this.shots.has(seat)) this.shots.set(seat, []);
       this.shots.get(seat).push([tick, weapon]);
     }
+  }
+
+  /** Smokes, and what blows holes in them. */
+  smokes() {
+    const { grenades, shots } = this.detail;
+    const place = (at, way, distance) => at.map((value, axis) => value + way[axis] * (distance ?? 4000));
+    return {
+      smokes: grenades.filter(({ kind, popped, cloud }) => kind === "smoke" && popped && cloud).map(({ thrower, ...smoke }) => ({ ...smoke, side: this.sides[this.seats.get(thrower)] || 3 })),
+      blasts: grenades.filter(({ kind, popped }) => kind === "he" && popped).map(({ position, popped }) => ({ at: position, tick: popped })),
+      bullets: shots.map(([tick, , origin, way, distance]) => ({ from: origin, to: place(origin, way, distance), tick })),
+    };
   }
 
   steamId(seat) {
