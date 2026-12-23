@@ -36,9 +36,9 @@ export class Textures {
   }
 
   /** One texture. `color` ones are stored gamma encoded. */
-  get(name, { color = false, largest = 2048, clamp = false } = {}) {
+  get(name, { color = false, largest = 2048, clamp = false, repeat = false } = {}) {
     const key = [name, color, clamp].join();
-    if (!this.cache.has(key)) this.cache.set(key, this.fetch(name, largest).then((data) => this.upload(data, { color, clamp })));
+    if (!this.cache.has(key)) this.cache.set(key, this.fetch(name, largest).then((data) => this.upload(data, { color, clamp, repeat })));
     return this.cache.get(key);
   }
 
@@ -66,7 +66,7 @@ export class Textures {
     return { internal: color ? gl.SRGB8_ALPHA8 : gl.RGBA8, type: gl.UNSIGNED_BYTE };
   }
 
-  upload(data, { color = false, clamp = false } = {}) {
+  upload(data, { color = false, clamp = false, repeat = false } = {}) {
     const { gl } = this;
     const target = data.cube ? gl.TEXTURE_CUBE_MAP : data.volume ? gl.TEXTURE_3D : gl.TEXTURE_2D;
     const texture = gl.createTexture();
@@ -89,7 +89,7 @@ export class Textures {
       const face = bytes.length / 6;
       for (let side = 0; side < 6; side++) send(gl.TEXTURE_CUBE_MAP_POSITIVE_X + side, level, width, height, 1, bytes.subarray(side * face, (side + 1) * face));
     });
-    const wrap = clamp || data.cube || data.volume ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+    const wrap = !repeat && (clamp || data.cube || data.volume) ? gl.CLAMP_TO_EDGE : gl.REPEAT;
     gl.texParameteri(target, gl.TEXTURE_MAX_LEVEL, data.mips.length - 1);
     gl.texParameteri(target, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrap);

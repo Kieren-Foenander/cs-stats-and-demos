@@ -29,6 +29,19 @@ export class ReplayStage extends Stage {
     this.round = round;
     this.ticks = round.ticks;
     this.tick = round.from;
+    this.dress();
+  }
+
+  /** Puts what belongs to this round into the scene. */
+  dress() {
+    this.air = this.round.smokes();
+    this.game.smokes?.set(this.air.smokes);
+  }
+
+  async build(map) {
+    const problems = await super.build(map);
+    if (this.loaded) this.dress();
+    return problems;
   }
 
   follow(player) {
@@ -124,6 +137,7 @@ export class ReplayStage extends Stage {
     const centre = middle ? place(middle) : this.camera.position;
     this.pose(viewpoint, centre);
     this.drawTags(viewpoint);
+    if (this.air) this.game.smokes?.update(this.tick, this.air);
     const scoped = viewpoint !== null && this.fovOf(viewpoint) < 50;
     const hands = viewpoint === null || scoped ? null : this.drawHands(viewpoint, this.round.fired(viewpoint, this.tick));
     this.game.render(this.scene, this.camera, hands, centre);
@@ -131,6 +145,7 @@ export class ReplayStage extends Stage {
 
   dispose() {
     super.dispose();
+    this.game.smokes?.clear();
     this.fly.dispose();
   }
 }

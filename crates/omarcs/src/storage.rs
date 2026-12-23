@@ -127,6 +127,25 @@ impl Store {
         .map_err(Into::into)
     }
 
+    /// The Demo each Match Report came from: its file name and the match id.
+    pub fn demo_files(&self) -> Result<Vec<(String, String)>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT json_extract(payload, '$.path'), id FROM matches")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut files = Vec::new();
+        for row in rows {
+            let (path, id) = row?;
+            let path = path.unwrap_or_default();
+            if let Some(name) = Path::new(&path).file_name() {
+                files.push((name.to_string_lossy().into_owned(), id));
+            }
+        }
+        Ok(files)
+    }
+
     pub fn write_status(&self, status: &str, message: &str) -> Result<Value> {
         let mut summary = self.build_summary(20)?;
         summary["status"] = json!(status);
