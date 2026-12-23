@@ -586,7 +586,7 @@ fn triangle_hit(
     (t > 1e-4 && t <= max_t).then_some(t)
 }
 
-fn eye(origin: [f32; 3], duck: f32) -> [f32; 3] {
+pub(crate) fn eye(origin: [f32; 3], duck: f32) -> [f32; 3] {
     [origin[0], origin[1], origin[2] + 64.0 - 18.0 * duck]
 }
 
