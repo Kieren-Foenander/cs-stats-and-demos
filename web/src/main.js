@@ -2,6 +2,7 @@ import { duelPage } from "./pages/duel.js";
 import { historyPage } from "./pages/history.js";
 import { matchPage } from "./pages/match.js";
 import { replayPage } from "./pages/replay.js";
+import { steamPage } from "./pages/steam.js";
 import { h } from "./ui.js";
 
 /**
@@ -13,6 +14,7 @@ const routes = [
   [/^#\/match\/(\w+)\/duel\/(\d+)$/, duelPage],
   [/^#\/match\/(\w+)\/round\/(\d+)(?:\/(\d+))?(?:\/(\d+))?$/, replayPage],
   [/^#\/match\/(\w+)$/, matchPage],
+  [/^#\/steam$/, steamPage],
   [/^/, historyPage],
 ];
 

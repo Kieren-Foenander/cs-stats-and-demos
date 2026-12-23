@@ -63,7 +63,7 @@ Optional leftovers, only if you want them gone too:
 - `~/.config/omarcs/config.toml` — optional user settings; omarCS never
   creates this file
 - `gamestate_integration_omarcs.cfg` in the local CS2 `cfg` directory
-- `~/.local/state/omarcs/` — Match Report history
+- `~/.local/state/omarcs/` — Match Report history and the Steam sign-in
 - `~/.local/share/omarcs/` — demos, helper tools, and the Rust executable
 
 ## What enabling writes
@@ -164,7 +164,8 @@ exported into `~/.local/share/omarcs/web/`, 100 to 600 MB per map. Textures are 
 copied, the site reads them from CS2. To export ahead of time, run
 `bun run assets de_inferno` in `web/`; after CS2 updates, a map is exported again
 the next time you open it.
-The server only accepts connections from this computer.
+The server only accepts connections from this computer, and only its own pages can
+sign in to Steam or start a download.
 
 Keys: Space plays and pauses, Left/Right moves between bullets, `,` and `.` step one
 tick, `1` to `3` change camera, Escape goes back.
@@ -179,6 +180,42 @@ model against the hits a Demo confirms.
 
 ## Automatic matches
 
+omarCS can find your matches in two ways: on Steam's website, which is the
+reliable one, or through the Steam app running on this computer.
+
+### Sign in to Steam's website
+
+Open <http://localhost:31983/#/steam> and choose **Sign in with your phone**, or
+run `omarcs steam login`. Scan the code with the Steam app on your phone and
+approve it there. omarCS never sees your password. Then choose **Get new
+matches**, or run `omarcs steam fetch`.
+
+omarCS then reads your own match history (Premier, Competitive, Wingman and
+Scrimmage) at <https://steamcommunity.com/my/gcpd/730>, which lists the Demos of
+the last few weeks. Steam and CS2 do not need to be running. The first time gets
+everything Steam still has, about 250 MB per match once unpacked. Downloads stop
+when less than 10 GB is free.
+
+Once signed in, **Refresh demos** and automatic matches use the website first and
+only turn to the Steam app if that fails. In the background it is read at most
+once every ten minutes, and never while a match is being played.
+
+The sign-in is kept in `~/.local/state/omarcs/steam/session.json`, which only your
+user can read. It is only ever sent to `login.steampowered.com` and
+`steamcommunity.com`, over HTTPS. Treat the file like a password: whoever has it
+can use Steam's website as you. It lasts about 200 days.
+
+To remove it, choose **Sign out** or run `omarcs steam logout`, which deletes the
+file and the match list. To end it on Steam's side as well, remove omarCS from the
+authorized devices in the Steam app. `omarcs steam status` tells whether you are
+signed in and how the last check went.
+
+If Steam changes its page, omarCS says so and keeps a copy of the page in
+`~/.local/state/omarcs/steam/unreadable-page.html` for finding out what changed.
+
+### Through the Steam app
+
+Without a sign-in, omarCS asks the Steam app on this computer.
 Background Steam discovery is opt-in.
 **Refresh demos** performs one Steam check on demand, downloads new Valve
 demos, and analyses them. It can briefly affect your in-game status during
@@ -198,14 +235,16 @@ omarcs auto-status --pretty
 
 With automatic discovery enabled, CS2's Game State Integration schedules a replay check 30 seconds after
 the match ends. It checks every 30 seconds for up to ten minutes, then
-returns to a 15-minute idle check. Existing matches are recorded as a
+returns to a 15-minute idle check. When signed in to Steam's website it looks
+three minutes after the match instead, then every ten minutes. Existing matches are recorded as a
 baseline during setup, so they are not downloaded again.
 
 Downloads, decompression, and parsing pause or stop whenever CS2 reports
 warmup, live play, or intermission. The user service uses idle I/O
 scheduling, a nice value of 10, and low systemd CPU/I/O weights. Partial
-downloads resume later. Valve currently exposes the latest eight
-Premier/Competitive replays; FACEIT is not yet automatic.
+downloads resume later. The Steam app only lists the latest eight
+Premier/Competitive replays, the website several weeks; FACEIT is not yet
+automatic.
 
 Automatic downloads accept only exact `http://replay<number>.valve.net/730/`
 or `https://replay<number>.valve.net/730/` Demo URLs and reject redirects
@@ -237,6 +276,7 @@ watches `summary.json` in the same directory.
 
 ## Current limitation
 
+Without a sign-in on Steam's website, matches come through the Steam app, and
 Steam permits only one active CS2 Game Coordinator session. If the
 helper cannot query while CS2 still owns that session, omarCS keeps
 retrying during the post-match window and again when the game closes.
@@ -377,6 +417,9 @@ target/release/omarcs sprays ~/Downloads/match.dem "Player name" --pretty
 target/release/omarcs insights ~/Downloads/match.dem "Player name" --pretty
 target/release/omarcs report ~/Downloads/match.dem "Player name" --pretty
 ```
+
+To try signing in and fetching without an account, build with
+`--features fake-steam` and see [`tests/fake_steam.py`](tests/fake_steam.py).
 
 To test the plugin launcher against local source instead of its pinned release:
 
