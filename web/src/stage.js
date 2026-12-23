@@ -132,6 +132,7 @@ export class Stage {
     const people = this.addPeople().catch((problem) => problems.push(`The player models could not be loaded: ${problem.message}.`));
     await Promise.all([world, people]);
     if (this.running && !problems.length) {
+      this.game.onlookers = () => this.onlookers();
       await this.game.compile(this, this.hands);
       this.world.looks.turns.watching = true;
       this.loaded = true;
@@ -153,7 +154,11 @@ export class Stage {
 
   /** Gets everything people wear and hold in the loaded ticks. */
   prepare() {
-    const bodies = this.actors.flatMap((actor) => Object.entries(this.gunsOf(actor.player)).map(([side, guns]) => actor.body(Number(side)).carry(guns)));
+    const bodies = this.actors.flatMap((actor) => {
+      const carried = this.gunsOf(actor.player);
+      for (const people of [actor, this.hands]) people.keep(Object.keys(carried), actor.player);
+      return Object.entries(carried).map(([side, guns]) => actor.body(Number(side)).carry(guns));
+    });
     const arms = this.watched.flatMap((player) => this.armsOf(player, CLOSE).map(([arms, guns]) => arms.carry(guns)));
     return Promise.all([...bodies, ...arms]);
   }
@@ -192,6 +197,11 @@ export class Stage {
       if (state?.health > 0) return { ...state, velocity: [0, 0, 0], health: 0, fallen: tick - Math.floor(tick) + back - 1 };
     }
     return null;
+  }
+
+  /** Where everyone's eyes are, and will be in a second. */
+  onlookers() {
+    return this.actors.flatMap(({ player }) => [0, 64].map((ahead) => this.ticks.at(player, this.tick + ahead))).filter((state) => state?.health).map((state) => place(eyeOf(state)));
   }
 
   /** What a player saw, at the game's own field of view. */

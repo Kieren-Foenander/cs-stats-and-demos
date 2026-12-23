@@ -42,10 +42,11 @@ export class ReplayStage extends Stage {
     this.tick = round.from;
     if (this.loaded) this.fillAir();
     if (!this.hands) return;
-    this.still = true;
+    const { turns } = this.world.looks;
+    this.still = turns.still = true;
     const work = (this.work = this.prepare());
     await Promise.race([work, new Promise((next) => setTimeout(next, PATIENCE))]);
-    if (this.work === work && this.opened) this.still = false;
+    if (this.work === work && this.opened) this.still = turns.still = false;
   }
 
   fillAir() {

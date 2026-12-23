@@ -703,6 +703,7 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
   if (lightmap) defines.LIGHTMAP = 1;
   const uniforms = { ...shared, ...lighting };
   const pending = [];
+  const worn = [];
   const bind = (uniform, name, options) => {
     const holder = { value: options?.fallback ?? shared.white };
     uniforms[uniform] = holder;
@@ -710,6 +711,7 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
     // Painted ones are here already.
     pending.push((name.isTexture ? Promise.resolve(name) : textures.get(name, options)).then((texture) => {
       holder.value = texture;
+      worn.push(texture);
       options?.then?.(texture);
     }));
     return holder;
@@ -750,6 +752,8 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
   let cutout = number("F_ALPHA_TEST", 0) === 1;
   let blending = null;
   let decal = false;
+  /** Whether some maps are laid out on the mesh's second set of coordinates. */
+  let apart = false;
 
   if (layered) {
     fragment = LAYERED;
@@ -828,7 +832,10 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
     fragment = WATER;
     bind("tNormal", source.textures.g_tWavesNormalHeight, { fallback: shared.flat });
     values("uDeep", new THREE.Vector3(...vector("g_vWaterFogColor", [0.4, 0.5, 0.5]).slice(0, 3).map((value) => toLinear(value) * 0.6)));
-    values("uWaves", new THREE.Vector4(...vector("g_vWaveScale", [15, 15]).slice(0, 2), number("g_flWavesSpeed", 0.5), number("g_flWavesNormalStrength", 1)));
+    const waves = vector("g_vWaveScale", [15, 15]).slice(0, 2);
+    // Laid out by where it is, the longest waves half a scale of 30 inches.
+    coordinates(0, 0, 0, waves.map((scale) => 64 / (15 * scale)), [0, 0], [0, 0]);
+    values("uWaves", new THREE.Vector4(...waves, number("g_flWavesSpeed", 0.5), number("g_flWavesNormalStrength", 1)));
     blending = THREE.NormalBlending;
   } else if (effect) {
     fragment = EFFECT;
@@ -921,7 +928,7 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
     if (shader === "csgo_vertexlitgeneric") placed(1, "Normal");
     // Which maps are laid out on the mesh's second set of coordinates.
     sets[6] = 2;
-    const apart = number("F_SECONDARY_UV", 0) || number("F_FORCE_UV2", 0) || number("F_DECAL_TEXTURE", 0);
+    apart = Boolean(number("F_SECONDARY_UV", 0) || number("F_FORCE_UV2", 0) || number("F_DECAL_TEXTURE", 0));
     const all = number("F_FORCE_UV2", 0);
     values("uSecondUv", new THREE.Vector3(apart && number("g_bUseSecondaryUvForAmbientOcclusion", 1), all || (apart && number("g_bUseSecondaryUvForTintMask", 0)), all || (apart && number("g_bUseSecondaryUvForSelfIllum", 0))));
     values("uOcclusionScale", number("g_flAmbientOcclusionScale", 0));
@@ -1014,7 +1021,15 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
   }
   if (defines.ADDED) Object.assign(material, { blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
   if (decal) Object.assign(material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
-  material.userData = { decal, ready: Promise.allSettled(pending).then(fill) };
+  // How often each set of coordinates repeats the textures, at the least.
+  const least = ({ x, y, z, w }) => {
+    const [sum, area] = [x * x + y * y + z * z + w * w, x * w - y * z];
+    return Math.sqrt(Math.max(0, (sum - Math.sqrt(Math.max(0, sum * sum - 4 * area * area))) / 2));
+  };
+  const cells = defines.ANIMATED ? Math.max(...vector("g_vAnimationGrid", [1, 1]).slice(0, 2)) : 1;
+  const slots = layered ? [0, 1, 2].slice(0, defines.LAYERS) : [0, ...(defines.TWICE || defines.SECOND_LAYER ? [2] : []), ...(apart ? [6] : [])];
+  const scales = slots.map((slot) => ({ set: sets[slot], scale: least(turns[slot]) / cells }));
+  material.userData = { decal, textures: worn, scales, ready: Promise.allSettled(pending).then(fill) };
   return material;
 }
 

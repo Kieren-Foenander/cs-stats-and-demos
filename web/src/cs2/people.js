@@ -4,9 +4,10 @@ import * as THREE from "three";
 import { FAR, load } from "./looks.js";
 import { CASTERS } from "./scene.js";
 import { INCH } from "./surface.js";
-import { GETTING } from "./turns.js";
 
 const TICKS = 64;
+/** About how many milliseconds a gun's further clips take to take in. */
+const LEARNING = 0.5;
 
 const PISTOLS = new Set(["cz75a", "deagle", "elite", "fiveseven", "glock18", "hkp2000", "p250", "revolver", "taser", "tec9", "usp_silencer"]);
 const THROWN = new Set(["hegrenade", "flashbang", "smokegrenade", "decoy", "molotov", "incendiary"]);
@@ -62,9 +63,7 @@ class Puppet {
     const slot = { group: new THREE.Group(), clips: {} };
     this.held.set(gun, slot);
     slot.group.visible = false;
-    // A round brings about a hundred of these, which would hold up the picture all at once.
-    const turn = Promise.resolve(this.looks.turns.next(GETTING));
-    slot.ready = turn.then(() => Promise.all([this.looks.weapon(gun, this.point, this), load(`hold-${gun.model}`)])).then(([{ root, materials }, hold]) => {
+    slot.ready = Promise.all([this.looks.weapon(gun, this.point, this), load(`hold-${gun.model}`)]).then(([{ root, materials }, hold]) => {
       // Dropped again while it was loading.
       if (this.held.get(gun) !== slot) return this.looks.free(materials);
       const name = (slot.name = `gun${++guns}`);
@@ -84,7 +83,10 @@ class Puppet {
       this.learn(slot, own, hold.animations);
       this.hand.add(slot.group);
       // Nice to have, so nothing waits for it. Knives have none.
-      if (!gun.model.startsWith("knife")) load(`move-${gun.model}`).then(({ animations }) => this.held.get(gun) === slot && this.learn(slot, own, animations), () => {});
+      if (!gun.model.startsWith("knife")) load(`move-${gun.model}`).then(async ({ animations }) => {
+        await this.looks.turns.next(LEARNING);
+        if (this.held.get(gun) === slot) this.learn(slot, own, animations);
+      }, () => {});
     });
     slot.ready.catch(() => this.held.delete(gun));
     return slot.ready;
@@ -204,6 +206,15 @@ export class Actor {
     return (this.sides[side] ??= this.dress(side));
   }
 
+  /** Lets go of bodies on other sides than these. */
+  keep(sides) {
+    for (const [side, puppet] of Object.entries(this.sides)) {
+      if (sides.includes(side)) continue;
+      delete this.sides[side];
+      puppet.dispose();
+    }
+  }
+
   dress(side) {
     const puppet = new Puppet(this.looks, { side, look: this.look, size: FAR });
     puppet.ready = puppet.ready.then(() => {
@@ -295,7 +306,7 @@ export class Actor {
   }
 
   dispose() {
-    for (const puppet of Object.values(this.sides)) puppet.dispose();
+    this.keep([]);
   }
 }
 
@@ -342,6 +353,16 @@ export class Hands {
     const key = `${player} ${side}`;
     if (!this.owners.has(key)) this.owners.set(key, new Puppet(this.looks, { side, look, size, inside: true }));
     return this.owners.get(key);
+  }
+
+  /** Lets go of a player's arms on other sides than these. */
+  keep(sides, player) {
+    for (const [key, puppet] of this.owners) {
+      const [owner, side] = key.split(" ");
+      if (Number(owner) !== player || sides.includes(side)) continue;
+      this.owners.delete(key);
+      puppet.dispose();
+    }
   }
 
   /** Where someone has their gun on screen, as their settings say. */

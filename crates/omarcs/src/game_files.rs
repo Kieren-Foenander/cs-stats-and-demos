@@ -137,8 +137,8 @@ const VOLUME: u16 = 0x20;
 /// Repacks a compiled texture as a 32 byte header and its sizes from the
 /// largest down, skipping those wider or taller than `largest`.
 ///
-/// Header: format u8, kind u8 (1 cube, 2 volume), mips u16, width, height and
-/// depth u32, average color 4×f32.
+/// Header: format u8, kind u8 (1 cube, 2 volume, 4× how many sizes were
+/// skipped), mips u16, width, height and depth u32, average color 4×f32.
 pub fn texture(file: &[u8], largest: usize) -> Result<Vec<u8>> {
     let blocks = word(file, 12)? as usize;
     let head = (0..blocks)
@@ -186,7 +186,10 @@ pub fn texture(file: &[u8], largest: usize) -> Result<Vec<u8>> {
     }
     let (first, ..) = *kept.last().context("texture has no picture")?;
     let mut reply = Vec::with_capacity(32 + kept.iter().map(|(.., full)| full).sum::<usize>());
-    reply.extend([format, u8::from(cube) | (u8::from(volume) << 1)]);
+    reply.extend([
+        format,
+        u8::from(cube) | (u8::from(volume) << 1) | ((first as u8) << 2),
+    ]);
     reply.extend((kept.len() as u16).to_le_bytes());
     let planes = if volume { shrink(depth, first) } else { depth };
     for value in [shrink(width, first), shrink(height, first), planes] {
@@ -421,7 +424,7 @@ mod tests {
         assert_eq!(&reply[64..], &[9; 8]);
 
         let small = texture(&file, 4).unwrap();
-        assert_eq!((small[2], small[4], small.len()), (1, 4, 40));
+        assert_eq!((small[1], small[2], small[4], small.len()), (4, 1, 4, 40));
     }
 
     #[test]
