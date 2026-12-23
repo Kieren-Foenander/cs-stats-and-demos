@@ -1,0 +1,19 @@
+{
+  "name": "omarcs-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets": "bun tools/assets.mjs",
+    "build": "bun tools/build.mjs",
+    "postinstall": "rm -rf node_modules/.bin"
+  },
+  "dependencies": {
+    "three": "^0.182.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.2.1",
+    "@gltf-transform/extensions": "^4.2.1",
+    "@gltf-transform/functions": "^4.2.1",
+    "meshoptimizer": "^0.25.0"
+  }
+}

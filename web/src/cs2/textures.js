@@ -1,0 +1,161 @@
+// Puts CS2's own compressed textures on the graphics card as they are. The
+// local server reads them out of the game's archives.
+import * as THREE from "three";
+
+const HEADER = 32;
+const FORMATS = {
+  1: { block: 8, s3tc: ["COMPRESSED_RGBA_S3TC_DXT1_EXT", "COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT"] },
+  2: { block: 16, s3tc: ["COMPRESSED_RGBA_S3TC_DXT5_EXT", "COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT"] },
+  4: { pixel: 4 },
+  10: { pixel: 8 },
+  19: { block: 16, bptc: ["COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT", "COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT"] },
+  20: { block: 16, bptc: ["COMPRESSED_RGBA_BPTC_UNORM_EXT", "COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT"] },
+  21: { block: 16, rgtc: ["COMPRESSED_RED_GREEN_RGTC2_EXT", "COMPRESSED_RED_GREEN_RGTC2_EXT"] },
+  27: { block: 8, rgtc: ["COMPRESSED_RED_RGTC1_EXT", "COMPRESSED_RED_RGTC1_EXT"] },
+  28: { pixel: 4, swap: true },
+};
+
+export class Textures {
+  constructor(renderer, map) {
+    this.renderer = renderer;
+    this.map = map;
+    this.gl = renderer.getContext();
+    this.cache = new Map();
+    this.waiting = [];
+    this.active = 0;
+    const need = (name) => {
+      const extension = this.gl.getExtension(name);
+      if (!extension) throw new Error("This browser cannot read CS2's texture formats. Turn on hardware acceleration.");
+      return extension;
+    };
+    this.extensions = {
+      bptc: need("EXT_texture_compression_bptc"), rgtc: need("EXT_texture_compression_rgtc"),
+      s3tc: { ...constants(need("WEBGL_compressed_texture_s3tc")), ...constants(need("WEBGL_compressed_texture_s3tc_srgb")) },
+    };
+    this.anisotropy = need("EXT_texture_filter_anisotropic");
+  }
+
+  /** One texture. `color` ones are stored gamma encoded. */
+  get(name, { color = false, largest = 2048, clamp = false } = {}) {
+    const key = [name, color, clamp].join();
+    if (!this.cache.has(key)) this.cache.set(key, this.fetch(name, largest).then((data) => this.upload(data, { color, clamp })));
+    return this.cache.get(key);
+  }
+
+  /** Browsers stall when hundreds of large requests are open at once. */
+  async fetch(name, largest) {
+    if (this.active >= 12) await new Promise((next) => this.waiting.push(next));
+    this.active++;
+    try {
+      const reply = await fetch(`/api/texture/${this.map}/${largest}/${name}`);
+      if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error ?? `could not read ${name}`);
+      return parse(await reply.arrayBuffer());
+    } finally {
+      this.active--;
+      this.waiting.shift()?.();
+    }
+  }
+
+  format({ format }, color) {
+    const { gl, extensions } = this;
+    const kind = FORMATS[format];
+    for (const family of ["bptc", "rgtc", "s3tc"]) {
+      if (kind[family]) return { internal: extensions[family][kind[family][color ? 1 : 0]] };
+    }
+    if (format === 10) return { internal: gl.RGBA16F, type: gl.HALF_FLOAT };
+    return { internal: color ? gl.SRGB8_ALPHA8 : gl.RGBA8, type: gl.UNSIGNED_BYTE };
+  }
+
+  upload(data, { color = false, clamp = false } = {}) {
+    const { gl } = this;
+    const target = data.cube ? gl.TEXTURE_CUBE_MAP : data.volume ? gl.TEXTURE_3D : gl.TEXTURE_2D;
+    const texture = gl.createTexture();
+    const state = this.renderer.state;
+    state.activeTexture(gl.TEXTURE0);
+    state.bindTexture(target, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    const { internal, type } = this.format(data, color);
+    const send = (face, level, width, height, depth, bytes) => {
+      if (data.volume) {
+        if (type) gl.texImage3D(face, level, internal, width, height, depth, 0, gl.RGBA, type, bytes);
+        else gl.compressedTexImage3D(face, level, internal, width, height, depth, 0, bytes);
+      } else if (type) gl.texImage2D(face, level, internal, width, height, 0, gl.RGBA, type, type === gl.HALF_FLOAT ? new Uint16Array(bytes.slice().buffer) : bytes);
+      else gl.compressedTexImage2D(face, level, internal, width, height, 0, bytes);
+    };
+    data.mips.forEach(({ width, height, depth, bytes }, level) => {
+      if (!data.cube) return send(target, level, width, height, depth, bytes);
+      const face = bytes.length / 6;
+      for (let side = 0; side < 6; side++) send(gl.TEXTURE_CUBE_MAP_POSITIVE_X + side, level, width, height, 1, bytes.subarray(side * face, (side + 1) * face));
+    });
+    const wrap = clamp || data.cube || data.volume ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+    gl.texParameteri(target, gl.TEXTURE_MAX_LEVEL, data.mips.length - 1);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrap);
+    if (data.volume) gl.texParameteri(target, gl.TEXTURE_WRAP_R, wrap);
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, data.mips.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    if (target === gl.TEXTURE_2D && !clamp) gl.texParameterf(target, this.anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    state.unbindTexture();
+    return this.adopt(texture, data);
+  }
+
+  /** Hands a finished texture to three.js, which then only has to bind it. */
+  adopt(texture, { cube, volume, average = [0.5, 0.5, 0.5], format, width, height, depth }) {
+    const wrapper = cube ? new THREE.CubeTexture() : volume ? new THREE.Data3DTexture() : new THREE.Texture();
+    const properties = this.renderer.properties.get(wrapper);
+    properties.__webglTexture = texture;
+    properties.__webglInit = true;
+    wrapper.version = 0;
+    wrapper.userData = { average, single: format === 27, twoChannel: format === 21, size: [width, height, depth] };
+    return wrapper;
+  }
+
+  /** The map's reflection probes come as one file, one cube each. */
+  async cubes(name) {
+    const data = await this.fetch(name, 256);
+    return Array.from({ length: data.depth }, (_, layer) => this.upload({
+      ...data, depth: 1, volume: false,
+      mips: data.mips.map((mip) => {
+        const size = mip.bytes.length / data.depth;
+        return { ...mip, bytes: mip.bytes.subarray(layer * size, (layer + 1) * size) };
+      }),
+    }));
+  }
+
+  dispose() {
+    for (const loading of this.cache.values()) {
+      loading.then((texture) => this.gl.deleteTexture(this.renderer.properties.get(texture).__webglTexture), () => {});
+    }
+  }
+}
+
+function parse(buffer) {
+  const view = new DataView(buffer);
+  const format = view.getUint8(0);
+  const kind = view.getUint8(1);
+  const [width, height, depth] = [4, 8, 12].map((at) => view.getUint32(at, true));
+  const average = [16, 20, 24].map((at) => view.getFloat32(at, true)).map((value) => (Number.isFinite(value) ? value : 0.5));
+  const [cube, volume] = [Boolean(kind & 1), Boolean(kind & 2)];
+  const { block, pixel, swap } = FORMATS[format];
+  const mips = [];
+  let at = HEADER;
+  for (let level = 0; level < view.getUint16(2, true); level++) {
+    const size = { width: Math.max(1, width >> level), height: Math.max(1, height >> level), depth: volume ? Math.max(1, depth >> level) : depth };
+    const plane = block ? Math.ceil(size.width / 4) * Math.ceil(size.height / 4) * block : size.width * size.height * pixel;
+    const length = plane * size.depth * (cube ? 6 : 1);
+    const bytes = new Uint8Array(buffer, at, length);
+    if (swap) for (let index = 0; index < length; index += 4) [bytes[index], bytes[index + 2]] = [bytes[index + 2], bytes[index]];
+    mips.push({ ...size, bytes });
+    at += length;
+  }
+  return { format, cube, volume, width, height, depth, average, mips };
+}
+
+/** Extension constants live on the prototype, which spreading would miss. */
+function constants(extension) {
+  const values = {};
+  for (const key in extension) values[key] = extension[key];
+  return values;
+}
