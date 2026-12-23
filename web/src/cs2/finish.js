@@ -1,0 +1,111 @@
+// Paints weapon finishes and gloves with the game's own shaders, once per item,
+// into textures that the ordinary materials then use.
+import * as THREE from "three";
+import { compose, variantOf } from "./composite.js";
+
+const QUAD = new THREE.BufferGeometry();
+QUAD.setIndex([0, 1, 2, 2, 1, 3]);
+for (const name of ["vPositionSs", "vTexCoord"]) QUAD.setAttribute(name, new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2));
+QUAD.setAttribute("vColor", new THREE.BufferAttribute(new Float32Array(16).fill(1), 4));
+
+/** Which of the textures it paints are colors; the others hold plain values. */
+const COLORS = new Set(["g_tColor"]);
+
+export class Finishes {
+  /** `book` is what the export made of the game's recipes: finishes.json. */
+  constructor(renderer, textures, book) {
+    Object.assign(this, { renderer, textures, book });
+    this.programs = new Map();
+    this.painted = new Map();
+    this.camera = new THREE.Camera();
+  }
+
+  /**
+   * The material of a painted item, in place of the plain one it came with.
+   * Materials that take no paint, such as lenses, come back as they are.
+   */
+  async paint(source, { recipe, seed, wear }, size) {
+    const attributes = this.book.targets[source.name];
+    if (!attributes || !this.book.recipes[recipe]) return source;
+    const key = [source.name, recipe, seed, wear, size].join();
+    if (!this.painted.has(key)) {
+      const work = this.make(source, attributes, recipe, { seed, wear }, size);
+      work.catch(() => this.painted.delete(key));
+      this.painted.set(key, work);
+    }
+    return this.painted.get(key);
+  }
+
+  async make(source, attributes, recipe, item, size) {
+    const { textures, params } = compose(this.book, recipe, { params: { ...source.params, ...source.textures }, attributes }, item);
+    const made = { ...source, params: { ...source.params }, textures: { ...source.textures } };
+    for (const [name, value] of Object.entries(params)) made[name.startsWith("g_t") ? "textures" : "params"][name] = Array.isArray(value) && value.length === 1 ? value[0] : value;
+    await Promise.all(textures.map(async (texture) => {
+      made.textures[texture.name] = await this.run(texture, size);
+    }));
+    return made;
+  }
+
+  program(shader, params) {
+    const { vs, ps } = this.book.shaders[shader];
+    const [vertex, fragment] = [vs, ps].map((stage) => variantOf(stage, params).id);
+    const key = [shader, vertex, fragment].join();
+    if (!this.programs.has(key)) {
+      const parts = [vs.programs[vertex], ps.programs[fragment]];
+      const inputs = { ...parts[0].inputs, ...parts[1].inputs };
+      const material = new THREE.RawShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: parts[0].text, fragmentShader: parts[1].text, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+        uniforms: {
+          stored: { value: false },
+          ...Object.fromEntries(Object.keys(inputs).map((name) => [`p_${name}`, { value: new THREE.Vector4() }])),
+          ...Object.fromEntries(Object.keys(parts[1].textures).map((name) => [name, { value: null }])),
+        },
+      });
+      const quad = new THREE.Mesh(QUAD, material);
+      quad.frustumCulled = false;
+      this.programs.set(key, { quad, inputs, textures: parts[1].textures, ready: this.renderer.compileAsync(quad, this.camera) });
+    }
+    return this.programs.get(key);
+  }
+
+  async run({ name, shader, params }, size) {
+    const program = this.program(shader, params);
+    const [maps] = await Promise.all([
+      Promise.all(Object.entries(program.textures).map(async ([slot, { color, plain }]) => [slot, await this.input(params[slot], color, plain, size)])),
+      program.ready,
+    ]);
+    const color = COLORS.has(name);
+    const target = new THREE.WebGLRenderTarget(size, size, {
+      colorSpace: color ? THREE.SRGBColorSpace : THREE.NoColorSpace, depthBuffer: false, generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 8,
+    });
+    const { uniforms } = program.quad.material;
+    uniforms.stored.value = !color;
+    for (const [slot, otherwise] of Object.entries(program.inputs)) uniforms[`p_${slot}`].value.fromArray([...[params[slot] ?? otherwise].flat().map(Number), 0, 0, 0]);
+    for (const [slot, texture] of maps) uniforms[slot].value = texture;
+    const before = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(program.quad, this.camera);
+    this.renderer.setRenderTarget(before);
+    target.texture.userData = { average: [0.5, 0.5, 0.5], target };
+    return target.texture;
+  }
+
+  async input(name, color, plain, size) {
+    const texture = name && (await this.textures.get(name, { color, largest: size }).catch(() => null));
+    if (texture) return texture;
+    const single = new THREE.DataTexture(new Uint8Array(plain.map((value) => value * 255)), 1, 1);
+    single.needsUpdate = true;
+    return single;
+  }
+
+  dispose() {
+    for (const work of this.painted.values()) {
+      work.then(({ textures }) => {
+        for (const texture of Object.values(textures)) texture.userData?.target?.dispose();
+      }, () => {});
+    }
+    this.painted.clear();
+    for (const { quad } of this.programs.values()) quad.material.dispose();
+  }
+}
