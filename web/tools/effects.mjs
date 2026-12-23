@@ -187,11 +187,13 @@ function points(snapshot) {
 /** The parts of a decal's material that matter for a mark on a wall. */
 function decal(material) {
   const named = (list, key) => Object.fromEntries((list ?? []).map((each) => [each.m_name, each[key]]));
-  const textures = named(material.m_textureParams, "m_pValue"), numbers = named(material.m_floatAttributes, "m_flValue");
+  const textures = named(material.m_textureParams, "m_pValue"), numbers = named(material.m_floatAttributes, "m_flValue"), settings = named(material.m_floatParams, "m_flValue");
   return {
     color: textures.g_tColor,
     mask: textures.g_tMask ?? textures.g_tTranslucency,
-    width: numbers.DecalWorldWidth, height: numbers.DecalWorldHeight, varies: numbers.DecalSizeVariance ?? 0, depth: numbers.DecalDepth,
+    width: numbers.DecalWorldWidth, height: numbers.DecalWorldHeight, varies: numbers.DecalSizeVariance ?? 0, depth: numbers.DecalDepth, offset: numbers.DecalDepthOffset,
+    // How far from square to its box a surface may be, in degrees, and over how many it fades.
+    ...(settings.g_flCutoffAngle && { steepest: settings.g_flCutoffAngle, softness: settings.g_flCutoffAngleSoftness }),
   };
 }
 

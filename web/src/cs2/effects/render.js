@@ -6,6 +6,7 @@ import { Bloom } from "./bloom.js";
 import { FRAGMENT, MOST_LAYERS, ROPE, SPRITE, TRAIL, VERTEX } from "./cards.js";
 import { number, unit, vector } from "./inputs.js";
 import { KINDS, Look, STRIDE } from "./look.js";
+import { Marks, materialOf } from "./marks.js";
 import { Sheets, gradient } from "./sheets.js";
 
 const PICTURES = { [SPRITE]: "materials/particle/base_sprite.vtex", [TRAIL]: "materials/particle/base_trail.vtex", [ROPE]: "materials/particle/base_trail.vtex" };
@@ -235,6 +236,9 @@ class Batch {
 /** The renderers of a definition that draw cards; what only shows on water is left out. */
 const drawn = (def) => (def?.m_Renderers ?? []).filter((each) => KINDS[each._class] !== undefined && !each.m_bOnlyRenderInEffectsWaterPass);
 
+/** Those that leave marks on what is around. */
+const projected = (def) => (def?.m_Renderers ?? []).filter(({ _class }) => _class === "C_OP_RenderProjected");
+
 /** Reads the game's particle systems. What they are drawn with stays with the map. */
 export async function loadCards(game) {
   const reply = await fetch("/assets/effects.json");
@@ -258,6 +262,8 @@ export class Cards {
     this.passes = Object.fromEntries(["world", "held"].map((name) => [name, { scene: new THREE.Scene(), glow: new THREE.Scene(), cards: 0, glows: 0 }]));
     for (const { scene, glow } of Object.values(this.passes)) scene.matrixWorldAutoUpdate = glow.matrixWorldAutoUpdate = false;
     this.bloom = new Bloom();
+    this.eye = { value: new THREE.Vector3() };
+    this.marks = new Marks(game.textures, book.decals, { tDepth: this.depth, uClip: this.clip, uAhead: this.ahead, uEye: this.eye });
   }
 
   /** Fetches what these systems and their children are drawn with, and has the graphics card ready the shaders. */
@@ -265,6 +271,7 @@ export class Cards {
     const { systems } = this.library, wanted = new Set(names);
     for (const name of wanted) for (const { m_ChildRef } of systems[name]?.m_Children ?? []) wanted.add(m_ChildRef);
     const painters = [...wanted].flatMap((name) => drawn(systems[name])).map((def) => this.painter(def));
+    for (const name of [...wanted].flatMap((name) => projected(systems[name])).map(materialOf)) this.marks.prepare(name);
     await Promise.allSettled(painters.map((painter) => painter.ready));
     const fresh = painters.filter((painter) => painter.loaded && !painter.compiled);
     if (!fresh.length) return;
@@ -294,9 +301,11 @@ export class Cards {
 
   /**
    * Lays out the cards of `shows` = [{system, share, at, held}] for this picture. `cameras` are the ones the world
-   * and what is held are seen through.
+   * and what is held are seen through, `marks` = [[material, mark]] what else is on the walls.
    */
-  lay(shows, cameras) {
+  lay(shows, cameras, marks = []) {
+    this.marks.clear();
+    for (const [name, mark] of marks) this.marks.add(name, mark);
     for (const { pools } of this.painters.values()) {
       for (const pool of pools.values()) {
         for (let at = 0; at < pool.used; at++) pool.batches[at].mesh.visible = false;
@@ -319,6 +328,7 @@ export class Cards {
       const painter = this.painter(def);
       return { painter, look: new Look(def, system, painter.rows[0]) };
     });
+    for (const def of projected(system.def)) this.marks.project(system, def);
     for (const { painter, look } of system.looks) {
       if (!painter.loaded) continue;
       let batch = null;
@@ -341,11 +351,18 @@ export class Cards {
   /** Draws one pass over `target`; its glow goes into a picture of its own. */
   render(renderer, name, camera, target) {
     const { scene, glow, cards, glows } = this.passes[name];
-    if (!cards && !glows) return;
+    const marked = name === "world" && this.marks.any;
+    if (!cards && !glows && !marked) return;
     this.depth.value = target.depthTexture;
     this.clip.value.set(camera.near, camera.far);
     const way = camera.getWorldDirection(new THREE.Vector3());
     this.ahead.value.set(way.z, way.x, way.y);
+    if (marked) {
+      const { x, y, z } = camera.position;
+      this.eye.value.set(z, x, y).divideScalar(INCH);
+      renderer.setRenderTarget(target);
+      this.marks.render(renderer, camera);
+    }
     if (glows) this.bloom.add(renderer, glow, camera, target);
     renderer.setRenderTarget(target);
     if (cards) renderer.render(scene, camera);
@@ -355,6 +372,7 @@ export class Cards {
     for (const painter of this.painters.values()) painter.dispose();
     this.sheets.dispose();
     this.bloom.dispose();
+    this.marks.dispose();
   }
 }
 

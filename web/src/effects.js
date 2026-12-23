@@ -3,12 +3,16 @@
 import * as THREE from "three";
 import { DISC, Fire } from "./cs2/effects/fire.js";
 import { RATE, System } from "./cs2/effects/system.js";
+import { frame, spin } from "./cs2/effects/vectors.js";
+import { valueAt } from "./round.js";
 
 /** Milliseconds a picture may spend on moving particles; after a jump they catch up over the next few. */
 const BUDGET = 9;
 /** Seconds each kind of fire burns if nothing puts it out, and how high up its flames look for a floor. */
 const BURNS = { molotov: 7, incendiary: 5.5 }, FLOOR = 80;
-const FIRE = "particles/inferno_fx/", BLAST = "particles/explosions_fx/";
+const FIRE = "particles/inferno_fx/", BLAST = "particles/explosions_fx/", BLOOD = "particles/blood_impact/blood_impact_", IMPACT = "particles/impact_fx/";
+/** Damage from which a hit bleeds more, and how far behind someone their blood reaches a wall. */
+const BLEEDS = [[60, "high"], [25, "med"], [0, "low"]], SPLASH = 172, HEAD = 1;
 /** Weapon names of the game where the model is called something else. */
 const MODELS = { m4a1: "m4a4", glock: "glock18" };
 /** How far a shot into the open goes, and where a gun is from the eyes when nobody sees it: ahead, right, down. */
@@ -56,7 +60,7 @@ export class RoundEffects {
   constructor(game) {
     const { cards } = game;
     Object.assign(this, { game, cards, book: cards.book, library: cards.library });
-    this.plans = [];
+    this.plans = this.marks = [];
     this.running = new Map();
     this.sight = new THREE.Frustum();
     this.ball = new THREE.Sphere();
@@ -66,9 +70,11 @@ export class RoundEffects {
   set(round) {
     this.clear();
     const { grenades, fires } = round.detail;
-    const plans = [...fires.flatMap((fire) => this.burn(fire, grenades)), ...this.shoot(round)];
+    const plans = [...fires.flatMap((fire) => this.burn(fire, grenades)), ...grenades.flatMap((grenade) => this.burst(grenade, fires)), ...this.shoot(round), ...this.bleed(round), ...this.explode(round)];
+    this.marks = this.strike(round);
     // Pictures and shaders of what is coming up arrive before it does, most of the time.
     this.ready = this.cards.prepare(plans.map(({ name }) => name), this.game.finish.target);
+    for (const { material } of this.marks) this.cards.marks.prepare(material);
     this.plans = plans.filter(({ name }) => this.library.systems[name]).map((plan, index) => ({ seed: (plan.from * 7 + index * 129) & 4095, reach: 300, ...plan })).sort((a, b) => a.from - b.from);
   }
 
@@ -106,13 +112,69 @@ export class RoundEffects {
         put(system, 0, at);
         put(system, 3, [life, DISC, FLOOR]);
       } },
+      ...(out < Infinity ? [{ name: `${FIRE}extinguish_fire.vpcf`, from: to, length: 3, at, start: (system) => ((system.collide = collide), put(system, 0, at)) }] : []),
     ];
+  }
+
+  /** What a grenade does as it goes off, other than smoke and fire on the ground. */
+  burst({ kind, thrower, popped, position: at, ground }, fires) {
+    if (!popped) return [];
+    const start = (system) => ((system.collide = ground && floor(ground[0])), put(system, 0, at));
+    if (kind === "he") return [{ name: `${BLAST}explosion_hegrenade_brief.vpcf`, from: popped, length: 27, at, reach: 600, start }];
+    if (kind === "flash") return [{ name: `${BLAST}explosion_flashbang.vpcf`, from: popped, length: 0.5, at, reach: 600, start }];
+    if (!BURNS[kind] || fires.some((fire) => fire.thrower === thrower && Math.abs(popped - fire.from) < 16)) return [];
+    return [{ name: `${FIRE}explosion_${kind === "molotov" ? "molotov" : "incend"}_air.vpcf`, from: popped, length: 4, at, reach: 400, start }];
+  }
+
+  /** The planted bomb going off. */
+  explode({ about, detail }) {
+    const from = about.bomb.find(({ moment }) => moment === "exploded")?.tick, at = detail.bombs.at(-1)?.at;
+    if (!from || !at) return [];
+    return [{ name: `${BLAST}explosion_c4_500.vpcf`, from, length: 30, at, reach: 3000, start: (system) => ((system.collide = floor(at[2])), put(system, 0, at)) }];
+  }
+
+  /** Blood where bullets went into someone, or sparks off a helmet. */
+  bleed({ detail, seats, ticks }) {
+    const shooters = new Map(detail.shots.map(([tick, steamId, eye]) => [`${tick} ${steamId}`, eye]));
+    return detail.hits.map(([from, shooter, victim, at, way, part, damage]) => {
+      const seat = seats.get(victim), feet = ticks.row(seat, from)?.origin ?? ticks.row(seat, from - 1)?.origin;
+      const helmet = part === HEAD && valueAt(detail.players[victim]?.helmet, from - 1);
+      const eye = shooters.get(`${from} ${shooter}`) ?? at.map((value, k) => value - way[k] * 500);
+      return {
+        name: helmet ? `${IMPACT}impact_helmet_headshot.vpcf` : `${BLOOD}${BLEEDS.find(([least]) => damage >= least)[1]}.vpcf`, from, length: helmet ? 2 : 20.5, at, reach: 200,
+        start: (system) => {
+          system.collide = feet && floor(feet[2]);
+          // Away from the shooter, back to them, and where they stand.
+          put(system, 0, at, helmet ? upright(way.map((value) => -value)) : frame(way));
+          put(system, 1, eye);
+          put(system, 2, at, frame(way.map((value) => -value)));
+          put(system, 3, [1, 1, 0]);
+        },
+      };
+    });
+  }
+
+  /** The marks bullets leave: holes, and blood on a wall close behind someone. */
+  strike({ detail }) {
+    const { decals, holes } = this.book, hits = new Map(detail.hits.map((hit) => [`${hit[0]} ${hit[1]}`, hit]));
+    return detail.shots.flatMap(([from, steamId, eye, way, distance, normal], index) => {
+      if (!normal) return [];
+      const mark = (material, salt) => {
+        const { width = 6, height = width, varies = 0, depth = 12, offset = 0 } = decals[material], more = (chance(index, salt) * 2 - 1) * varies;
+        const up = spin(upright(normal).left, normal, chance(index, salt + 1) * 2 * Math.PI);
+        return { from, material, mark: { at: eye.map((value, k) => value + way[k] * distance + normal[k] * offset), normal, up, size: [width + more, height + more, depth] } };
+      };
+      const marks = [mark(holes[Math.floor(chance(index, 0) * holes.length)], 1)], hit = hits.get(`${from} ${steamId}`);
+      const behind = hit && distance - Math.hypot(...hit[3].map((value, k) => value - eye[k]));
+      if (behind > 0 && behind < SPLASH) marks.push(mark(`materials/decals/blood/blood_decals_spray_${BLEEDS.find(([least]) => hit[6] >= least)[1]}.vmat`, 3));
+      return marks;
+    });
   }
 
   /** The flash and the tracer of every bullet. */
   shoot({ detail, seats }) {
     const guns = new Map(detail.fired.map(([tick, steamId, weapon]) => [`${tick} ${steamId}`, weapon.replace("weapon_", "")])), fired = new Map();
-    return detail.shots.flatMap(([from, steamId, eye, way, distance]) => {
+    return detail.shots.flatMap(([from, steamId, eye, way, distance, normal]) => {
       const name = guns.get(`${from} ${steamId}`), model = MODELS[name] ?? name, gun = this.book.guns[model], seat = seats.get(steamId);
       if (!gun) return [];
       const count = fired.get(`${steamId} ${name}`) ?? 0;
@@ -138,7 +200,8 @@ export class RoundEffects {
           put(system, 1, end);
         },
       };
-      return [flash(gun.flash, false), flash(gun.view, true), ...(gun.every && count % gun.every === 0 ? [tracer] : [])];
+      const impact = { name: `${IMPACT}impact_concrete.vpcf`, from, length: 1.5, at: end, reach: 100, start: (system) => put(system, 0, end, normal && upright(normal)) };
+      return [...(normal ? [impact] : []), flash(gun.flash, false), flash(gun.view, true), ...(gun.every && count % gun.every === 0 ? [tracer] : [])];
     });
   }
 
@@ -151,7 +214,7 @@ export class RoundEffects {
     let place = null;
     for (const puppet of puppets ?? []) place ??= puppet.muzzle(model, muzzle);
     if (!place) {
-      const turned = facing(way);
+      const turned = frame(way);
       return { at: eye.map((value, k) => value + turned.forward[k] * HELD[0] - turned.left[k] * HELD[1] - turned.up[k] * HELD[2]), turned };
     }
     const at = new THREE.Vector3().setFromMatrixPosition(place);
@@ -183,12 +246,12 @@ export class RoundEffects {
       this.ball.radius = plan.reach * INCH;
       if (plan.held || this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at, held: plan.held });
     }
-    this.cards.lay(shows, { world: camera, held: hands?.camera });
+    this.cards.lay(shows, { world: camera, held: hands?.camera }, this.marks.filter(({ from }) => from <= tick).map(({ material, mark }) => [material, mark]));
     return this.settled;
   }
 
   clear() {
-    this.plans = [];
+    this.plans = this.marks = [];
     this.running.clear();
   }
 
@@ -209,9 +272,14 @@ function turned(quaternion) {
   return { forward: way(0, 0, -1), left: way(-1, 0, 0), up: way(0, 1, 0) };
 }
 
-/** The same for something that looks along `forward` without leaning. */
-function facing(forward) {
-  const flat = Math.hypot(forward[0], forward[1]) || 1, left = [-forward[1] / flat, forward[0] / flat, 0];
-  const up = [forward[1] * left[2] - forward[2] * left[1], forward[2] * left[0] - forward[0] * left[2], forward[0] * left[1] - forward[1] * left[0]];
-  return { forward: [...forward], left, up };
+/** A frame that stands on a surface: up is away from it. */
+function upright(normal) {
+  const { forward, left, up } = frame(normal);
+  return { forward: left, left: up, up: forward };
+}
+
+/** A number from 0 to 1 that is always the same for the same two. */
+function chance(index, salt) {
+  const value = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+  return value - Math.floor(value);
 }
