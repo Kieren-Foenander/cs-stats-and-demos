@@ -316,6 +316,8 @@ pub struct ArrayField {
 pub struct VectorField {
     pub field_enum: Box<Field>,
     pub decoder: Decoder,
+    /// Number in a replay log of the field this list holds, or zero.
+    pub replay: u8,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValueField {
@@ -324,6 +326,8 @@ pub struct ValueField {
     pub should_parse: bool,
     pub prop_id: u32,
     pub full_name: String,
+    /// Number of this field in a replay log, or zero.
+    pub replay: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -372,6 +376,7 @@ impl ValueField {
             prop_id: 0,
             should_parse: false,
             full_name: "".to_string() + name,
+            replay: 0,
         }
     }
 }
@@ -380,6 +385,7 @@ impl VectorField {
         VectorField {
             field_enum: Box::new(field_enum),
             decoder: UnsignedDecoder,
+            replay: 0,
         }
     }
 }

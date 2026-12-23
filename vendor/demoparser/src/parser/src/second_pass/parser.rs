@@ -10,6 +10,7 @@ use crate::first_pass::stringtables::parse_userinfo;
 use crate::maps::demo_cmd_type_from_int;
 use crate::second_pass::collect_data::ProjectileRecord;
 use crate::second_pass::compact::CompactTicks;
+use crate::second_pass::replay::ReplayLog;
 use crate::second_pass::entities::Entity;
 use crate::second_pass::game_events::GameEvent;
 use crate::second_pass::parser_settings::SecondPassParser;
@@ -74,6 +75,7 @@ pub struct SecondPassOutput {
     pub entities: Vec<Option<Entity>>,
     pub last_tick: i32,
     pub compact_ticks: CompactTicks,
+    pub replay: ReplayLog,
 }
 impl<'a> SecondPassParser<'a> {
     pub fn start(&mut self, demo_bytes: &'a [u8]) -> Result<(), DemoParserError> {

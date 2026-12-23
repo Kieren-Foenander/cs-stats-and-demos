@@ -11,6 +11,7 @@ use crate::second_pass::game_events::GameEventInfo;
 use crate::second_pass::other_netmessages::Class;
 use crate::second_pass::parser_settings::SecondPassParser;
 use crate::second_pass::path_ops::*;
+use crate::second_pass::replay::{self, ReplayChange};
 use crate::second_pass::variants::Variant;
 use ahash::AHashMap;
 use csgoproto::CsvcMsgPacketEntities;
@@ -78,6 +79,7 @@ impl<'a> SecondPassParser<'a> {
             match cmd {
                 EntityCmd::Delete => {
                     self.projectiles.remove(&entity_id);
+                    self.log_removed_entity(entity_id);
                     if let Some(entry) = self.entities.get_mut(entity_id as usize) {
                         *entry = None;
                     }
@@ -285,6 +287,23 @@ impl<'a> SecondPassParser<'a> {
                     &entity_id,
                 );
             }
+            if self.compact_player_ticks {
+                let (number, index) = match field {
+                    Field::Value(v) => (v.replay, path.path[path.last] as u16),
+                    Field::Vector(v) => (v.replay, replay::LENGTH),
+                    _ => (0, 0),
+                };
+                if number != 0 {
+                    self.replay.changes.push(ReplayChange {
+                        tick: self.tick,
+                        entity: entity_id,
+                        field: number,
+                        index,
+                        outer: path.last.checked_sub(1).map_or(0, |last| path.path[last] as u16),
+                        value: result.clone(),
+                    });
+                }
+            }
             SecondPassParser::insert_field(entity, result, field_info);
         }
         Ok(n_updates)
@@ -341,9 +360,9 @@ impl<'a> SecondPassParser<'a> {
         // already equals num_classes + 1 (see first_pass::parser::parse_class_info).
         let cls_bits = (self.cls_by_id.len() as f32).log2().ceil() as u32;
         let cls_id: u32 = bitreader.read_nbits(cls_bits)?;
-        // Both of these are not used. Don't think they are interesting for the parser
-        let _serial = bitreader.read_nbits(NSERIALBITS)?;
+        let serial = bitreader.read_nbits(NSERIALBITS)?;
         let _unknown = bitreader.read_varint();
+        self.log_created_entity(*entity_id, cls_id, serial);
         let entity_type = self.check_entity_type(&cls_id)?;
         match entity_type {
             EntityType::Projectile => {
@@ -377,6 +396,47 @@ impl<'a> SecondPassParser<'a> {
             self.update_entity(&mut br, *entity_id, true, &mut vec![], false)?;
         }
         Ok(())
+    }
+
+    fn log_created_entity(&mut self, entity_id: i32, cls_id: u32, serial: u32) {
+        if !self.compact_player_ticks {
+            return;
+        }
+        let Some(class) = self.cls_by_id.get(cls_id as usize).filter(|class| replay::follows(&class.name)) else {
+            return;
+        };
+        let class = self.replay.class(&class.name);
+        self.replay.changes.push(ReplayChange {
+            tick: self.tick,
+            entity: entity_id,
+            field: replay::CREATED,
+            index: 0,
+            outer: 0,
+            value: Variant::U64(u64::from(serial) << 32 | u64::from(class)),
+        });
+    }
+
+    fn log_removed_entity(&mut self, entity_id: i32) {
+        if !self.compact_player_ticks {
+            return;
+        }
+        let followed = match self.entities.get(entity_id as usize) {
+            Some(Some(entity)) => self
+                .cls_by_id
+                .get(entity.cls_id as usize)
+                .is_some_and(|class| replay::follows(&class.name)),
+            _ => false,
+        };
+        if followed {
+            self.replay.changes.push(ReplayChange {
+                tick: self.tick,
+                entity: entity_id,
+                field: replay::DELETED,
+                index: 0,
+                outer: 0,
+                value: Variant::Bool(true),
+            });
+        }
     }
 
     pub fn check_entity_type(&self, cls_id: &u32) -> Result<EntityType, DemoParserError> {

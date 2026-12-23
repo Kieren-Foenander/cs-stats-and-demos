@@ -4,6 +4,7 @@ use crate::first_pass::sendtables::ValueField;
 use crate::maps::BUTTONMAP;
 use crate::maps::CUSTOM_PLAYER_PROP_IDS;
 use crate::maps::TYPEHM;
+use crate::second_pass::replay;
 use crate::second_pass::collect_data::PropType;
 use crate::second_pass::parser_settings::SpecialIDs;
 use crate::second_pass::variants::Variant;
@@ -445,6 +446,7 @@ impl PropController {
     }
     pub fn handle_prop(&mut self, full_name: &str, f: &mut ValueField, path: Vec<i32>) {
         f.full_name = full_name.to_string();
+        f.replay = replay::field_number(full_name);
 
         let prop_name = split_weapon_prefix_from_prop_name(full_name);
 
@@ -581,6 +583,21 @@ impl PropController {
                             }
                             _ => {}
                         }
+                    }
+                    if let Field::Vector(list) = f {
+                        list.replay = match list.field_enum.as_ref() {
+                            Field::Value(value) => value.replay,
+                            Field::Serializer(item) => item
+                                .serializer
+                                .fields
+                                .iter()
+                                .find_map(|field| match field {
+                                    Field::Value(value) if value.replay != 0 => Some(value.replay),
+                                    _ => None,
+                                })
+                                .unwrap_or(0),
+                            _ => 0,
+                        };
                     }
                 }
                 _ => {}

@@ -8,6 +8,7 @@ use crate::first_pass::stringtables::UserInfo;
 use crate::maps::BUTTONMAP;
 use crate::second_pass::collect_data::ProjectileRecord;
 use crate::second_pass::compact::CompactTicks;
+use crate::second_pass::replay::ReplayLog;
 use crate::second_pass::decoder::QfMapper;
 use crate::second_pass::entities::Entity;
 use crate::second_pass::entities::PlayerMetaData;
@@ -83,6 +84,7 @@ pub struct SecondPassParser<'a> {
     pub list_props: bool,
     pub compact_player_ticks: bool,
     pub compact_ticks: CompactTicks,
+    pub replay: ReplayLog,
     pub last_origin: AHashMap<u64, [f32; 3]>,
     pub prev_origin: AHashMap<u64, [f32; 3]>,
 }
@@ -166,6 +168,7 @@ impl<'a> SecondPassParser<'a> {
             entities: self.entities,
             last_tick: self.tick,
             compact_ticks: self.compact_ticks,
+            replay: self.replay,
         }
     }
     pub fn new(
@@ -240,6 +243,7 @@ impl<'a> SecondPassParser<'a> {
             list_props: first_pass_output.list_props,
             compact_player_ticks: first_pass_output.settings.compact_player_ticks,
             compact_ticks: CompactTicks::default(),
+            replay: ReplayLog::default(),
             last_origin: AHashMap::default(),
             prev_origin: AHashMap::default(),
         })
