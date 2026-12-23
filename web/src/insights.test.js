@@ -29,10 +29,11 @@ test("being alone costs the trades it rules out", () => {
   expect(result.rounds).toBeCloseTo(10 * 0.5 * 0.2);
 });
 
-test("a trend needs matches on both sides of it", () => {
-  const share = (matches) => matches.reduce((a, b) => a + b, 0) / matches.length;
+test("a trend needs matches on both sides of it and more than chance", () => {
+  const share = (matches) => [matches.reduce((a, b) => a + b, 0), matches.length * 10];
   expect(recent(times(12, () => 1), share)).toBeNull();
-  expect(recent([...times(10, () => 0), ...times(10, () => 1)], share)).toEqual({ before: 0, now: 1, newest: 10 });
+  expect(recent([...times(10, () => 1), ...times(10, () => 5)], share)).toEqual({ before: 0.1, now: 0.5, newest: 10, change: 1 });
+  expect(recent([...times(10, () => 3), ...times(10, () => 4)], share).change).toBe(0);
 });
 
 const thrown = (from, land, more = {}) => ({ match: { map: "de_mirage" }, kind: "smoke", stance: "standing", popped: 5, from, land, angles: [-20.5, 90], ...more });

@@ -55,7 +55,7 @@ export function grenades(picked, filters) {
         flashRow("Got a teammate killed", "An enemy killed you or a teammate while your flash still blinded them.", flashes.filter(killed((hit) => !hit.enemy)), "bad"),
       ]),
       flashed.length > 0 && h("p", {}, h("button", { class: "button", onclick: () => openEvidence("Deaths while flashed", flashed.map((death) => fightRow(death, "flashed"))) }, `Watch the ${plural(flashed.length, "time")} you died while flashed`))),
-    section("Every kind", null, table([["Grenade", "left"], ["Thrown"], ["Per round"], ["Did damage", "left"], ["Most damage"]],
+    section("Every kind", null, table([["Grenade", "left"], ["Thrown"], ["Per round"], ["Did damage", "left"], ["Most from one"]],
       [["Smoke", smokes], ["Flash", flashes], ["HE grenade", hes], ["Molotov or incendiary", fires]].map(([label, items]) => ({
         open: () => openEvidence(label, [...items].sort((a, b) => b.damage - a.damage).map(row), "The most damage first."),
         cells: [label, count(items.length), (items.length / (played.length || 1)).toFixed(2), items === hes || items === fires ? bar(rate(items, (thrown) => thrown.damage > 0)) : "", items === hes || items === fires ? String(Math.max(0, ...items.map((thrown) => thrown.damage))) : ""],
@@ -78,8 +78,11 @@ function ownLineups(throws, filters) {
   if (!maps.length) return null;
   const box = h("div", {});
   const describe = ({ best }) => `${NAMES[best.kind]}, ${placeName(best.place)} to ${placeName(best.landPlace)}, ${STANCES[best.stance]}${CLICKS[best.click]}`;
-  const draw = (map) => {
-    const lines = lineups(throws.filter((thrown) => thrown.match.map === map));
+  const draw = (map, atLeast = 3) => {
+    const here = throws.filter((thrown) => thrown.match.map === map);
+    const often = lineups(here, { atLeast });
+    const lines = often.length ? often : lineups(here);
+    const twice = lineups(here).length - lines.length;
     const save = () => {
       const file = new Blob([practiceConfig(map, lines, describe)], { type: "text/plain" });
       const link = h("a", { href: URL.createObjectURL(file), download: `${configName(map)}.cfg` });
@@ -94,13 +97,13 @@ function ownLineups(throws, filters) {
           h("ul", { class: "key" }, [["smoke", "Smoke"], ["flash", "Flash"], ["he", "HE"], ["molotov", "Fire"]].map(([kind, label]) => h("li", {}, h("i", { style: { background: COLORS[kind] } }), h("span", {}, label)))),
           h("p", {}, h("button", { class: "button", onclick: save }, "Save as a practice config")),
           h("p", { class: "note" }, `Put it in CS2's game/csgo/cfg folder, start a practice match on ${mapName(map)} and type "exec ${configName(map)}" in the console. Then N takes you to the next throw. This has not been tried in the game yet.`)),
-        table([["Throw", "left wide"], ["Times"], ["Lands within"], ["", "left"]], lines.map((line) => ({
+        h("div", {}, table([["Throw", "left wide"], ["Times"], ["Lands within"], ["", "left"]], lines.map((line) => ({
           open: () => openLine(line, describe),
           cells: [
             h("span", { class: "stack" }, h("b", {}, `${NAMES[line.best.kind]} to ${placeName(line.best.landPlace)}`), h("span", { class: "soft" }, `From ${placeName(line.best.place)}, ${STANCES[line.best.stance]}${CLICKS[line.best.click]}`)),
             count(line.items.length), `${(line.spread * 0.0254).toFixed(1)} m`, copy(line),
           ],
-        }))))].filter(Boolean));
+        }))), twice > 0 && h("button", { class: "button", onclick: () => draw(map, 2) }, `Show ${twice} more you threw twice`)))].filter(Boolean));
   };
   draw(filters.map ?? maps[0]);
   return section("Throws you repeat", "The same grenade from the same spot to the same place. The command puts you where you stood and aims where you aimed: paste it into the console with cheats on. For running and jump throws it is where you let go or took off, and the movement is still yours to do.", box);

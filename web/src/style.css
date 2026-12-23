@@ -302,7 +302,10 @@ h2 { font-size: 17px; margin: 0 0 4px; font-weight: 620; }
 .plain-list span:first-child { flex: 1; }
 .how { color: var(--soft); max-width: 72ch; }
 .how summary { cursor: pointer; }
-.facts th, .facts td { padding: 8px 12px 8px 0; }
+.facts { width: auto; min-width: min(100%, 620px); }
+.facts th, .facts td { padding: 8px 28px 8px 0; }
+.beside .facts, .two .facts { width: 100%; min-width: 0; }
+.beside .facts th, .beside .facts td, .two .facts th, .two .facts td { padding-right: 14px; }
 .facts th.left, .facts td.left { text-align: left; }
 .facts .wide { white-space: normal; min-width: 200px; }
 .facts td.wide.hide { color: var(--soft); }

@@ -41,7 +41,7 @@ export function arrangeFight(fight, match, round) {
   const [me, foe] = won ? [fight.killer, fight.victim] : [fight.victim, fight.killer];
   const moved = fight.before == null ? 0 : fight.before - fight.after;
   // A death costs what it took from the round, less what a trade gave back.
-  return { ...fight, match, round, won, me, foe, moved: won ? moved : -moved, cost: won ? 0 : moved - fight.back, decided: fight.before == null };
+  return { ...fight, match, round, won, me, foe, moved: won ? moved : -moved, cost: won ? 0 : moved - (fight.back ?? 0), decided: fight.before == null };
 }
 
 /** Everything the pages count, after the filters. */
@@ -139,11 +139,19 @@ export function priorities(picked) {
     .sort((a, b) => b.rounds - a.rounds);
 }
 
-/** The share in the newest matches against the ones before, with enough of both. */
+/**
+ * How often something happened in the newest matches against the ones before.
+ * `measure` returns [times, out of]. `change` is 0 while the gap is no bigger
+ * than chance alone gives one time in ten.
+ */
 export function recent(matches, measure, newest = 10) {
   if (matches.length < newest + 5) return null;
-  const [before, now] = [measure(matches.slice(0, -newest)), measure(matches.slice(-newest))];
-  return before == null || now == null ? null : { before, now, newest };
+  const [[a, before], [b, now]] = [measure(matches.slice(0, -newest)), measure(matches.slice(-newest))];
+  if (before < 30 || now < 30) return null;
+  const both = (a + b) / (before + now);
+  const gap = b / now - a / before;
+  const chance = 1.64 * Math.sqrt(both * (1 - both) * (1 / before + 1 / now));
+  return { before: a / before, now: b / now, newest, change: Math.abs(gap) > chance ? Math.sign(gap) : 0 };
 }
 
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);

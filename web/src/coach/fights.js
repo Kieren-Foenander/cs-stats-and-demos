@@ -53,7 +53,7 @@ export function fights(picked, filters) {
           const items = mates.filter((death) => death.distance >= from && death.distance < to);
           return { open: () => openEvidence(`A teammate died ${label.toLowerCase()}`, items.filter((death) => !death.traded).map(mateRow), "Only the ones nobody traded."), cells: [label, count(items.length), bar(rate(items, (death) => death.traded?.by === death.match.owner)), bar(rate(items, (death) => death.traded)), few(items.length, FEW)] };
         })), mine.length > 0 && h("p", {}, h("button", { class: "button", onclick: () => openEvidence("Kills you traded", mine.map(mateRow)) }, `Watch your ${mine.length} trades`))),
-    section("Clutches", "You were the last one alive. Kills are what you got from then on.",
+    section("Clutches", "From the moment you were the last one alive on your team. Kills are what you got from then on.",
       table([["Against", "left"], ["Times"], ["Won", "left"], ["Kills each"], ["Lost but lived"], [""]],
         [1, 2, 3, 4, 5].map((against) => [against, clutches.filter((round) => round.clutch.against === against)]).filter(([, items]) => items.length).map(([against, items]) => ({
           open: () => openEvidence(`One against ${against}`, byRound(items, clutchWords)),

@@ -8,21 +8,23 @@ export function focus(picked, filters) {
   const found = priorities(picked);
   const matches = picked.matches.length;
   if (!found.length) return [h("p", {}, "There are too few rounds here to pick out a habit. Choose more matches or another map.")];
+  // Less than a round in thirty matches is not worth anyone's time.
+  const rest = found.slice(3).filter(({ rounds }) => rounds > matches / 30);
   const often = (rounds) => (matches / rounds >= 1.5 ? `about 1 round every ${Math.round(matches / rounds)} matches` : `about ${(rounds / matches).toFixed(1)} rounds per match`);
   return [
     h("h2", { class: "lead" }, "Work on these first"),
     h("p", { class: "note" }, "The habits that cost you the most rounds, with where you can see them for yourself."),
     h("ol", { class: "focus" }, found.slice(0, 3).map((item) => goal(item, picked, filters, often))),
-    found.length > 3 && section("After that", "The same reckoning for the rest. The smaller ones may well be chance.",
+    rest.length > 0 && section("After that", "The same reckoning for the rest. The smaller ones may well be chance.",
       table([["Habit", "left wide"], ["Fights"], ["Won"], ["Won without it"], ["Costs"]],
-        found.slice(3).map((item) => ({
+        rest.map((item) => ({
           open: () => show(item),
           cells: [REASONS[item.sign].habit, count(item.items.length), item.sign === "alone" ? "" : percent(item.winRate), item.sign === "alone" ? "" : percent(item.usual), often(item.rounds)],
         })))),
     h("details", { class: "how" }, h("summary", {}, "How is this worked out?"),
       h("p", {}, `For each habit, your fights with it are compared to your own fights without it. If you won them as often as the others, you would have won so many more. Winning a fight instead of losing it moves your team's chance to win the round by ${points(swing(picked.fights))} percentage points on average, so the extra wins add up to rounds.`),
       h("p", {}, "That chance comes from every round in your own demos: how often teams won with the same number of players alive, the bomb planted or not, and similar gear. Checked on matches it had not seen, it was right to within a few percent."),
-      h("p", {}, "This shows what goes together, not what causes what. Fights with a habit may have been harder for other reasons too, so read the order as a hint and trust the replays more.")),
+      h("p", {}, "This shows what goes together, not what causes what. Fights with a habit may have been harder for other reasons too. Some habits, like being shot from behind or with a knife out, are mostly noticed because you died, which makes them look worse. So read the order as a hint and trust the replays more.")),
   ];
 }
 
@@ -36,11 +38,10 @@ function goal(item, picked, filters, often) {
   const share = (matches) => {
     const part = pick(matches, { side: filters.side });
     const measured = lone ? alone(part) : habit(sign, part);
-    return measured.possible.length >= 30 ? measured.items.length / measured.possible.length : null;
+    return [measured.items.length, measured.possible.length];
   };
   const trend = recent(picked.matches, share);
   const of = lone ? "deaths" : sign === "moving" ? "long-range rifle fights" : "fights";
-  const steady = trend && Math.abs(trend.now - trend.before) < 0.02;
   const examples = costly(item).filter((fight) => !fight.won).slice(0, 3);
   return h("li", {},
     h("div", {},
@@ -49,7 +50,7 @@ function goal(item, picked, filters, often) {
       h("p", {}, h("b", {}, `Costs ${often(item.rounds)}. `),
         `It was there in ${count(items.length)} of your ${count(item.possible.length)} ${of}`,
         item.others != null && !lone && sign !== "moving" ? `, or ${percent(item.share)}. For the others in your matches it was ${percent(item.others)}. ` : ". ",
-        trend && (steady ? `Your last ${trend.newest} matches were no different.` : `In your last ${trend.newest} matches it was ${percent(trend.now)}, ${trend.now < trend.before ? "down" : "up"} from ${percent(trend.before)} before.`)),
+        trend && (trend.change ? `In your last ${trend.newest} matches it was ${percent(trend.now)}, ${trend.change < 0 ? "down" : "up"} from ${percent(trend.before)} before.` : `Your last ${trend.newest} matches were about the same (${percent(trend.now)}).`)),
       h("p", {}, h("b", {}, "To practise: "), drill(placesOf(items.filter((fight) => !fight.won), filters.map)))),
     h("div", { class: "proof" },
       h("dl", {},

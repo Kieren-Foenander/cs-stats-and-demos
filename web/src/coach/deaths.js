@@ -42,7 +42,7 @@ export function deaths(picked) {
           const items = byEnemy.filter(({ me }) => me.nearestMate != null && me.nearestMate >= from && me.nearestMate < to);
           return { open: () => openEvidence(label, rows(items)), cells: [label, count(items.length), bar(rate(items, (death) => death.traded), "good"), few(items.length, FEW)] };
         }))),
-    section("Where your crosshair was", "Degrees between your crosshair and the enemy as they came into view, for fights that began right then. 5° is about the width of a player 6 metres away.",
+    section("Where your crosshair was", "Degrees between your crosshair and the enemy as they came into view, for fights that began right then. 5° is about the width of a player 9 metres away.",
       table([["Crosshair off by", "left"], ["Fights"], ["Won", "left"], [""]],
         [["Less than 3°", 0, 3], ["3 to 6°", 3, 6], ["6 to 10°", 6, 10], ["10 to 15°", 10, 15], ["15 to 25°", 15, 25], ["More than 25°", 25, 181]].map(([label, from, to]) => {
           const items = fights.filter((fight) => fight.sight != null && fight.fire - fight.sight <= 64 && fight.me.offAtSight != null && fight.me.offAtSight >= from && fight.me.offAtSight < to);

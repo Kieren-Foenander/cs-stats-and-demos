@@ -51,11 +51,13 @@ function line(matches, title, unit, measure, format) {
   const sorted = found.map(({ value }) => value).sort((a, b) => a - b);
   const at = (part) => sorted[Math.round(part * (sorted.length - 1))];
   const [low, high] = [Math.min(at(0.04), ...smooth), Math.max(at(0.96), ...smooth)];
-  const x = (index) => pad + (index / (found.length - 1)) * (width - 2 * pad);
+  const x = (index) => pad + (index / (found.length - 1)) * (width - 2 * pad - 38);
   const y = (value) => height - pad - ((Math.min(high, Math.max(low, value)) - low) / (high - low || 1)) * (height - 2 * pad);
   const svg = shape("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": title },
     ...found.map(({ match, value }, index) => dot(match, x(index), y(value), `${title}: ${format(value)}`)),
-    shape("polyline", { points: smooth.map((value, index) => `${x(index)},${y(value)}`).join(" "), fill: "none", stroke: "#e9e7e1", "stroke-width": 2, "stroke-linejoin": "round", "pointer-events": "none" }));
+    // The first few averages are of too little to draw.
+    shape("polyline", { points: smooth.map((value, index) => `${x(index)},${y(value)}`).slice(Math.min(4, found.length - 2)).join(" "), fill: "none", stroke: "#e9e7e1", "stroke-width": 2, "stroke-linejoin": "round", "pointer-events": "none" }),
+    ...[[high, 14], [low, height - 6]].map(([value, y]) => Object.assign(shape("text", { x: width - 4, y, "text-anchor": "end", fill: "#7a8086", "font-size": 11 }), { textContent: format(value) })));
   const before = found.length >= SPAN + 5 ? smooth[found.length - SPAN - 1] : null;
   return h("figure", {},
     h("figcaption", {}, h("b", {}, title), h("span", { class: "soft" }, unit)),

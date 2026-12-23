@@ -1,5 +1,5 @@
 // What both teams could afford, and what the player did with theirs.
-import { FEW, group, mean, rate, sum } from "../insights.js";
+import { FEW, group, mean, rate } from "../insights.js";
 import { figure, h } from "../ui.js";
 import { bar, count, counted, few, openEvidence, percent, roundRow, section, table } from "./parts.js";
 
@@ -19,7 +19,8 @@ export function money({ rounds }) {
   const poorer = apart.filter(({ me, matesEquipment }) => me.equipment < matesEquipment);
   const could = poorer.filter(({ me }) => me.money >= 3700);
   const died = known.filter(({ me }) => me.died);
-  const saved = known.filter((round) => !round.won && round.me.kept >= 2500);
+  const lost = known.filter((round) => !round.won);
+  const lived = lost.filter(({ me }) => !me.died);
   const line = (label, items, about) => ({
     open: () => openEvidence(label, rows(items), about),
     cells: [label, about, count(items.length), bar(rate(items, (round) => round.won)), few(items.length, FEW)],
@@ -30,8 +31,7 @@ export function money({ rounds }) {
     h("div", { class: "figures" },
       figure(counted(percent(rate(pistols, (round) => round.won)), "Pistol rounds", () => rows(pistols)), `of ${count(pistols.length)} pistol rounds won`),
       figure(dollars(mean(known, ({ me }) => me.equipment)), "worth of gear on you, per round"),
-      figure(dollars(sum(saved, ({ me }) => me.kept) / (saved.length || 1)), "worth saved when you lived through a lost round"),
-      figure(counted(count(saved.length), "Lost rounds you saved your gear in", () => rows(saved)), "lost rounds with gun saved")),
+      figure(h("span", {}, counted(count(lived.length), "Lost rounds you lived through", () => rows(lived)), ` of ${count(lost.length)}`), "lost rounds you lived through and kept your gear")),
     section("Rounds won by what both teams bought", "Judged by the average worth of what each player carried as the round began: a full buy is $3,500 or more, saving is less than $1,500.",
       h("div", { class: "scroll" }, h("table", { class: "facts grid" },
         h("thead", {}, h("tr", {}, h("th", { class: "left" }, "Your team"), ORDER.map((buy) => h("th", { class: "left" }, `They: ${BUYS[buy].toLowerCase()}`)))),
