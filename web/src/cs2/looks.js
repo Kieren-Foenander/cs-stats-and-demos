@@ -5,7 +5,9 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { Finishes } from "./finish.js";
+import { addName, addStickers, attach, setCount } from "./marks.js";
 import { CASTERS } from "./scene.js";
+import { INCH } from "./surface.js";
 import { Textures } from "./textures.js";
 
 /** Weapon names as Demos give them, where they differ from the model name. */
@@ -44,19 +46,19 @@ export function load(name) {
   return loaded.get(name);
 }
 
-/** What the exporter noted about a mesh's material; markers have none worth drawing. */
-const vmatOf = (node) => {
-  const vmat = node.material?.userData.vmat;
-  return vmat && !/sticker_gaps/.test(vmat.Name) ? vmat : null;
-};
+/** What the exporter noted about a mesh's material. */
+const vmatOf = (node) => node.material?.userData.vmat;
+/** Not drawn, but stickers run on over it where a gun has a gap. */
+const bridges = (node) => /sticker_gaps/.test(vmatOf(node)?.Name);
 /** The exporter's name of the part a mesh belongs to. */
-const partOf = (node) => `${node.parent?.name} ${node.name}`;
+const nameOf = (node) => `${node.parent?.name} ${node.name}`;
 
 export class Looks {
   constructor(game) {
     this.game = game;
     this.textures = new Textures(game.renderer, game.map);
     this.guns = new Map();
+    this.items = new WeakMap();
   }
 
   /** Reads the numbers. Without them everyone has the default looks. */
@@ -87,12 +89,16 @@ export class Looks {
    * known. The same item always gives the same answer.
    */
   gun(model, item, side) {
+    const before = this.items.get(item)?.[side];
+    if (before) return before;
     const name = this.book?.guns[item?.definition] ?? model;
     if (!name) return null;
     const own = name === "knife_ct" && side === 2 ? "knife_t" : name;
-    const paint = this.paint(item?.paint);
-    const id = [own, paint && [paint.recipe, paint.seed, paint.wear]].join();
-    if (!this.guns.has(id)) this.guns.set(id, { id, model: own, paint });
+    const { stickers = [], statTrak = null, nameTag = "", charm = null } = item ?? {};
+    const gun = { model: own, paint: this.paint(item?.paint), stickers, statTrak, nameTag, charm };
+    const id = JSON.stringify(gun);
+    if (!this.guns.has(id)) this.guns.set(id, { id, ...gun });
+    if (item) this.items.set(item, { ...this.items.get(item), [side]: this.guns.get(id) });
     return this.guns.get(id);
   }
 
@@ -120,23 +126,25 @@ export class Looks {
 
   /**
    * A copy of a model whose materials are lit from where `point` is. `keep`
-   * picks its parts by name, `swap` replaces a material's description.
+   * picks its parts by name, `swap` replaces a material's description. Also
+   * gives the `meshes` that stickers can go on.
    */
   async dress(gltf, point, { casts = false, paint = null, size = FAR, keep = () => true, swap = (vmat) => vmat }) {
     const root = SkeletonUtils.clone(gltf.scene);
     const made = new Map();
-    const meshes = [];
-    root.traverse((node) => node.isMesh && meshes.push(node));
-    await Promise.all(meshes.map(async (node) => {
-      const vmat = vmatOf(node) && keep(partOf(node)) && swap(vmatOf(node));
-      if (!vmat) return node.removeFromParent();
+    const all = [];
+    root.traverse((node) => node.isMesh && all.push(node));
+    const meshes = all.filter((node) => vmatOf(node) && keep(nameOf(node)));
+    await Promise.all(all.map(async (node) => {
+      if (!meshes.includes(node) || bridges(node)) return node.removeFromParent();
+      const vmat = swap(vmatOf(node));
       if (!made.has(vmat.Name)) made.set(vmat.Name, this.material(vmat, paint, size, casts));
       node.material = await made.get(vmat.Name);
       node.frustumCulled = false;
       if (casts) node.layers.enable(CASTERS);
       node.onBeforeRender = () => this.game.follow(node.material, point);
     }));
-    return { root, materials: await Promise.all(made.values()) };
+    return { root, meshes, materials: await Promise.all(made.values()) };
   }
 
   /** Someone's body, or only their arms when seen from `inside`. */
@@ -168,14 +176,47 @@ export class Looks {
     return { root: body.root, materials: [...body.materials, ...hands.materials] };
   }
 
-  /** A gun by itself, standing in its model's own place. */
+  /** A gun by itself, standing in its model's own place, with all that is on it. */
   async weapon(gun, point, { casts, size }) {
     const gltf = await load(`weapon-${gun.model}`);
     // Finishes from before CS2 only fit the old shape of a gun. Knives have just one.
-    const shape = gun.paint?.legacy ? "body_legacy" : "body_hd";
     let both = false;
     gltf.scene.traverse(({ name }) => (both ||= name.includes("body_hd")));
-    return this.dress(gltf, point, { casts, size, paint: gun.paint, keep: (part) => !both || part.includes(shape) });
+    const older = Boolean(gun.paint?.legacy);
+    const shape = older || !both ? "body_legacy" : "body_hd";
+    const { root, meshes, materials } = await this.dress(gltf, point, { casts, size, paint: gun.paint, keep: (part) => !both || part.includes(shape) });
+    const { places, points } = this.book?.marks[gun.model] ?? { places: {}, points: {} };
+    const pointOf = (kind) => (older && points[`${kind}_legacy`]) || points[kind];
+    const small = async (name) => {
+      const part = await this.dress(await load(name), point, {});
+      materials.push(...part.materials);
+      return part.root;
+    };
+    const { stickers, statTrak, nameTag, charm } = gun;
+    // Something missing only leaves a gun plainer.
+    await Promise.allSettled([
+      stickers.length && addStickers(this, root, meshes, places[shape], stickers).then((made) => materials.push(...made)),
+      statTrak !== null && pointOf("stattrak") && small(gun.model.startsWith("knife") ? "part-stattrak-knife" : "part-stattrak").then((counter) => {
+        setCount(counter, statTrak);
+        attach(root, counter, pointOf("stattrak"));
+      }),
+      nameTag && pointOf("nametag") && small("part-nametag").then((plate) => {
+        materials.push(addName(this, plate, nameTag));
+        attach(root, plate, pointOf("nametag"));
+      }),
+      charm && small(`charm-${this.book.keychains[charm.kit]}`).then((figure) => {
+        const [x, y, z] = charm.offset;
+        figure.position.set(y, z, x).multiplyScalar(INCH);
+        root.updateMatrixWorld(true);
+        root.getObjectByName("weapon_offset")?.attach(figure);
+      }),
+    ]);
+    root.traverse((node) => {
+      if (!node.isMesh || node.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) return;
+      node.frustumCulled = false;
+      node.onBeforeRender = () => this.game.follow(node.material, point);
+    });
+    return { root, materials };
   }
 
   dispose() {

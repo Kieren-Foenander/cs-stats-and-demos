@@ -11,7 +11,7 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, meshopt, prune, resample, weld } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
-import { readFinishes, readItems, resourceId } from "./items.mjs";
+import { readFinishes, readItems, readMarks, readStickers, resourceId } from "./items.mjs";
 import { addSight, readVisibility } from "./sight.mjs";
 import { backdropName, backdropView, exportWorld, readEntities, readGrade, readLighting, readSky } from "./world.mjs";
 
@@ -97,6 +97,9 @@ const looks = [() => make("looks.json", pak, exportLooks), async () => {
     const name = path.split("/").pop().replace(".vmdl_c", "");
     return build(`${name.startsWith("glove_") ? "" : "agent-"}${name}.glb`, pak, path, { meshes: /person|defusekit|model/ });
   }), 4);
+}, async () => {
+  const names = await list(pak, "weapons/keychains/", "vmdl_c");
+  await inTurn(names.map((path) => () => build(`charm-${path.split("/").pop().replace(".vmdl_c", "")}.glb`, pak, path, { meshes: /./ })), 4);
 }, ...Object.entries(PARTS).map(([name, path]) => () => build(`part-${name}.glb`, pak, `${path}.vmdl_c`, { meshes: /./ }))];
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : await historyMaps();
 const maps = wanted.map((map) => () => {
@@ -190,10 +193,10 @@ async function list(archive, start, ending) {
 
 /** What the numbers in Demos look like, and how the game paints them. */
 async function exportLooks(target, folder) {
-  const print = async (archive, starts, ending) => (await vrf(folder, ["-i", archive, "-f", starts.join(","), ...(ending ? ["-e", ending] : []), "-b", "DATA"])).stdout;
+  const print = async (archive, starts, ending, block = "DATA") => (await vrf(folder, ["-i", archive, "-f", starts.join(","), ...(ending ? ["-e", ending] : []), "-b", block])).stdout;
   const program = (name, stage) => `shaders/vfx/${name}_vulkan_50_${stage}.vcs`;
   await vrf(folder, ["-i", pak, "-o", folder, "-f", "scripts/items/items_game.txt"]);
-  const items = readItems(await readFile(join(folder, "scripts/items/items_game.txt"), "utf8"));
+  const { stickers, ...items } = readItems(await readFile(join(folder, "scripts/items/items_game.txt"), "utf8"));
   const finishes = await readFinishes({
     print: (starts, ending) => print(pak, starts, ending),
     shader: {
@@ -207,9 +210,11 @@ async function exportLooks(target, folder) {
   }
   const guns = Object.fromEntries(Object.entries(GUNS).map(([name, about]) => [modelOf(about, name), name]));
   const { models, ...rest } = items;
+  const marks = readMarks(...await Promise.all(["DATA", "MDAT"].map((block) => print(pak, ["weapons/models/"], "vmdl_c", block))));
   const named = (pick) => Object.fromEntries(Object.entries(models).map(([number, path]) => [number, pick(path)]).filter(([, name]) => name));
   const agents = Object.fromEntries((await list(pak, "agents/models/", "vmdl_c")).filter((path) => !path.includes("/shared/")).map((path) => [resourceId(path.replace(/_c$/, "")), path.split("/").pop().replace(".vmdl_c", "")]));
-  await writeFile(`${target}.part`, JSON.stringify({ agents, guns: named((path) => guns[path]), gloves: named((path) => /glove_\w+$/.exec(path)?.[0]), ...rest, ...finishes }));
+  await writeFile(`${target}.part`, JSON.stringify({ agents, guns: named((path) => guns[path]), gloves: named((path) => /glove_\w+$/.exec(path)?.[0]), marks: Object.fromEntries(Object.entries(guns).map(([path, name]) => [name, marks[path]])), ...rest, ...finishes }));
+  await writeFile(join(output, "stickers.json"), JSON.stringify(readStickers(await print(pak, ["stickers/"], "vmat_c"), stickers)));
   await rename(`${target}.part`, target);
   return (await stat(target)).size;
 }

@@ -271,6 +271,7 @@ impl Item {
             "paint": self.paint,
             "statTrak": self.stat_trak,
             "stickers": self.stickers,
+            "charm": self.charm,
             "nameTag": self.name_tag,
             "firstOwner": text(self.first_owner),
             "from": self.from,

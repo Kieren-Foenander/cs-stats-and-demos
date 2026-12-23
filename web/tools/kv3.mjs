@@ -43,9 +43,11 @@ export const data = (text) => parse(text, text.indexOf(DATA) + DATA.length);
 
 /** The data of every file in one print, by path. */
 export function* files(text) {
+  for (const [path, print] of prints(text)) if (print.includes(DATA)) yield [path, data(print)];
+}
+
+/** What was printed of every file, by path. */
+export function* prints(text) {
   const starts = [...text.matchAll(FILE)];
-  for (const [index, start] of starts.entries()) {
-    const at = text.indexOf(DATA, start.index);
-    if (at >= 0 && at < (starts[index + 1]?.index ?? Infinity)) yield [start[1].trim(), parse(text, at + DATA.length)];
-  }
+  for (const [index, { 1: path, index: from }] of starts.entries()) yield [path.trim(), text.slice(from, starts[index + 1]?.index)];
 }

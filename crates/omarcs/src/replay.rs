@@ -78,10 +78,21 @@ pub struct Paint {
 #[serde(rename_all = "camelCase")]
 pub struct Sticker {
     pub slot: u32,
+    /// Which of the model's places for stickers its offset counts from.
+    pub place: u32,
     pub kit: u32,
     pub wear: f32,
     pub offset: [f32; 2],
     pub rotation: f32,
+}
+
+/// A little figure hanging from a gun.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Charm {
+    pub kit: u32,
+    pub seed: u32,
+    pub offset: [f32; 3],
 }
 
 /// How a player looks and plays, as the demo last knew it.
@@ -125,8 +136,10 @@ pub struct Item {
     pub definition: u32,
     pub name: &'static str,
     pub paint: Option<Paint>,
-    pub stat_trak: bool,
+    /// Kills on its counter, when it has one.
+    pub stat_trak: Option<u32>,
     pub stickers: Vec<Sticker>,
+    pub charm: Option<Charm>,
     pub name_tag: String,
     pub first_owner: Option<PlayerId>,
     pub holder: Track<Option<PlayerId>>,
@@ -526,8 +539,9 @@ fn item(life: &Life, entities: &Entities) -> Item {
         definition,
         name: definition_name(definition),
         paint: entities::paint(&attributes),
-        stat_trak: attributes.contains_key(&80),
+        stat_trak: attributes.get(&80).copied(),
         stickers: entities::stickers(&attributes),
+        charm: entities::charm(&attributes),
         name_tag: match life.last("m_szCustomName") {
             Some(parser::second_pass::variants::Variant::String(name)) => name.clone(),
             _ => String::new(),

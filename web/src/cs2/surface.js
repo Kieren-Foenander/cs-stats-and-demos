@@ -3,6 +3,7 @@
 // the MIT licensed renderer of ValveResourceFormat.
 import * as THREE from "three";
 import { LAYER_BLENDING, LAYER_HELPERS } from "./layers.glsl.js";
+import { STICKER } from "./sticker.glsl.js";
 
 /** The game's inches (z up) from the scene's metres (y up). */
 export const INCH = 0.0254;
@@ -846,6 +847,25 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
       defines.ADDED = 1;
       blending = THREE.CustomBlending;
     }
+  } else if (shader === "csgo_weapon_sticker") {
+    fragment = STICKER;
+    const own = (name, otherwise) => number(`${name}Sticker0`, otherwise);
+    const map = (name) => source.textures[`g_t${name}Sticker0`];
+    bind("tColor", source.textures.g_tSticker0, { color: true });
+    bind("tNormal", map("NormalRoughness"), { fallback: shared.flat });
+    bind("tScratches", source.textures.g_tStickerScratches);
+    bind("tEffect", map("SfxMask"));
+    bind("tSpectrum", map("HoloSpectrum"), { color: true });
+    bind("tGlitter", map("GlitterNormal"), { fallback: shared.flat });
+    values("uKind", new THREE.Vector4(own("g_bAutomaticPBRColorFitting", 1), own("g_bMetallic", 0), own("g_bLegacyTintMultiply", 0), own("g_bPaperBacking", 0)));
+    values("uEffects", new THREE.Vector4(own("g_bHolographic", 0), own("g_bGlitter", 0), own("g_bFoilUsingGlitterMask", 0), own("g_bSelfIllum", 0)));
+    values("uStickerTint", new THREE.Vector4(...vector("g_vColorTintSticker0", [1, 1, 1]).slice(0, 3).map(toLinear), own("g_flTintSaturate", 1)));
+    values("uBoosts", new THREE.Vector4(own("g_flColorBoost", 1), own("g_flSfxColorBoost", 1), own("g_flGlitterScale", 1), own("g_bClampSpectrumV", 1) ? 0 : 1));
+    values("uWear", new THREE.Vector4(number("g_flSticker0Wear", 0), ...vector("g_vWearBiasSticker0", [1, 1]).slice(0, 2), own("g_fWearScratches", 1)));
+    turns[0].fromArray(source.turn);
+    moves[0].fromArray(source.move);
+    blending = THREE.NormalBlending;
+    decal = true;
   } else {
     const { textures: maps } = source;
     const average = new THREE.Vector3(0.5, 0.5, 0.5);

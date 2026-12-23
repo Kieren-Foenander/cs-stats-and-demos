@@ -1,7 +1,7 @@
 // What every item looks like, from CS2's item list: which model a weapon number
 // or glove means, and the recipe and materials behind each finish. Only text;
 // the browser reads the pictures from CS2 itself.
-import { files } from "./kv3.mjs";
+import { files, parse, prints } from "./kv3.mjs";
 import { compose, variantOf } from "../src/cs2/composite.js";
 import { Shader } from "./shader.mjs";
 
@@ -19,7 +19,7 @@ export function readItems(text) {
       recipes: [path, `weapons/paints/legacy/${name}.vcompmat`, `gloves/paints/${name}.vcompmat`].map((option) => option?.toLowerCase()), legacy: use_legacy_model === "1" || undefined,
     }),
     stickers: each(stickers, ({ sticker_material: name }) => name && `stickers/${name}.vmat`),
-    keychains: each(keychains, ({ pedestal_display_model: path }) => path?.replace(/\.vmdl$/, "")),
+    keychains: each(keychains, ({ pedestal_display_model: path }) => /(\w+)\.vmdl$/.exec(path)?.[1]),
   };
 }
 
@@ -100,6 +100,40 @@ export function readMaterial(data) {
   const attributes = {};
   for (const list of ["m_intAttributes", "m_floatAttributes", "m_stringAttributes"]) for (const { m_name, m_value, m_nValue, m_flValue } of data[list] ?? []) attributes[m_name] ??= m_value ?? m_nValue ?? m_flValue;
   return { shader: data.m_shaderName.replace(".vfx", ""), params, attributes };
+}
+
+/**
+ * Where a gun's stickers and small parts go, by its path. Stickers lie on the
+ * second texture coordinates: across, down, how many fit in one, turns.
+ */
+export function readMarks(models, meshes) {
+  const marks = {};
+  for (const [path, print] of prints(models)) {
+    const [, notes] = print.split('m_keyValueText = """');
+    const { StickerMarkup: places = [] } = notes?.trim() ? parse(notes) : {};
+    const mark = (marks[path.replace(/\.vmdl$/, "")] = { places: {}, points: {} });
+    for (const { Index, Mesh, Offset, Scale, Rotation } of places) (mark.places[Mesh] ??= {})[Index] = [...Offset, Scale, Rotation];
+  }
+  for (const [path, print] of prints(meshes)) {
+    const { points } = marks[path.replace(/\.vmdl$/, "")];
+    for (const block of print.split('--- Data for block "MDAT" ---').slice(1)) {
+      for (const { value } of parse(block).m_attachments ?? []) {
+        if (/^(stattrak|nametag)/.test(value.m_name)) points[value.m_name] = { bone: value.m_influenceNames[0], at: value.m_vInfluenceOffsets[0], turn: value.m_vInfluenceRotations[0] };
+      }
+    }
+  }
+  return marks;
+}
+
+/** Every sticker's material, and what most of them have in common. */
+export function readStickers(text, kits) {
+  const all = Object.fromEntries([...files(text)].map(([path, data]) => [path, readMaterial(data).params]));
+  const wanted = Object.entries(kits).filter(([, path]) => all[path]).map(([kit, path]) => [kit, Object.entries(all[path]).filter(([name]) => /Sticker0|Scratches/.test(name)).map(([name, value]) => [name, JSON.stringify(value)])]);
+  const counts = {};
+  for (const [name, value] of wanted.flatMap(([, params]) => params)) (counts[name] ??= new Map()).set(value, (counts[name].get(value) ?? 0) + 1);
+  const usual = Object.fromEntries(Object.entries(counts).map(([name, values]) => [name, [...values].sort(([, a], [, b]) => b - a)[0][0]]));
+  const read = (params) => Object.fromEntries(params.map(([name, value]) => [name, JSON.parse(value)]));
+  return { usual: read(Object.entries(usual)), kits: Object.fromEntries(wanted.map(([kit, params]) => [kit, read(params.filter(([name, value]) => usual[name] !== value))])) };
 }
 
 function readRecipe(data) {

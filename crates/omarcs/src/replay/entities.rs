@@ -7,7 +7,7 @@ use csgoproto::maps::WEAPINDICIES;
 use parser::second_pass::replay::{CREATED, DELETED, LENGTH, ReplayLog, field_name};
 use parser::second_pass::variants::Variant;
 
-use super::{Paint, Sticker, Track};
+use super::{Charm, Paint, Sticker, Track};
 use crate::match_facts::PlayerId;
 
 /// The handle that refers to no entity.
@@ -366,18 +366,20 @@ pub fn paint(attributes: &BTreeMap<u32, u32>) -> Option<Paint> {
     })
 }
 
-/// Stickers have four attributes a slot from 113, and their place from 278.
+/// Stickers have four attributes a slot from 113, their offset from 278 and
+/// their place from 290.
 pub fn stickers(attributes: &BTreeMap<u32, u32>) -> Vec<Sticker> {
     let value = |number: u32| {
         attributes
             .get(&number)
             .map_or(0.0, |bits| f32::from_bits(*bits))
     };
-    (0..5)
+    (0..6)
         .filter_map(|slot| {
             let kit = *attributes.get(&(113 + slot * 4))?;
             (kit != 0).then(|| Sticker {
                 slot,
+                place: attributes.get(&(290 + slot)).copied().unwrap_or(slot),
                 kit,
                 wear: value(114 + slot * 4),
                 offset: [value(278 + slot * 2), value(279 + slot * 2)],
@@ -385,6 +387,21 @@ pub fn stickers(attributes: &BTreeMap<u32, u32>) -> Vec<Sticker> {
             })
         })
         .collect()
+}
+
+/// Attributes from 299 hold a charm, its offset and its pattern.
+pub fn charm(attributes: &BTreeMap<u32, u32>) -> Option<Charm> {
+    let kit = *attributes.get(&299)?;
+    let offset = |number: u32| {
+        attributes
+            .get(&number)
+            .map_or(0.0, |bits| f32::from_bits(*bits))
+    };
+    (kit != 0).then(|| Charm {
+        kit,
+        seed: attributes.get(&306).copied().unwrap_or(0),
+        offset: [300, 301, 302].map(offset),
+    })
 }
 
 pub fn definition_name(definition: u32) -> &'static str {
