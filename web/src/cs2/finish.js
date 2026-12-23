@@ -6,7 +6,7 @@ import { Textures } from "./textures.js";
 
 const QUAD = new THREE.BufferGeometry();
 QUAD.setIndex([0, 1, 2, 2, 1, 3]);
-for (const name of ["vPositionSs", "vTexCoord"]) QUAD.setAttribute(name, new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2));
+for (const name of ["vPositionSs", "vTexCoord", "vTextureCoords"]) QUAD.setAttribute(name, new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2));
 QUAD.setAttribute("vColor", new THREE.BufferAttribute(new Float32Array(16).fill(1), 4));
 
 /** Which of the textures it paints are colors; the others hold plain values. */

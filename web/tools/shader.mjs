@@ -183,6 +183,7 @@ function read(text, stage) {
   // Numbers that go between the two programs, by their place.
   for (const [, , way, type, name] of text.matchAll(/layout\(location = (\d+)\) (in|out) (\w+) (\w+);/g)) varyings.push([way, type, name]);
   for (const [, type, name] of text.matchAll(/^static (\w+) ((?:in|out)put_\d+);/gm)) varyings.push([name.startsWith("in") ? "in" : "out", TYPES[type] ?? type, name]);
+  for (const [, type, name] of (/struct VS_INPUT\s*\{([^}]*)\}/.exec(text)?.[1] ?? "").matchAll(/(\w+) (\w+) :/g)) varyings.push(["in", TYPES[type] ?? type, name]);
   // Left without a value by the compiler, because nothing reads it.
   const loose = [...text.slice(0, main).matchAll(/^(?:static )?(\w+) (_\d+);/gm)].map(([, type, name]) => `${TYPES[type] ?? type} ${name} = ${TYPES[type] ?? type}(0.0);`);
   const lists = [...text.slice(0, main).matchAll(/^(?:static )?const (\w+) (\w+\[\d+\]) = (?:\{|\w+\[\]\()(.*)[})];/gm)].map(([, type, name, list]) => `const ${type} ${name} = ${type}[](${list});\n`);
