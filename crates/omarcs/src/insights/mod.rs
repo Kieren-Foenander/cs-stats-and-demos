@@ -8,7 +8,7 @@ pub mod odds;
 pub mod rounds;
 pub mod sight;
 pub mod utility;
-mod view;
+pub mod view;
 
 use serde::{Deserialize, Serialize};
 
@@ -95,7 +95,6 @@ pub struct Kill {
     /// When they could first see each other, and the killer's first bullet.
     pub sight: Option<i32>,
     pub fire: i32,
-    pub reasons: Vec<Reason>,
     pub traded: Option<Trade>,
     /// How far the Match Report's player was from a teammate who died.
     pub witness: Option<f32>,
@@ -206,6 +205,10 @@ fn kills(sight: &Sight, seats: &Seats, owner: PlayerId) -> Vec<Kill> {
         .enumerate()
         .filter_map(|(index, fact)| {
             let round = &facts.rounds[round_index_for_tick(&facts.rounds, fact.tick)?];
+            // A player who leaves during the freeze time is reported as dying.
+            if round.freeze_end_tick.is_some_and(|live| fact.tick < live) {
+                return None;
+            }
             let later = &facts_in_order[index + 1..];
             let mut kill = kill(sight, seats, owner, round, fact, later)?;
             if kill.killer.is_some() && opened != Some(kill.round) {
@@ -237,8 +240,8 @@ fn kill(
             fire: tick,
             death: tick,
         });
-    let me = fights::fighter(sight, seats.of(victim)?, victim, killer, at);
-    let foe = killer.and_then(|killer| {
+    let mut me = fights::fighter(sight, seats.of(victim)?, victim, killer, at);
+    let mut foe = killer.and_then(|killer| {
         Some(fights::fighter(
             sight,
             seats.of(killer)?,
@@ -247,20 +250,32 @@ fn kill(
             at,
         ))
     });
-    let reasons = match (&foe, utility::damage_kind(&fact.weapon)) {
-        (_, Some(GrenadeKind::Molotov)) if foe.is_some() => vec![Reason::Fire],
+    let apart = foe
+        .as_ref()
+        .map_or(0.0, |foe| sight::distance(foe.at, me.at).round());
+    me.signs = match (&mut foe, utility::damage_kind(&fact.weapon)) {
+        (Some(_), Some(GrenadeKind::Molotov)) => vec![Reason::Fire],
         (Some(_), Some(_)) => vec![Reason::Grenade],
-        (Some(foe), None) => fights::reasons(
-            &me,
-            foe,
-            Context {
-                through_smoke: fact.through_smoke,
-                through_wall: fact.through_wall,
-                second_try: fights::second_try(sight, fact, at),
+        (Some(foe), None) => {
+            let context = |me: Option<PlayerId>, foe: Option<PlayerId>| Context {
+                hidden: false,
+                second_try: me
+                    .zip(foe)
+                    .is_some_and(|(me, foe)| fights::second_try(sight, me, foe, at)),
                 sight: at.sight,
                 fire: at.fire,
-            },
-        ),
+                distance: apart,
+            };
+            foe.signs = fights::signs(foe, &me, context(killer, Some(victim)));
+            fights::reasons(fights::signs(
+                &me,
+                foe,
+                Context {
+                    hidden: fact.through_smoke || fact.through_wall,
+                    ..context(Some(victim), killer)
+                },
+            ))
+        }
         (None, _) if fact.weapon == "planted_c4" => vec![Reason::Bomb],
         (None, _) => vec![Reason::OwnGoal],
     };
@@ -292,9 +307,7 @@ fn kill(
         round: round.number,
         tick,
         state: None,
-        distance: foe
-            .as_ref()
-            .map_or(0.0, |foe| sight::distance(foe.at, me.at).round()),
+        distance: apart,
         killer: foe,
         victim: me,
         weapon: fact.weapon.clone(),
@@ -306,7 +319,6 @@ fn kill(
         opening: false,
         sight: at.sight,
         fire: at.fire,
-        reasons,
         traded,
         witness,
         unused: utility::carried(facts, victim, tick - 1),

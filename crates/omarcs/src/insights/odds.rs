@@ -257,4 +257,52 @@ mod tests {
             odds.of(&state, Side::Terrorist).win + odds.of(&state, Side::CounterTerrorist).win;
         assert!((sum - 1.0).abs() < 1e-9);
     }
+
+    /// Learns from every other match and predicts the rest.
+    #[test]
+    #[ignore = "requires a folder of stored insights in OMARCS_INSIGHTS"]
+    fn odds_hold_up_on_matches_they_never_saw() {
+        let folder = std::env::var_os("OMARCS_INSIGHTS").expect("OMARCS_INSIGHTS");
+        let matches = std::fs::read_dir(folder)
+            .expect("folder")
+            .filter_map(|file| {
+                serde_json::from_slice::<MatchInsights>(&std::fs::read(file.ok()?.path()).ok()?)
+                    .ok()
+            })
+            .collect::<Vec<_>>();
+        let part = |odd: usize| {
+            matches
+                .iter()
+                .enumerate()
+                .filter(move |(index, _)| index % 2 == odd)
+                .map(|(_, insights)| insights)
+        };
+        let (mut error, mut coin, mut count) = (0.0, 0.0, 0);
+        let mut buckets = [(0, 0.0, 0.0); 10];
+        for (learn, test) in [(0, 1), (1, 0)] {
+            let odds = Odds::learn(part(learn));
+            for round in part(test).flat_map(|insights| &insights.rounds) {
+                let won = f64::from(u8::from(round.winner == Side::Terrorist));
+                for state in round.states.iter().filter(|state| decided(state).is_none()) {
+                    let chance = odds.of(state, Side::Terrorist).win;
+                    error += (chance - won).powi(2);
+                    coin += 0.25;
+                    count += 1;
+                    let bucket = &mut buckets[((chance * 10.0) as usize).min(9)];
+                    *bucket = (bucket.0 + 1, bucket.1 + chance, bucket.2 + won);
+                }
+            }
+        }
+        println!(
+            "{count} situations, error {:.3}, coin {:.3}",
+            error / f64::from(count),
+            coin / f64::from(count)
+        );
+        for (n, chance, won) in buckets {
+            let n = f64::from(n);
+            println!("said {:.2} was {:.2} ({n})", chance / n, won / n);
+            assert!((chance / n - won / n).abs() < 0.08);
+        }
+        assert!(error < coin * 0.7);
+    }
 }

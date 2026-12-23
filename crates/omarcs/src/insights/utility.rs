@@ -200,7 +200,11 @@ fn throw(
 ) -> Option<Throw> {
     let facts = sight.facts;
     let ticks = &facts.ticks;
-    let release = grenade.thrown + RELEASE_OFFSET;
+    // The view on this very tick is the one that aimed: measured over 600
+    // throws, it explains the direction they left in to a hundredth of a
+    // degree, and a tick earlier or later does not. They leave 16 units in
+    // front of eyes 64 units above the feet.
+    let release = grenade.thrown;
     let row = sight.row(player, release)?;
     let tracks = facts.replay.players.get(&player)?;
     let flying = |tick: i32| tracks.airborne.at(tick) == Some(&true);
@@ -236,11 +240,7 @@ fn throw(
         place: tracks.place.at(release).cloned().unwrap_or_default(),
         angles: [ticks.pitch(row), ticks.yaw(row)].map(|angle| (angle * 100.0).round() / 100.0),
         stance,
-        click: click(
-            ticks.pitch(row),
-            player_velocity(sight, player, release),
-            grenade,
-        ),
+        click: click(grenade.velocity, player_velocity(sight, player, release)),
         popped: grenade.popped,
         land: grenade.position,
         land_place: places.near(grenade.position).to_owned(),
@@ -250,11 +250,7 @@ fn throw(
     })
 }
 
-/// The projectile appears in the demo on the tick it is let go, one tick
-/// after the view that aimed it.
-pub const RELEASE_OFFSET: i32 = -1;
-
-pub fn player_velocity(sight: &Sight, player: PlayerId, tick: i32) -> [f32; 3] {
+fn player_velocity(sight: &Sight, player: PlayerId, tick: i32) -> [f32; 3] {
     let (Some(from), Some(to)) = (sight.origin(player, tick - 1), sight.origin(player, tick))
     else {
         return [0.0; 3];
@@ -262,15 +258,14 @@ pub fn player_velocity(sight: &Sight, player: PlayerId, tick: i32) -> [f32; 3] {
     [0, 1, 2].map(|axis| (to[axis] - from[axis]) * SECOND as f32)
 }
 
-/// The game throws at full speed with the left button, about a third of it
-/// with the right, and in between with both. The thrower's own movement is
-/// added on top, 1.25 times over.
-fn click(_pitch: f32, running: [f32; 3], grenade: &Grenade) -> Click {
-    let own = [0, 1, 2].map(|axis| grenade.velocity[axis] - 1.25 * running[axis]);
-    let speed = own.iter().map(|value| value * value).sum::<f32>().sqrt();
-    match speed {
+/// The game throws at 675 units a second with the left button, 200 with the
+/// right and 450 with both. The thrower's own movement is added on top, 1.25
+/// times over.
+fn click(velocity: [f32; 3], running: [f32; 3]) -> Click {
+    let own = [0, 1, 2].map(|axis| velocity[axis] - 1.25 * running[axis]);
+    match own.iter().map(|value| value * value).sum::<f32>().sqrt() {
         speed if speed > 560.0 => Click::Left,
-        speed if speed > 330.0 => Click::Both,
+        speed if speed > 325.0 => Click::Both,
         _ => Click::Right,
     }
 }
@@ -302,4 +297,26 @@ fn blinded(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buttons_are_told_apart_while_running() {
+        assert_eq!(click([675.0, 0.0, 0.0], [0.0; 3]), Click::Left);
+        assert_eq!(click([0.0, 200.0, 0.0], [0.0; 3]), Click::Right);
+        assert_eq!(click([0.0, 450.0, 0.0], [0.0; 3]), Click::Both);
+        // Running forward with a rifle out of the way adds about 300.
+        assert_eq!(click([505.0, 0.0, 0.0], [244.0, 0.0, 0.0]), Click::Right);
+    }
+
+    #[test]
+    fn every_grenade_in_hand_has_a_kind() {
+        assert_eq!(kind_of("Incendiary Grenade"), Some(GrenadeKind::Incendiary));
+        assert_eq!(kind_of("AK-47"), None);
+        assert_eq!(damage_kind("inferno"), Some(GrenadeKind::Molotov));
+        assert_eq!(damage_kind("ak47"), None);
+    }
 }

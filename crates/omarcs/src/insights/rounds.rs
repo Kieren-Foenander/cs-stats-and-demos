@@ -1,7 +1,7 @@
 //! A round as a list of situations: who was alive, was the bomb down, how good
 //! was the gear. Also who bought what, and what each player did.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -329,10 +329,13 @@ fn players(
                     .iter()
                     .filter(|kill| kill.assister == Some(seat) && kill.killer.is_some())
                     .count(),
+                // One kill can avenge two teammates.
                 trades: kills
                     .iter()
-                    .filter(|kill| kill.traded.is_some_and(|trade| trade.by == seat))
-                    .count(),
+                    .filter_map(|kill| kill.traded.filter(|trade| trade.by == seat))
+                    .map(|trade| trade.tick)
+                    .collect::<BTreeSet<_>>()
+                    .len(),
                 died: death.is_some(),
                 money: money_at(live + SECOND).unwrap_or(0),
                 equipment: tracks

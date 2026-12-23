@@ -45,7 +45,9 @@ pub struct Fighter {
     pub off_at_fire: Option<f32>,
     pub shots: usize,
     pub hits: usize,
-    /// Shots fired faster than the gun is steady at. Rifles and snipers only.
+    /// Whether their gun needs them to stand still, and how many of their
+    /// shots left while they were too fast for it.
+    pub steady_gun: bool,
     pub moving_shots: usize,
     /// Tick of their first bullet at the other.
     pub first_shot: Option<i32>,
@@ -58,6 +60,8 @@ pub struct Fighter {
     /// Living teammates, and how far the nearest one was.
     pub mates: usize,
     pub nearest_mate: Option<f32>,
+    /// What was against them, most telling first.
+    pub signs: Vec<Reason>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -68,7 +72,9 @@ pub enum BlindBy {
     Themselves,
 }
 
-/// Why a player lost a fight, the plainest explanation first.
+/// Something that makes a fight harder to win, the plainest explanation first.
+/// Winners can have been up against these too, which is how to tell whether
+/// one matters.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Reason {
@@ -79,7 +85,7 @@ pub enum Reason {
     Fire,
     Flashed,
     HandsFull,
-    /// The enemy was off their screen when the first bullet came.
+    /// The enemy was off their screen, coming from the side or behind.
     Unseen,
     /// Shot through a smoke or a wall.
     Hidden,
@@ -95,7 +101,20 @@ pub enum Reason {
     /// Fired first and still lost.
     Missed,
     Outaimed,
+    /// No teammate near enough to trade. Never the reason a fight was lost,
+    /// but why losing it cost so much.
+    Alone,
 }
+
+/// From this far away teammates seldom trade: in the owner's Demos 10% of
+/// deaths were traded beyond it and 30% within it.
+const TRADE_REACH: f32 = 800.0;
+/// Closer than this, shooting on the move wins about as often as stopping
+/// first. Further away it does not.
+const STOP_FIRST: f32 = 700.0;
+/// Crosshairs further than this from where the enemy appeared won a third of
+/// the fights, ones within 3 degrees won almost two thirds.
+const WELL_AIMED_DEGREES: f32 = 15.0;
 
 /// The ticks that matter in the fight behind a kill.
 #[derive(Clone, Copy, Debug)]
@@ -251,6 +270,7 @@ pub fn fighter(
             .filter(|hit| (from..=at.death).contains(&hit.tick))
             .count();
         if let Some(top) = steady_gun_speed(&fighter.weapon) {
+            fighter.steady_gun = true;
             fighter.moving_shots = shots
                 .iter()
                 .filter(|(_, speed)| *speed > top * STEADY)
@@ -378,22 +398,19 @@ fn facing(sight: &Sight, me: PlayerId, side: Side, at: Moments) -> usize {
         .unwrap_or(0)
 }
 
-/// Whether the victim had been hit by the killer shortly before, got out of
+/// Whether a player had been hit by this enemy shortly before, got out of
 /// sight, and then met them again.
-pub fn second_try(sight: &Sight, kill: &KillFact, at: Moments) -> bool {
+pub fn second_try(sight: &Sight, me: PlayerId, foe: PlayerId, at: Moments) -> bool {
     let Some(opened) = at.sight else { return false };
-    let (Some(killer), Some(victim)) = (kill.attacker, kill.victim) else {
-        return false;
-    };
     let hit = sight.facts.damages.iter().rev().find(|damage| {
-        damage.attacker == Some(killer)
-            && damage.victim == Some(victim)
+        damage.attacker == Some(foe)
+            && damage.victim == Some(me)
             && (opened - 6 * SECOND..opened).contains(&damage.tick)
             && super::utility::damage_kind(&damage.weapon).is_none()
     });
     hit.is_some_and(|hit| {
         (hit.tick..opened)
-            .filter(|tick| !sight.clear(victim, killer, *tick))
+            .filter(|tick| !sight.clear(me, foe, *tick))
             .count() as i32
             >= SECOND / 2
     })
@@ -402,62 +419,211 @@ pub fn second_try(sight: &Sight, kill: &KillFact, at: Moments) -> bool {
 /// What the rules below look at besides the two fighters.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Context {
-    pub through_smoke: bool,
-    pub through_wall: bool,
+    /// Shot through a smoke or a wall.
+    pub hidden: bool,
     pub second_try: bool,
     pub sight: Option<i32>,
     pub fire: i32,
+    pub distance: f32,
 }
 
-/// Every reason that applies, most telling first. The first one is shown as
-/// the reason; it is what would have had to change before the others mattered.
-pub fn reasons(me: &Fighter, foe: &Fighter, context: Context) -> Vec<Reason> {
-    let mut reasons = Vec::new();
-    let mut add = |applies: bool, reason: Reason| {
-        if applies {
-            reasons.push(reason);
-        }
-    };
-    // The last part of a flash is only a haze.
-    add(me.blind >= 1.0, Reason::Flashed);
-    add(me.hands.is_some(), Reason::HandsFull);
-    add(
-        context.through_smoke || context.through_wall,
-        Reason::Hidden,
-    );
-    add(
-        me.off_at_fire.is_some_and(|off| off > ON_SCREEN_DEGREES),
-        Reason::Unseen,
-    );
-    add(context.second_try, Reason::SecondTry);
-    add(me.health <= 40, Reason::Hurt);
-    add(
-        PISTOLS.contains(&me.weapon.as_str()) && LONG_GUNS.contains(&foe.weapon.as_str()),
-        Reason::Outgunned,
-    );
-    add(me.facing >= 2, Reason::Outnumbered);
+/// Everything that was against a player, most telling first. For someone who
+/// died, the first one is shown as the reason: it is what would have had to
+/// change before the others mattered.
+pub fn signs(me: &Fighter, foe: &Fighter, context: Context) -> Vec<Reason> {
     // Only a surprise when the bullets came right after the corner.
     let surprised = context
         .sight
         .is_some_and(|sight| context.fire - sight <= SECOND);
-    add(
-        surprised && me.speed >= 120.0 && foe.speed <= 40.0,
-        Reason::WalkedIn,
-    );
-    add(
-        me.shots >= 2 && me.moving_shots * 2 >= me.shots,
-        Reason::Moving,
-    );
-    add(
-        surprised && me.off_at_sight.is_some_and(|off| off > 15.0),
-        Reason::CrosshairOff,
-    );
-    add(
-        me.first_shot.is_some_and(|shot| shot < context.fire),
-        Reason::Missed,
-    );
-    if reasons.is_empty() {
-        reasons.push(Reason::Outaimed);
+    let shot_first = me
+        .first_shot
+        .is_some_and(|mine| foe.first_shot.is_none_or(|theirs| mine < theirs));
+    [
+        // The last part of a flash is only a haze.
+        (me.blind >= 1.0, Reason::Flashed),
+        (me.hands.is_some(), Reason::HandsFull),
+        (context.hidden, Reason::Hidden),
+        (
+            me.off_at_fire.is_some_and(|off| off > ON_SCREEN_DEGREES)
+                || surprised && me.off_at_sight.is_some_and(|off| off > ON_SCREEN_DEGREES),
+            Reason::Unseen,
+        ),
+        (context.second_try, Reason::SecondTry),
+        (me.health <= 40, Reason::Hurt),
+        (
+            PISTOLS.contains(&me.weapon.as_str()) && LONG_GUNS.contains(&foe.weapon.as_str()),
+            Reason::Outgunned,
+        ),
+        (me.facing >= 2, Reason::Outnumbered),
+        (
+            surprised && me.speed >= 120.0 && foe.speed <= 40.0,
+            Reason::WalkedIn,
+        ),
+        (
+            context.distance >= STOP_FIRST
+                && me.moving_shots > 0
+                && me.moving_shots * 2 >= me.shots,
+            Reason::Moving,
+        ),
+        (
+            surprised
+                && me
+                    .off_at_sight
+                    .is_some_and(|off| (WELL_AIMED_DEGREES..=ON_SCREEN_DEGREES).contains(&off)),
+            Reason::CrosshairOff,
+        ),
+        (shot_first, Reason::Missed),
+        (
+            me.nearest_mate.is_some_and(|mate| mate >= TRADE_REACH),
+            Reason::Alone,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(applies, reason)| applies.then_some(reason))
+    .collect()
+}
+
+/// The signs of someone who died, who always gets a reason.
+pub fn reasons(mut signs: Vec<Reason>) -> Vec<Reason> {
+    if signs.iter().all(|sign| *sign == Reason::Alone) {
+        signs.insert(0, Reason::Outaimed);
     }
-    reasons
+    signs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fair fight: rifle against rifle, looking at each other.
+    fn fair() -> (Fighter, Fighter, Context) {
+        let fighter = Fighter {
+            weapon: "AK-47".into(),
+            health: 100,
+            off_at_sight: Some(4.0),
+            off_at_fire: Some(2.0),
+            facing: 1,
+            mates: 2,
+            nearest_mate: Some(300.0),
+            ..Default::default()
+        };
+        let foe = Fighter {
+            first_shot: Some(120),
+            ..fighter.clone()
+        };
+        let context = Context {
+            sight: Some(100),
+            fire: 120,
+            distance: 900.0,
+            ..Default::default()
+        };
+        (fighter, foe, context)
+    }
+
+    /// The reason for a death after changing one thing about a fair fight.
+    fn reason(change: impl Fn(&mut Fighter, &mut Fighter, &mut Context)) -> Reason {
+        let (mut me, mut foe, mut context) = fair();
+        change(&mut me, &mut foe, &mut context);
+        reasons(signs(&me, &foe, context))[0]
+    }
+
+    #[test]
+    fn a_fair_fight_is_simply_lost() {
+        assert_eq!(reason(|_, _, _| {}), Reason::Outaimed);
+    }
+
+    #[test]
+    fn each_disadvantage_is_named() {
+        assert_eq!(reason(|me, _, _| me.blind = 1.4), Reason::Flashed);
+        assert_eq!(
+            reason(|me, _, _| me.hands = Some(Hands::Reloading)),
+            Reason::HandsFull
+        );
+        assert_eq!(reason(|_, _, fight| fight.hidden = true), Reason::Hidden);
+        assert_eq!(
+            reason(|me, _, _| me.off_at_fire = Some(120.0)),
+            Reason::Unseen
+        );
+        assert_eq!(reason(|me, _, _| me.health = 31), Reason::Hurt);
+        assert_eq!(
+            reason(|me, _, _| me.weapon = "Glock-18".into()),
+            Reason::Outgunned
+        );
+        assert_eq!(reason(|me, _, _| me.facing = 2), Reason::Outnumbered);
+        assert_eq!(
+            reason(|me, _, _| (me.shots, me.moving_shots) = (4, 2)),
+            Reason::Moving
+        );
+        assert_eq!(
+            reason(|me, _, _| me.off_at_sight = Some(30.0)),
+            Reason::CrosshairOff
+        );
+        assert_eq!(reason(|me, _, _| me.first_shot = Some(110)), Reason::Missed);
+    }
+
+    #[test]
+    fn running_into_someone_needs_them_to_wait() {
+        assert_eq!(reason(|me, _, _| me.speed = 215.0), Reason::WalkedIn);
+        assert_eq!(
+            reason(|me, foe, _| (me.speed, foe.speed) = (215.0, 215.0)),
+            Reason::Outaimed
+        );
+    }
+
+    #[test]
+    fn shooting_on_the_move_is_fine_up_close() {
+        assert_eq!(
+            reason(|me, _, fight| {
+                (me.shots, me.moving_shots) = (4, 4);
+                fight.distance = 300.0;
+            }),
+            Reason::Outaimed
+        );
+    }
+
+    #[test]
+    fn a_long_stare_is_no_surprise() {
+        assert_eq!(
+            reason(|me, _, fight| {
+                me.off_at_sight = Some(30.0);
+                fight.sight = Some(-200);
+            }),
+            Reason::Outaimed
+        );
+    }
+
+    #[test]
+    fn pistols_against_pistols_are_fair() {
+        assert_eq!(
+            reason(|me, foe, _| {
+                me.weapon = "USP-S".into();
+                foe.weapon = "Glock-18".into();
+            }),
+            Reason::Outaimed
+        );
+    }
+
+    #[test]
+    fn blindness_outranks_what_follows_from_it() {
+        let (mut me, foe, context) = fair();
+        me.blind = 2.0;
+        me.off_at_fire = Some(90.0);
+        me.health = 20;
+        assert_eq!(
+            signs(&me, &foe, context),
+            [Reason::Flashed, Reason::Unseen, Reason::Hurt]
+        );
+    }
+
+    #[test]
+    fn being_alone_never_explains_the_fight() {
+        let (mut me, foe, context) = fair();
+        me.nearest_mate = Some(1500.0);
+        assert_eq!(
+            reasons(signs(&me, &foe, context)),
+            [Reason::Outaimed, Reason::Alone]
+        );
+        me.nearest_mate = None;
+        assert_eq!(reasons(signs(&me, &foe, context)), [Reason::Outaimed]);
+    }
 }

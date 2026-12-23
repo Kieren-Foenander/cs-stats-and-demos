@@ -1,9 +1,10 @@
 //! Local website: match history, duels and the data behind the 3D viewer.
 //!
 //! Listens on loopback only. Requests must name a loopback host, so another
-//! website cannot reach it by rebinding its own DNS name. The only thing it
-//! writes is the 3D models, exported the first time a map is opened. Textures
-//! are read from the local CS2 install as they are asked for.
+//! website cannot reach it by rebinding its own DNS name. It writes only
+//! the 3D models, exported the first time a map is opened, and the insights
+//! it draws from each Demo. Textures are read from the local CS2 install as
+//! they are asked for.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -21,6 +22,9 @@ use serde_json::{Value, json};
 use crate::duels::{self, Timeline};
 use crate::game_files::{self, Archive};
 use crate::geometry::{self, Mesh};
+use crate::insights::library::Library;
+use crate::insights::odds::Odds;
+use crate::insights::view;
 use crate::match_facts::{MatchFacts, PlayerId};
 use crate::storage::Store;
 use crate::{autofetch, config, metrics, parser_adapter};
@@ -44,6 +48,7 @@ struct Site {
     /// Exports share the player and gun models, so they run one at a time.
     exporting: Mutex<()>,
     archives: Mutex<HashMap<PathBuf, (SystemTime, Arc<Archive>)>>,
+    insights: Arc<Library>,
 }
 
 enum Export {
@@ -110,6 +115,7 @@ pub fn run(options: Options) -> Result<u8> {
         exports: Mutex::default(),
         exporting: Mutex::default(),
         archives: Mutex::default(),
+        insights: Library::open(),
     });
     for stream in listener.incoming().flatten() {
         let site = Arc::clone(&site);
@@ -180,6 +186,9 @@ impl Site {
                 json_reply(loaded.facts.replay.overview(&loaded.facts, loaded.player))
             }),
             ["api", "matches", id, "replay", round] => self.replay_round(id, round),
+            ["api", "insights"] => Ok(json_reply(self.insights())),
+            ["api", "insights", "progress"] => Ok(json_reply(json!(self.insights.progress()))),
+            ["api", "insights", id] => self.match_insights(id).map(json_reply),
             ["api", "settings"] => Ok(json_reply(game_look())),
             ["api", "scene", map] => self.scene(map).map(json_reply),
             ["api", "texture", map, largest, name @ ..] => {
@@ -267,6 +276,25 @@ impl Site {
             "rounds": facts.rounds,
             "duels": duels,
         }))
+    }
+
+    /// What every match says about the player, as far as it is known yet.
+    fn insights(&self) -> Value {
+        let matches = self.insights.all();
+        let odds = Odds::learn(matches.values().map(Arc::as_ref));
+        let mut all = view::all(&matches, &odds);
+        all["progress"] = json!(self.insights.progress());
+        all
+    }
+
+    fn match_insights(&self, id: &str) -> Result<Value> {
+        let matches = self.insights.all();
+        if let Some(insights) = matches.get(id) {
+            let odds = Odds::learn(matches.values().map(Arc::as_ref));
+            return Ok(view::one(insights, &odds));
+        }
+        let progress = self.insights.progress();
+        Ok(json!({ "missing": progress.missing.get(id), "progress": progress }))
     }
 
     fn replay_round(&self, id: &str, round: &str) -> Result<Reply> {
