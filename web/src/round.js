@@ -44,6 +44,12 @@ export async function loadRound(id, match, number) {
 
 export const loadMatch = (id) => api(`matches/${id}/replay`);
 
+/** What a Stage needs to show people as they looked in a round. */
+export async function loadLooks(id, number) {
+  const [{ players }, { items, players: tracks }] = await Promise.all([loadMatch(id), api(`matches/${id}/replay/${number}`)]);
+  return { looks: players.map(({ look }) => look), held: (player, tick) => items[valueAt(tracks[players[player].steamId]?.held, tick)] };
+}
+
 export class Round {
   constructor(match, about, detail, ticks) {
     Object.assign(this, { match, about, detail, ticks, number: about.number });

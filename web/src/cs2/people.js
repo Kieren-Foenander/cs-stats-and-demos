@@ -46,7 +46,7 @@ class Puppet {
     slot.group.visible = false;
     slot.ready = Promise.all([this.looks.weapon(gun, this.point, this), load(`hold-${gun.model}`)]).then(([{ root, materials }, hold]) => {
       // Dropped again while it was loading.
-      if (this.held.get(gun) !== slot) return materials.forEach((material) => material.dispose());
+      if (this.held.get(gun) !== slot) return this.looks.free(materials);
       const name = `gun${++guns}`;
       root.updateMatrixWorld(true);
       const grip = root.getObjectByName("weapon");
@@ -95,12 +95,13 @@ class Puppet {
       this.held.delete(gun);
       this.drop(slot);
     }
-    return Promise.allSettled([this.ready, ...guns.map((gun) => this.pick(gun))]);
+    // A gun that is missing only leaves hands empty.
+    return Promise.all([this.ready, Promise.allSettled(guns.map((gun) => this.pick(gun)))]);
   }
 
   drop({ group, clips, materials = [] }) {
     group.removeFromParent();
-    for (const material of materials) material.dispose();
+    this.looks.free(materials);
     for (const name of Object.values(clips)) {
       this.actions.get(name)?.stop();
       this.actions.delete(name);
@@ -133,7 +134,7 @@ class Puppet {
       this.carry([]);
       this.root.removeFromParent();
       this.mixer.stopAllAction();
-      for (const material of this.materials) material.dispose();
+      this.looks.free(this.materials);
     }, () => {});
   }
 }

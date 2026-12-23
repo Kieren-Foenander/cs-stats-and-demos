@@ -1,7 +1,8 @@
 // The 3D stage both viewers share: the map, the people on it and the camera.
 // Everything follows from a Demo tick, so any moment looks the same every time.
 import * as THREE from "three";
-import { Actor, Hands, gunModel, loadPlayers } from "./cs2/people.js";
+import { CLOSE, Looks, gunModel } from "./cs2/looks.js";
+import { Actor, Hands } from "./cs2/people.js";
 import { GameScene, SHADE } from "./cs2/scene.js";
 import { add } from "./body.js";
 
@@ -74,13 +75,14 @@ function borrow(map) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.info.autoReset = true;
   const game = new GameScene(renderer, map);
-  kept = { map, renderer, game, progress: null };
+  kept = { map, renderer, game, looks: new Looks(game), progress: null };
   kept.loading = game.load((share) => kept?.progress?.(share));
   return kept;
 }
 function release() {
   if (!kept) return;
   clearTimeout(kept.idle);
+  kept.looks.dispose();
   kept.game.dispose();
   kept.renderer.dispose();
   kept.renderer.forceContextLoss();
@@ -89,11 +91,13 @@ function release() {
 
 /**
  * `guns` are model names by the weapon numbers in `ticks`. `watched` lists
- * whose guns have to be there from the start, by place in `ticks`.
+ * out of whose eyes to look first, by place in `ticks`. `looks` says what each
+ * player wears and `held` finds the item a player holds at a tick; without them
+ * everyone has the default ones.
  */
 export class Stage {
-  constructor(element, { map, ticks, weapons, viewmodel, watched, progress }) {
-    Object.assign(this, { element, ticks, viewmodel, watched });
+  constructor(element, { map, ticks, weapons, viewmodel, watched, looks = [], held = () => null, progress }) {
+    Object.assign(this, { element, ticks, viewmodel, watched, looks, held });
     this.guns = weapons.map(gunModel);
     this.zoom = { fov: FOV, turn: null };
     this.tick = ticks.from;
@@ -132,29 +136,40 @@ export class Stage {
   }
 
   async addPeople() {
-    const gltfs = await loadPlayers();
+    const { looks: wardrobe } = this.world;
+    await wardrobe.open();
     if (!this.running) return;
-    const gun = (state) => this.gunOf(state);
-    for (let player = 0; player < this.ticks.players; player++) this.actors.push(new Actor(this.game, this.scene, gltfs, player, gun));
-    this.hands = new Hands(this.game, gltfs, this.viewmodel);
+    const gunOf = (state, player, tick) => this.gunOf(state, player, tick);
+    for (let player = 0; player < this.ticks.players; player++) this.actors.push(new Actor(wardrobe, this.scene, player, { gunOf, look: this.looks[player] }));
+    this.hands = new Hands(wardrobe, this.viewmodel);
     this.resize();
-    await Promise.all([...this.actors, this.hands].map(({ ready }) => ready));
-    // Other guns load a moment after they appear, and a missing one only leaves hands empty.
-    await Promise.allSettled(this.watched.flatMap((player) => [...this.hands.sides, ...this.actors[player].sides].flatMap((side) => this.gunsOf(player).map((name) => side.pick(name)))));
+    await this.prepare();
   }
 
-  /** Every gun someone holds in the loaded ticks. */
+  /** Gets everything people wear and hold in the loaded ticks. */
+  prepare() {
+    return Promise.all(this.actors.flatMap((actor) => {
+      const { player } = actor;
+      const carried = this.gunsOf(player);
+      return Object.entries(carried).map(([side, guns]) => {
+        const arms = this.watched.includes(player) && this.hands.arms(player, Number(side), this.looks[player], CLOSE).carry(guns);
+        return Promise.all([actor.body(Number(side)).carry(guns), arms]);
+      });
+    }));
+  }
+
+  /** Every gun someone holds in the loaded ticks, by the side they are on. */
   gunsOf(player) {
-    const held = new Set();
-    for (let tick = this.ticks.from; tick < this.ticks.from + this.ticks.count; tick++) held.add(this.gunOf(this.ticks.row(player, tick)));
-    held.delete(null);
-    return [...held];
+    const sides = {};
+    for (let tick = this.ticks.from; tick < this.ticks.from + this.ticks.count; tick++) {
+      const state = this.ticks.row(player, tick);
+      if (state) (sides[state.side] ??= new Set()).add(this.gunOf(state, player, tick));
+    }
+    return Object.fromEntries(Object.entries(sides).map(([side, guns]) => [side, [...guns].filter(Boolean)]));
   }
 
-  gunOf(state) {
-    if (!state) return null;
-    const gun = this.guns[state.weapon] ?? null;
-    return gun === "knife_ct" && state.side === 2 ? "knife_t" : gun;
+  gunOf(state, player, tick) {
+    return this.world.looks.gun(this.guns[state.weapon], this.held(player, tick), state.side);
   }
 
   /** Someone at a tick. The dead stay where they fell, `fallen` ticks ago. */
@@ -202,7 +217,8 @@ export class Stage {
     if (!this.hands || player === null) return null;
     const state = this.ticks.at(player, this.tick);
     if (!state?.health) return null;
-    const shown = this.hands.update(state, this.gunOf(state), { fired, drawn: this.drawnSince(player, state.weapon) }, this.camera);
+    const arms = this.hands.arms(player, state.side, this.looks[player]);
+    const shown = this.hands.update(arms, this.gunOf(state, player, this.tick), { fired, drawn: this.drawnSince(player, state.weapon) }, this.camera);
     return shown ? this.hands : null;
   }
 

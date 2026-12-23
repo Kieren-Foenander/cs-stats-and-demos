@@ -15,7 +15,10 @@ const vertical = (fov) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(radian
 
 export class ReplayStage extends Stage {
   constructor(element, { round, player, ...stage }) {
-    super(element, { ...stage, ticks: round.ticks, watched: [player] });
+    super(element, {
+      ...stage, ticks: round.ticks, watched: [player], looks: round.match.players.map(({ look }) => look),
+      held: (seat, tick) => this.round.items.get(this.round.track(seat, "held", tick)),
+    });
     this.round = round;
     /** Whose replay this is, and whose eyes were asked for. */
     this.chosen = player;
@@ -30,6 +33,7 @@ export class ReplayStage extends Stage {
     this.ticks = round.ticks;
     this.tick = round.from;
     this.dress();
+    if (this.hands) this.prepare();
   }
 
   /** Puts what belongs to this round into the scene. */

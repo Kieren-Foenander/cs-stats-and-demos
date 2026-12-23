@@ -24,7 +24,8 @@ export class Finishes {
 
   /**
    * The material of a painted item, in place of the plain one it came with.
-   * Materials that take no paint, such as lenses, come back as they are.
+   * Materials that take no paint, such as lenses, come back as they are. Give
+   * others back with `release` when nothing shows them any more.
    */
   async paint(source, { recipe, seed, wear }, size) {
     const attributes = this.book.targets[source.name];
@@ -33,9 +34,20 @@ export class Finishes {
     if (!this.painted.has(key)) {
       const work = this.make(source, attributes, recipe, { seed, wear }, size).finally(() => this.tidy());
       work.catch(() => this.painted.delete(key));
-      this.painted.set(key, work);
+      this.painted.set(key, { work, users: 0 });
     }
-    return this.painted.get(key);
+    const entry = this.painted.get(key);
+    entry.users++;
+    return { ...(await entry.work), key };
+  }
+
+  release(key) {
+    const entry = this.painted.get(key);
+    if (!entry || --entry.users) return;
+    this.painted.delete(key);
+    entry.work.then(({ textures }) => {
+      for (const texture of Object.values(textures)) texture.userData?.target?.dispose();
+    }, () => {});
   }
 
   /** The patterns and masks that go into a finish are only needed to paint it. */
@@ -111,12 +123,10 @@ export class Finishes {
   }
 
   dispose() {
-    for (const work of this.painted.values()) {
-      work.then(({ textures }) => {
-        for (const texture of Object.values(textures)) texture.userData?.target?.dispose();
-      }, () => {});
+    for (const [key, entry] of this.painted) {
+      entry.users = 1;
+      this.release(key);
     }
-    this.painted.clear();
     for (const { quad } of this.programs.values()) quad.material.dispose();
   }
 }

@@ -102,10 +102,20 @@ export class Looks {
       name: vmat.Name, shader: vmat.ShaderName.replace(".vfx", ""),
       params: { ...vmat.IntParams, ...vmat.FloatParams, ...vmat.VectorParams }, textures: vmat.TextureParams ?? {},
     };
-    const material = this.game.modelMaterial(paint ? await this.finishes.paint(plain, paint, size) : plain, { textures: this.textures });
+    const source = paint ? await this.finishes.paint(plain, paint, size) : plain;
+    const material = this.game.modelMaterial(source, { textures: this.textures });
+    material.userData.finish = source.key;
     if (!casts) material.uniforms.uCastOn = { value: 0 };
     await material.userData.ready;
     return material;
+  }
+
+  /** Lets go of materials nothing shows any more. */
+  free(materials) {
+    for (const material of materials) {
+      material.dispose();
+      if (material.userData.finish) this.finishes.release(material.userData.finish);
+    }
   }
 
   /**
