@@ -252,6 +252,24 @@ export class Smokes {
     this.quad.render(renderer);
   }
 
+  /** About how much light gets from one place to another, for what is not in the picture smokes are drawn over. */
+  through(from, to) {
+    if (!this.active) return 1;
+    const way = to.map((value, axis) => value - from[axis]), far = Math.hypot(...way), steps = Math.ceil(far / 12);
+    let thick = 0;
+    for (const { mesh, material, shape, position } of this.clouds) {
+      if (!mesh.visible || between(position, from, to) > REACH * CELL * 1.5) continue;
+      const { uAge, uStrength } = material.uniforms, front = 1.25 * (1 - Math.exp(-uAge.value * 3.2)) + 0.05;
+      for (let step = 0; step < steps; step++) {
+        const [x, y, z] = way.map((value, axis) => Math.floor((from[axis] + (value * (step + 0.5)) / steps - position[axis]) / CELL + SIDE / 2));
+        if (Math.min(x, y, z) < 0 || Math.max(x, y, z) >= SIDE) continue;
+        const cell = 2 * (x + SIDE * (y + SIDE * z)), [full, late] = [shape.image.data[cell] / 255, shape.image.data[cell + 1] / 255];
+        if (late < front) thick += Math.min(1, Math.max(0, full - 0.46) * 4) * uStrength.value * (far / steps);
+      }
+    }
+    return Math.exp(-0.11 * thick);
+  }
+
   clear() {
     for (const { mesh, material, shape } of this.clouds) {
       mesh.removeFromParent();

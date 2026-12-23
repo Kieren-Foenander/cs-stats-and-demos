@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { add } from "./body.js";
 import { gunModel } from "./cs2/looks.js";
 import { Props } from "./cs2/props.js";
+import { RoundEffects } from "./effects.js";
 import { SHADE } from "./cs2/scene.js";
 import { FOV, Stage, eyeOf, place, radians } from "./stage.js";
 import { SECOND } from "./round.js";
@@ -42,6 +43,7 @@ export class ReplayStage extends Stage {
   fillAir() {
     this.air = this.round.smokes();
     this.game.smokes?.set(this.air.smokes);
+    if (this.game.cards) (this.effects ??= new RoundEffects(this.game)).set(this.round);
   }
 
   /** Also everyone's own arms, for when they are looked through, and what lies about in this round. */
@@ -162,6 +164,7 @@ export class ReplayStage extends Stage {
     if (this.air) this.game.smokes?.update(this.tick, this.air);
     const scoped = viewpoint !== null && this.fovOf(viewpoint) < 50;
     const hands = viewpoint === null || scoped ? null : this.drawHands(viewpoint, this.round.fired(viewpoint, this.tick));
+    this.effects?.update(this.tick, { camera: this.camera, viewpoint, actors: this.actors, hands });
     this.game.render(this.scene, this.camera, hands, centre);
   }
 
@@ -169,6 +172,7 @@ export class ReplayStage extends Stage {
     super.dispose();
     this.game.smokes?.clear();
     this.props?.clear();
+    this.effects?.dispose();
     this.fly.dispose();
   }
 }

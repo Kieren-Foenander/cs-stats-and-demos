@@ -11,6 +11,7 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, meshopt, prune, resample, weld } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
+import { exportEffects } from "./effects.mjs";
 import { readFinishes, readItems, readMarks, readStickers, resourceId } from "./items.mjs";
 import { addSight, readVisibility } from "./sight.mjs";
 import { backdropName, backdropView, exportWorld, readEntities, readGrade, readLighting, readSky } from "./world.mjs";
@@ -57,7 +58,7 @@ const PARTS = {
   stattrak: "weapons/models/shared/stattrak/stattrak_module", "stattrak-knife": "weapons/models/shared/stattrak/stattrak_module_knife",
   nametag: "weapons/models/shared/nametag/nametag_module",
 };
-const modelOf = ([kind], name) => `weapons/models/${kind.includes("/") ? kind : `${name}/weapon_${kind}_${name}`}`;
+const gunModel = (name, kind) => `weapons/models/${kind.includes("/") ? kind : `${name}/weapon_${kind}_${name}`}.vmdl`;
 /** Only the T side's animations include the bomb. */
 const holder = (name) => (name === "c4" ? PLAYERS.t : PLAYERS.ct);
 const STANCES = ["idle", "idle_crouch"];
@@ -81,8 +82,9 @@ const people = Object.entries(PLAYERS).map(([side, model]) => () =>
     clips: ["rifle", "pistol", "knife"].flatMap((kind) => [...STANCES, ...STEPS].map((step) => `anims/world/${kind}/_default_${kind}/${step}_${kind}`)),
   }));
 people.push(() => build("fall.glb", pak, "animation/anims/world/shared/death_chest_a.vnmclip_c", { meshes: null, clips: ["anims/world/shared/death_chest_a"] }));
+people.push(() => make("effects.json", pak, (target, folder) => exportEffects(target, folder, pak, Object.fromEntries(Object.entries(GUNS).map(([name, [kind]]) => [name, gunModel(name, kind)])), vrf)));
 const guns = Object.entries(GUNS).flatMap(([name, [kind, folder, ending = folder.split("_").pop(), outside = folder, outsideEnding = ending]]) => [
-  () => build(`weapon-${name}.glb`, pak, `${modelOf([kind], name)}.vmdl_c`, { meshes: /body/ }),
+  () => build(`weapon-${name}.glb`, pak, `${gunModel(name, kind)}_c`, { meshes: /body/ }),
   // How the arms hold it in first person, and how that differs from its kind in third.
   () => build(`hold-${name}.glb`, pak, `agents/models/${holder(name)}/${holder(name)}.vmdl_c`, {
     meshes: null,
@@ -208,7 +210,7 @@ async function exportLooks(target, folder) {
     paint.recipe = paint.recipes.find((path) => finishes.recipes[path]);
     delete paint.recipes;
   }
-  const guns = Object.fromEntries(Object.entries(GUNS).map(([name, about]) => [modelOf(about, name), name]));
+  const guns = Object.fromEntries(Object.entries(GUNS).map(([name, [kind]]) => [gunModel(name, kind).replace(".vmdl", ""), name]));
   const { models, ...rest } = items;
   const marks = readMarks(...await Promise.all(["DATA", "MDAT"].map((block) => print(pak, ["weapons/models/"], "vmdl_c", block))));
   const named = (pick) => Object.fromEntries(Object.entries(models).map(([number, path]) => [number, pick(path)]).filter(([, name]) => name));

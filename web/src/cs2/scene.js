@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { INCH, surfaceMaterial, toLinear } from "./surface.js";
 import { Smokes } from "./smoke.js";
+import { loadCards } from "./effects/render.js";
 import { Textures } from "./textures.js";
 import { surroundings } from "./volumes.js";
 
@@ -296,6 +297,7 @@ export class GameScene extends Place {
   async load(progress) {
     await super.load(progress);
     this.smokes = new Smokes(this);
+    this.cards = await loadCards(this).catch((problem) => void console.warn(problem.message));
     await this.smokes.ready.catch((problem) => console.warn(problem.message));
   }
 
@@ -370,7 +372,7 @@ export class GameScene extends Place {
     // Eyes adjust while walking, not when jumping to another place or player.
     this.finish.settled = this.stood.distanceTo(camera.position) < 1.5;
     this.stood.copy(camera.position);
-    this.finish.render([{ scene: this.behind, camera: this.lookBehind(camera) }, { scene, camera }], this.smokes, overlay);
+    this.finish.render([{ scene: this.behind, camera: this.lookBehind(camera) }, { scene, camera }], this.smokes, overlay, this.cards);
   }
 
   dispose() {
@@ -378,6 +380,7 @@ export class GameScene extends Place {
     this.distance?.dispose();
     this.shadow.dispose();
     this.smokes?.dispose();
+    this.cards?.dispose();
     this.finish.dispose();
   }
 }
@@ -513,16 +516,17 @@ class Finish {
     const table = new THREE.Data3DTexture(new Uint8Array([0, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 255, 255, 255, 0, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255]), 2, 2, 2);
     this.material = new THREE.ShaderMaterial({
       depthTest: false, depthWrite: false, toneMapped: false,
-      uniforms: { tScene: { value: this.target.texture }, tTable: { value: smooth(table) }, uTable: { value: new THREE.Vector2(0.5, 0.25) }, uCurve: { value: DEFAULT_CURVE }, tExposure: { value: null } },
+      uniforms: { tScene: { value: this.target.texture }, tTable: { value: smooth(table) }, uTable: { value: new THREE.Vector2(0.5, 0.25) }, uCurve: { value: DEFAULT_CURVE }, tExposure: { value: null }, tGlow: { value: null }, uGlow: { value: 0 } },
       vertexShader: COVER,
-      fragmentShader: `uniform sampler2D tScene, tExposure; uniform highp sampler3D tTable; uniform vec2 uTable; uniform float uCurve[8]; varying vec2 vUv;
+      fragmentShader: `uniform sampler2D tScene, tExposure, tGlow; uniform float uGlow; uniform highp sampler3D tTable; uniform vec2 uTable; uniform float uCurve[8]; varying vec2 vUv;
         vec3 curve(vec3 c) {
           float A = uCurve[1], B = uCurve[2], C = uCurve[3], D = uCurve[4], E = uCurve[5], F = uCurve[6];
           return (c * (A * c + C * B) + D * E) / (c * (A * c + B) + D * F) - E / F;
         }
         void main() {
           float white = exp2(uCurve[7]);
-          vec3 c = max(texture2D(tScene, vUv).rgb, vec3(0.0)) * texelFetch(tExposure, ivec2(0), 0).r * exp2(uCurve[0]) * 2.8;
+          vec3 c = max(texture2D(tScene, vUv).rgb, vec3(0.0)) * texelFetch(tExposure, ivec2(0), 0).r * exp2(uCurve[0]);
+          c = (c + textureLod(tGlow, vUv, 0.0).rgb * uGlow) * 2.8;
           c = curve(min(c, vec3(white))) / curve(vec3(white));
           c = clamp(mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 0.0, 1.0);
           c = textureLod(tTable, c * uTable.x + uTable.y, 0.0).rgb;
@@ -561,15 +565,23 @@ class Finish {
     this.renderer.autoClear = true;
   }
 
-  /** Smokes go over the views, and under whatever is held in front of the eye. */
-  render(views, smokes, overlay) {
+  /** Smokes go over the views and the particles in them, and under whatever is held in front of the eye. */
+  render(views, smokes, overlay, cards) {
+    const { renderer, target } = this, over = (draw) => {
+      renderer.autoClear = false;
+      draw();
+      renderer.autoClear = true;
+    };
     this.draw(views);
-    if (smokes?.active) {
-      this.renderer.autoClear = false;
-      smokes.render(this.renderer, views.at(-1).camera, this.target);
-      this.renderer.autoClear = true;
+    if (cards) over(() => cards.render(renderer, "world", views.at(-1).camera, target));
+    if (smokes?.active) over(() => smokes.render(renderer, views.at(-1).camera, target));
+    if (overlay) {
+      this.draw([overlay], false);
+      if (cards) over(() => cards.render(renderer, "held", overlay.camera, target));
     }
-    if (overlay) this.draw([overlay], false);
+    const glow = cards?.bloom.render(renderer) ?? null;
+    this.material.uniforms.tGlow.value = glow;
+    this.material.uniforms.uGlow.value = Number(Boolean(glow));
     this.material.uniforms.tExposure.value = this.exposure.update(this.target.texture, this.settled);
     this.quad.render(this.renderer);
   }

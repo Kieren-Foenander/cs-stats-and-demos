@@ -47,7 +47,7 @@ class Puppet {
     slot.ready = Promise.all([this.looks.weapon(gun, this.point, this), load(`hold-${gun.model}`)]).then(([{ root, materials }, hold]) => {
       // Dropped again while it was loading.
       if (this.held.get(gun) !== slot) return this.looks.free(materials);
-      const name = `gun${++guns}`;
+      const name = (slot.name = `gun${++guns}`);
       root.updateMatrixWorld(true);
       const grip = root.getObjectByName("weapon");
       if (grip) root.matrix.copy(grip.matrixWorld).invert();
@@ -108,6 +108,15 @@ class Puppet {
       this.mixer.uncacheClip(this.clips.get(name));
       this.clips.delete(name);
     }
+  }
+
+  /** Where the end of the barrel of a gun in hand is, along its bone; `at` is in game units. Null without that gun. */
+  muzzle(model, { bone, at }) {
+    const [gun, slot] = [...this.held].find(([, { group }]) => group.visible) ?? [];
+    const node = this.root?.parent && gun?.model === model && slot.group.getObjectByName(`${slot.name}-${bone}`);
+    if (!node) return null;
+    node.updateWorldMatrix(true, false);
+    return new THREE.Matrix4().makeTranslation(new THREE.Vector3(...at).multiplyScalar(INCH)).premultiply(node.matrixWorld);
   }
 
   /** `pose` lists [clip, weight, time in it]; `added` goes on top. */

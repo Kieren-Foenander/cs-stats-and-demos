@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::{Item, PlayerTracks, Replay};
+use super::{GrenadeKind, Item, PlayerTracks, Replay};
 use crate::ballistics;
 use crate::duels::Timeline;
 use crate::geometry::Mesh;
 use crate::match_facts::{MatchFacts, PlayerId, RoundFact, Side};
 
 const LONGEST_SHOT: f32 = 8192.0;
+/// How far below an explosion the ground may be to be marked.
+const GROUND: f32 = 128.0;
 const BEHIND_STEP: usize = 8;
 /// Where that camera wants to be: back from the head, and to its right.
 const BEHIND: [f64; 2] = [105.0, 20.0];
@@ -152,7 +154,15 @@ impl Replay {
                 .map(|(index, item)| (index.to_string(), item.json(from, to)))
                 .collect::<serde_json::Map<_, _>>(),
             // Leftovers of the round before are cleared away as this one starts.
-            "grenades": self.grenades.iter().filter(|grenade| inside(grenade.thrown)).collect::<Vec<_>>(),
+            "grenades": self.grenades.iter().filter(|grenade| inside(grenade.thrown)).map(|grenade| {
+                let mut told = json!(grenade);
+                // What an explosion leaves its mark on.
+                let ground = mesh.and_then(|mesh| mesh.closest_surface(grenade.position, [0.0, 0.0, -1.0], GROUND));
+                if let (GrenadeKind::He, Some((distance, normal))) = (grenade.kind, ground) {
+                    told["ground"] = json!([grenade.position[2] - distance, normal]);
+                }
+                told
+            }).collect::<Vec<_>>(),
             "fires": self.fires.iter().filter(|fire| inside(fire.from)).collect::<Vec<_>>(),
             "bombs": self.bombs.iter().filter(|bomb| inside(bomb.from)).collect::<Vec<_>>(),
             "purchases": self.purchases.iter().filter(|bought| inside(bought.tick)).collect::<Vec<_>>(),
@@ -172,14 +182,17 @@ impl Replay {
             "shots": facts.bullets.iter().filter(|bullet| inside(bullet.tick)).map(|bullet| {
                 let way = ballistics::bullet_direction(bullet)
                     .unwrap_or_else(|| ballistics::aim_direction(bullet));
+                let wall = mesh.and_then(|mesh| mesh.closest_surface(bullet.origin, way.map(|value| value as f32), LONGEST_SHOT));
                 json!([
                     bullet.tick,
                     text(bullet.player),
                     super::rounded(bullet.origin),
                     way.map(|value| (value * 1e5).round() / 1e5),
-                    mesh.and_then(|mesh| mesh.closest_hit(bullet.origin, way.map(|value| value as f32), LONGEST_SHOT)).map(f32::round),
+                    wall.map(|(distance, _)| super::tenths(distance)),
+                    wall.map(|(_, normal)| normal.map(|value| (value * 1e2).round() / 1e2)),
                 ])
             }).collect::<Vec<_>>(),
+            "hits": hits(facts, inside),
             "behind": mesh.map(|mesh| behind(facts, mesh, from, to)),
             "fired": facts.shots.iter().filter(|shot| inside(shot.tick)).map(|shot| json!([
                 shot.tick,
@@ -188,6 +201,34 @@ impl Replay {
             ])).collect::<Vec<_>>(),
         }))
     }
+}
+
+/// Where bullets went into players: tick, shooter, who was hit, the place, the
+/// bullet's direction, the part of the body and the damage.
+fn hits(facts: &MatchFacts, inside: impl Fn(i32) -> bool) -> Vec<Value> {
+    let origins = facts
+        .bullets
+        .iter()
+        .filter_map(|bullet| Some(((bullet.player?, bullet.attack_tick?), bullet.origin)))
+        .collect::<BTreeMap<_, _>>();
+    facts
+        .bullet_hits
+        .iter()
+        .filter(|hit| inside(hit.tick))
+        .filter_map(|hit| {
+            let origin = origins.get(&(hit.attacker?, hit.attack_tick?))?;
+            let at = std::array::from_fn(|axis| origin[axis] + hit.direction[axis] * hit.distance);
+            Some(json!([
+                hit.tick,
+                text(hit.attacker),
+                text(hit.victim),
+                super::rounded(at),
+                hit.direction.map(|value| (value * 1e3).round() / 1e3),
+                hit.hit_group,
+                hit.damage,
+            ]))
+        })
+        .collect()
 }
 
 /// How much room there is for a camera over each player's right shoulder, every

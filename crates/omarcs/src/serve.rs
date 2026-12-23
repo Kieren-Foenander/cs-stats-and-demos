@@ -524,6 +524,7 @@ impl Site {
             ("looks.json".to_owned(), "../pak01_dir.vpk".to_owned()),
             ("player-t.glb".to_owned(), "../pak01_dir.vpk".to_owned()),
             ("player-ct.glb".to_owned(), "../pak01_dir.vpk".to_owned()),
+            ("effects.json".to_owned(), "../pak01_dir.vpk".to_owned()),
             world,
         ]
         .into_iter()
