@@ -74,9 +74,6 @@ export class RoundEffects {
     const { grenades, fires } = round.detail;
     const plans = [...fires.flatMap((fire) => this.burn(fire, grenades)), ...grenades.flatMap((grenade) => this.burst(grenade, fires)), ...this.shoot(round), ...this.bleed(round), ...this.tick(round), ...this.explode(round)];
     this.marks = this.strike(round);
-    // Pictures and shaders of what is coming up arrive before it does, most of the time.
-    this.ready = this.cards.prepare(plans.map(({ name }) => name), this.game.finish.target);
-    for (const { material } of this.marks) this.cards.marks.prepare(material);
     this.plans = plans.filter(({ name }) => this.library.systems[name]).map((plan, index) => ({ seed: (plan.from * 7 + index * 129) & 4095, reach: 300, ...plan })).sort((a, b) => a.from - b.from);
   }
 
