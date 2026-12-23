@@ -48,10 +48,12 @@ export async function loadPlayers() {
   const [fall, ...sides] = await Promise.all([load("fall.glb"), load("player-t.glb"), load("player-ct.glb")]);
   return sides.map((gltf) => ({ scene: gltf.scene, animations: [...gltf.animations, ...fall.animations] }));
 }
+/** A gun or grenade by itself. */
+export const loadBody = (name) => load(`gun-${name}.glb`);
 export const loadGun = (name) => Promise.all([load(`gun-${name}.glb`), load(`hold-${name}.glb`)]);
 
 /** A copy of a model whose materials are lit from where `point` is. */
-function dress(game, gltf, point, waiting, casts) {
+export function dress(game, gltf, point, waiting, casts) {
   const root = SkeletonUtils.clone(gltf.scene);
   const made = new Map();
   const drop = [];

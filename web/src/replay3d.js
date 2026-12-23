@@ -1,6 +1,9 @@
 // The 3D view of a whole round: out of anyone's eyes, behind them, or flying.
 import * as THREE from "three";
 import { add } from "./body.js";
+import { gunModel } from "./cs2/people.js";
+import { Props } from "./cs2/props.js";
+import { SHADE } from "./cs2/scene.js";
 import { FOV, Stage, eyeOf, place, radians } from "./stage.js";
 import { SECOND } from "./round.js";
 
@@ -36,6 +39,11 @@ export class ReplayStage extends Stage {
   dress() {
     this.air = this.round.smokes();
     this.game.smokes?.set(this.air.smokes);
+    this.props ??= new Props(this.game, this.scene, place);
+    this.props.set({
+      grenades: this.round.detail.grenades,
+      items: this.round.loose().map(({ name, ...item }) => ({ ...item, model: gunModel(name) })).filter(({ model }) => model),
+    });
   }
 
   async build(map) {
@@ -129,7 +137,7 @@ export class ReplayStage extends Stage {
   draw(now) {
     const viewpoint = this.viewpoint();
     const watched = this.mode === "free" ? null : this.watching();
-    if (this.mode === "eyes") this.eye(viewpoint, this.fovOf(viewpoint));
+    if (this.mode === "eyes") this.eye(viewpoint, this.fovOf(viewpoint), this.round.dead(viewpoint, this.tick) ? [] : this.round.punch(viewpoint, this.tick));
     else if (this.mode === "behind") this.behind(watched);
     else this.fly.move(now);
     this.camera.updateMatrixWorld();
@@ -137,6 +145,10 @@ export class ReplayStage extends Stage {
     const centre = middle ? place(middle) : this.camera.position;
     this.pose(viewpoint, centre);
     this.drawTags(viewpoint);
+    if (this.props) {
+      this.props.trails = viewpoint === null;
+      this.props.update(this.tick, this.camera, (at) => at.distanceTo(centre) < SHADE);
+    }
     if (this.air) this.game.smokes?.update(this.tick, this.air);
     const scoped = viewpoint !== null && this.fovOf(viewpoint) < 50;
     const hands = viewpoint === null || scoped ? null : this.drawHands(viewpoint, this.round.fired(viewpoint, this.tick));
@@ -146,6 +158,7 @@ export class ReplayStage extends Stage {
   dispose() {
     super.dispose();
     this.game.smokes?.clear();
+    this.props?.clear();
     this.fly.dispose();
   }
 }
