@@ -71,7 +71,6 @@ export async function exportEffects(target, folder, archive, models, vrf) {
         // Silenced guns do without tracers.
         every: /silencer/.test(gun) ? (every[1] ?? every[0]) : every[0],
         tracer: weapon.m_szTracerParticle || null,
-        pellets: weapon.m_nNumBullets ?? 1,
       };
     }
   }
@@ -117,8 +116,8 @@ function startingPoints(system, name) {
 
 /** Where shots leave a gun, from its bone: two places for a pair of guns. */
 function muzzles(text = "") {
-  const found = [...text.matchAll(/key = "(muzzle_flash2?)"[\s\S]*?m_influenceNames =\s*\[\s*"([^"]*)"[\s\S]*?m_vInfluenceRotations =\s*\[\s*\[([^\]]*)\][\s\S]*?m_vInfluenceOffsets =\s*\[\s*\[([^\]]*)\]/g)];
-  const places = new Map(found.map(([, name, bone, turned, at]) => [name, { bone, at: at.split(",").map(Number), turned: turned.split(",").map(Number) }]));
+  const found = [...text.matchAll(/key = "(muzzle_flash2?)"[\s\S]*?m_influenceNames =\s*\[\s*"([^"]*)"[\s\S]*?m_vInfluenceOffsets =\s*\[\s*\[([^\]]*)\]/g)];
+  const places = new Map(found.map(([, name, bone, at]) => [name, { bone, at: at.split(",").map(Number) }]));
   return [...places.values()];
 }
 
@@ -190,7 +189,6 @@ function decal(material) {
   const textures = named(material.m_textureParams, "m_pValue"), numbers = named(material.m_floatAttributes, "m_flValue"), settings = named(material.m_floatParams, "m_flValue");
   return {
     color: textures.g_tColor,
-    mask: textures.g_tMask ?? textures.g_tTranslucency,
     width: numbers.DecalWorldWidth, height: numbers.DecalWorldHeight, varies: numbers.DecalSizeVariance ?? 0, depth: numbers.DecalDepth, offset: numbers.DecalDepthOffset,
     // How far from square to its box a surface may be, in degrees, and over how many it fades.
     ...(settings.g_flCutoffAngle && { steepest: settings.g_flCutoffAngle, softness: settings.g_flCutoffAngleSoftness }),
