@@ -48,12 +48,13 @@ mat4 MatrixColorCorrect2(vec4 change, vec4 average) {
 }
 #define TextureAverageColor(image) textureLod(image, vec2(0.5), 99.0)
 vec4 addressU, addressV;
-vec2 address(vec2 uv) {
-  vec2 mirrored = 1.0 - abs(mod(uv, 2.0) - 1.0), kept = clamp(uv, 0.0, 1.0);
+/* The samplers repeat, so what is kept inside stays half a texel from the edges to not mix with the other side. */
+vec2 address(sampler2D image, vec2 uv) {
+  vec2 edge = 0.5 / vec2(textureSize(image, 0)), mirrored = clamp(1.0 - abs(mod(uv, 2.0) - 1.0), edge, 1.0 - edge), kept = clamp(uv, edge, 1.0 - edge);
   return vec2(addressU.x == 0.0 ? uv.x : addressU.x == 1.0 ? mirrored.x : kept.x, addressV.x == 0.0 ? uv.y : addressV.x == 1.0 ? mirrored.y : kept.y);
 }
-vec4 addressed(sampler2D image, vec2 uv) { return texture(image, address(uv)); }
-vec4 addressedGrad(sampler2D image, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(image, address(uv), dx, dy); }
+vec4 addressed(sampler2D image, vec2 uv) { return texture(image, address(image, uv)); }
+vec4 addressedGrad(sampler2D image, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(image, address(image, uv), dx, dy); }
 vec4 stackedGrad(float layer, sampler2DArray image, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(image, vec3(uv, layer), dx, dy); }
 `;
 
