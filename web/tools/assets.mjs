@@ -13,6 +13,7 @@ import { dedup, meshopt, prune, resample, weld } from "@gltf-transform/functions
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import { exportEffects } from "./effects.mjs";
 import { readFinishes, readItems, readMarks, readStickers, resourceId } from "./items.mjs";
+import { exportSounds } from "./sounds.mjs";
 import { addSight, readVisibility } from "./sight.mjs";
 import { backdropName, backdropView, exportWorld, readEntities, readGrade, readLighting, readSky } from "./world.mjs";
 
@@ -96,6 +97,7 @@ const people = Object.entries(PLAYERS).map(([side, model]) => () =>
   }));
 people.push(() => build("fall.glb", pak, "animation/anims/world/shared/death_chest_a.vnmclip_c", { meshes: null, clips: ["anims/world/shared/death_chest_a"] }));
 people.push(() => make("effects.json", pak, (target, folder) => exportEffects(target, folder, pak, Object.fromEntries(Object.entries(GUNS).map(([name, [kind]]) => [name, gunModel(name, kind)])), vrf)));
+people.push(() => make("sounds.json", pak, (target, folder) => exportSounds(target, folder, pak, Object.fromEntries(Object.entries(GUNS).map(([name, [, folder, ending = folder.split("_").pop()]]) => [name, [folder, ending]])), vrf)));
 const guns = Object.entries(GUNS).flatMap(([name, [kind, folder, ending = folder.split("_").pop(), outside = folder, outsideEnding = ending]]) => [
   () => build(`weapon-${name}.glb`, pak, `${gunModel(name, kind)}_c`, { meshes: /body/ }),
   // How the arms hold it in first person, and how that differs from its kind in third.
