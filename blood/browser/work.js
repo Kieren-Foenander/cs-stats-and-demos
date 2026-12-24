@@ -13,8 +13,6 @@ export class Work {
 
   constructor(program) {
     this.program = program;
-    /** The rows of the parts read so far, by the number of the part. */
-    this.rows = new Map();
   }
 
   /** Gives the bytes of a part of a file to `act`, piece by piece. */
@@ -46,9 +44,6 @@ export class Work {
   }
 
   learn(small) {
-    // There are some left if something went wrong the last time.
-    for (const rows of this.rows.values()) this.program.dropRows(rows);
-    this.rows.clear();
     this.program.learn(small);
   }
 
@@ -56,7 +51,7 @@ export class Work {
     this.program.learnTables(tables);
   }
 
-  /** Reads a part. Gives its lists, or nothing if this is no part. The rows stay here. */
+  /** Reads a part. Gives its lists and its rows, or nothing if this is no part. */
   async read(file, { index, from, to, sure }) {
     const { program } = this;
     const begun = program.begin({ to: to - from, last: file.size - from, first: !index, sure });
@@ -66,19 +61,6 @@ export class Work {
       program.giveUp(begun);
       throw problem;
     }
-    const part = program.end(begun);
-    if (part) this.rows.set(index, part.rows);
-    return part?.lists ?? null;
-  }
-
-  /** Writes the rows of all parts it has read that lie in rounds. */
-  ticks(spans) {
-    const all = [...this.rows].map(([index, rows]) => {
-      const mine = [];
-      for (let i = 0; i < spans.length; i += 4) if (spans[i] === index) mine.push(...spans.subarray(i, i + 4));
-      return [index, this.program.ticks(rows, Uint32Array.from(mine))];
-    });
-    this.rows.clear();
-    return all;
+    return program.end(begun);
   }
 }

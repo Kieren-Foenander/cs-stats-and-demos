@@ -10,10 +10,11 @@ namespace omarcs.browser
 @export("omarcs_shape")
 pub fn shape(part: u64, mut counts: [u32], mut sizes: [u32], mut numbers: [u32]) {
     let s: omarcs.demo.Segment = std.hot.box_take<omarcs.demo.Segment>(part)
-    let all: [(u64, u64); 31] = [
+    let all: [(u64, u64); 32] = [
         (s.names.text.len(), std.mem.size_of<u8>()),
         (s.names.ends.len(), std.mem.size_of<u32>()),
         (s.rows.ticks.len(), std.mem.size_of<i32>()),
+        (s.rows.seen_before.len(), std.mem.size_of<u32>()),
         (s.rows.stretches.len(), std.mem.size_of<omarcs.demo.Stretch>()),
         (s.rows.lanes.len(), std.mem.size_of<omarcs.demo.Lane>()),
         (s.persons.len(), std.mem.size_of<omarcs.demo.Person>()),
@@ -61,6 +62,7 @@ pub fn give(
     mut text: [u8],
     mut ends: [u32],
     mut ticks: [i32],
+    mut seen_before: [u32],
     mut stretches: [omarcs.demo.Stretch],
     mut lanes: [omarcs.demo.Lane],
     mut persons: [omarcs.demo.Person],
@@ -94,6 +96,7 @@ pub fn give(
     let _ = std.slice.copy_from(mut text, s.names.text.view_of())
     let _ = std.slice.copy_from(mut ends, s.names.ends.view_of())
     let _ = std.slice.copy_from(mut ticks, s.rows.ticks.view_of())
+    let _ = std.slice.copy_from(mut seen_before, s.rows.seen_before.view_of())
     let _ = std.slice.copy_from(mut stretches, s.rows.stretches.view_of())
     let _ = std.slice.copy_from(mut lanes, s.rows.lanes.view_of())
     let _ = std.slice.copy_from(mut persons, s.persons.view_of())
@@ -131,6 +134,7 @@ pub fn take(
     text: [u8],
     ends: [u32],
     ticks: [i32],
+    seen_before: [u32],
     stretches: [omarcs.demo.Stretch],
     lanes: [omarcs.demo.Lane],
     persons: [omarcs.demo.Person],
@@ -164,7 +168,8 @@ pub fn take(
         tick_rows: numbers[0].to_u64(), logged: numbers[2] != 0, last_logged: numbers[3].to_i32(),
         names: omarcs.demo.Names { text: text.to_vec(), ends: ends.to_vec() },
         rows: omarcs.demo.Rows {
-            len: numbers[1].to_u64(), ticks: ticks.to_vec(), stretches: stretches.to_vec(), lanes: lanes.to_vec(),
+            len: numbers[1].to_u64(), ticks: ticks.to_vec(), seen_before: seen_before.to_vec(),
+            stretches: stretches.to_vec(), lanes: lanes.to_vec(),
         },
         persons: persons.to_vec(),
         markers: markers.to_vec(),

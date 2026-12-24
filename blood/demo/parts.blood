@@ -180,9 +180,12 @@ pub struct Reader {
 }
 
 /// Starts to read the part between `from` and `to` of a Demo that ends at `last`.
-/// What comes before the first packet is known already.
-pub fn Reader.start(k: Known, from: u64, to: u64, last: u64, first: bool) -> Reader {
+/// What comes before the first packet is known already. `rows` is the room of a
+/// part nobody needs any more, or none.
+pub fn Reader.start(k: Known, move rows: Rows, from: u64, to: u64, last: u64, first: bool) -> Reader {
     let r: Reader = Reader { at: from, from, to, last, first, begun: !first }
+    rows.clear()
+    r.s.rows = move rows
     if first { for t in k.kinds { r.b.kinds.push(t) } }
     r
 }
@@ -220,6 +223,8 @@ pub fn Reader.go(mut r: Reader, k: Known, mut t: Strides, piece: [u8], base: u64
 pub fn Reader.done(move r: Reader) -> Segment {
     let s: Segment = move r.s
     s.end = r.at
+    // So that the end of the last tick is where the next one would start.
+    s.rows.seen_before.push(s.rows.seen_by.len().to_u32())
     s
 }
 
@@ -246,7 +251,7 @@ priv fn read_frame(
 
 /// Reads a part of a Demo that is all there.
 pub fn Segment.read(demo: [u8], k: Known, mut t: Strides, from: u64, to: u64, first: bool) -> Segment fails { Broken } {
-    let r: Reader = Reader.start(k, from, to, demo.len(), first)
+    let r: Reader = Reader.start(k, Rows {}, from, to, demo.len(), first)
     r.go(k, mut t, demo, 0)?
     r.done()
 }

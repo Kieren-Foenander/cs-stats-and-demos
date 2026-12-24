@@ -87,7 +87,13 @@ struct Lanes {
     shots: [u16; 128] = [0; 128]
     spotted: [u16; 128] = [0; 128]
     active: [u32; 128] = [0; 128]
-    weapon: [u16; 128] = [0xffff; 128]
+
+    // Only for those with rows.
+    steam_id: [u64; 128] = [0; 128]
+    side: [u8; 128] = [0; 128]
+    /// Which of `Rows.weapons` they hold, and how many others see them.
+    weapon: [u16; 128] = [0; 128]
+    seen_count: [u8; 128] = [0; 128]
 }
 
 /// Ticks in a row with the same players.
@@ -100,8 +106,6 @@ pub struct Stretch {
     /// Rows a tick, and where their players are in `Rows.lanes`.
     pub count: u32
     pub lane: u32
-    /// Where the sixteen players a spotted mask refers to are in `Rows.seen_by`.
-    pub seen: u32
 }
 
 @repr(C)
@@ -111,13 +115,23 @@ pub struct Lane {
     pub side: u8
 }
 
-/// The players on every tick, each value in an array of its own.
+/// What somebody held, and the first row that says so.
+@repr(C)
+@derive(Copy)
+pub struct Held {
+    /// The number of the item, `NO_WEAPON` for none.
+    pub definition: u32
+    pub row: u32
+}
+
+/// The players on every tick, each value in a column of its own. All but one of
+/// the columns have room for more than `len` rows.
 pub struct Rows {
-    pub ticks: Vec<i32> = []
-    pub stretches: Vec<Stretch> = []
-    pub lanes: Vec<Lane> = []
-    pub seen_by: Vec<u64> = []
     pub len: u64 = 0
+    pub tick: Vec<i32> = []
+    pub player: Vec<u64> = []
+    pub side: Vec<u8> = []
+    pub health: Vec<u8> = []
     pub x: Vec<f32> = []
     pub y: Vec<f32> = []
     pub z: Vec<f32> = []
@@ -125,12 +139,39 @@ pub struct Rows {
     pub yaw: Vec<f32> = []
     pub duck: Vec<f32> = []
     pub velocity: Vec<f32> = []
-    pub health: Vec<u8> = []
     pub shots: Vec<u16> = []
-    /// Item definition of the weapon in hand, `NO_WEAPON` for none.
+    /// Which of `weapons` is in hand.
     pub weapon: Vec<u16> = []
-    /// Which of the first sixteen controllers see the player, one bit each.
-    pub spotted: Vec<u16> = []
+    /// How many others see the player. Who they are is in `seen_by`, one row after the other.
+    pub seen_count: Vec<u8> = []
+    pub seen_by: Vec<u64> = []
+    /// In the order they came up.
+    pub weapons: Vec<Held> = []
+
+    // The same for all rows of a tick.
+    pub ticks: Vec<i32> = []
+    /// How many values of `seen_by` belong to the ticks before.
+    pub seen_before: Vec<u32> = []
+    pub stretches: Vec<Stretch> = []
+    pub lanes: Vec<Lane> = []
+}
+
+/// Forgets all rows, but keeps the room for others.
+pub fn Rows.clear(mut r: Rows) {
+    r.len = 0
+    r.seen_by.clear()
+    r.weapons.clear()
+    r.ticks.clear()
+    r.seen_before.clear()
+    r.stretches.clear()
+    r.lanes.clear()
+}
+
+/// The number a weapon has in the rows, for the one that comes next in `row`.
+priv fn Rows.number_of(mut r: Rows, definition: u16, row: u64) -> u16 {
+    for i in 0..r.weapons.len() { if r.weapons[i].definition == definition.to_u32() { return i.to_u16() } }
+    r.weapons.push(Held { definition: definition.to_u32(), row: row.to_u32() })
+    (r.weapons.len() - 1).to_u16()
 }
 
 /// Rows are written this many at a time, whether needed or not.
@@ -143,6 +184,10 @@ priv fn Rows.room(mut r: Rows, count: u64) {
     if need <= r.x.len() { return }
     let size: u64 = if r.x.len() == 0 { 49152 } else { r.x.len() * 2 }
     if size < need { size = need }
+    grow(mut r.tick, size)
+    grow(mut r.player, size)
+    grow(mut r.side, size)
+    grow(mut r.health, size)
     grow(mut r.x, size)
     grow(mut r.y, size)
     grow(mut r.z, size)
@@ -150,10 +195,9 @@ priv fn Rows.room(mut r: Rows, count: u64) {
     grow(mut r.yaw, size)
     grow(mut r.duck, size)
     grow(mut r.velocity, size)
-    grow(mut r.health, size)
     grow(mut r.shots, size)
     grow(mut r.weapon, size)
-    grow(mut r.spotted, size)
+    grow(mut r.seen_count, size)
 }
 
 priv fn grow<T: std.Copy + std.Default>(mut v: Vec<T>, size: u64) {
@@ -355,6 +399,8 @@ priv fn Segment.arrange(mut s: Segment) fails { Broken } {
             new.velocity[lane] = s.persons[who].velocity
             if keep {
                 s.kept += 1
+                new.steam_id[lane] = p.steam_id
+                new.side[lane] = team.to_u8()
                 s.rows.lanes.push(Lane { steam_id: p.steam_id, side: team.to_u8() })
             }
         }
@@ -371,20 +417,19 @@ priv fn Segment.arrange(mut s: Segment) fails { Broken } {
     for i in 0..new.used { if s.is_body(new.entity[i].to_u64()) { s.slots[new.entity[i].to_u64()].place = i.to_u32() } }
     s.lanes = new
     s.weapons_changed = true
-    let seen: u64 = s.rows.seen_by.len()
+    s.sight_changed = true
     for bit in 0..16u32 {
-        let steam_id: u64 = 0
+        s.watchers[bit.to_u64()] = 0
         for i in 0..count {
             if s.players[i].controller == bit + 1 {
-                steam_id = s.players[i].steam_id
+                s.watchers[bit.to_u64()] = s.players[i].steam_id
                 break
             }
         }
-        s.rows.seen_by.push(steam_id)
     }
     s.rows.stretches.push(Stretch {
         tick: s.rows.ticks.len().to_u32(), row: s.rows.len.to_u32(),
-        count: s.kept.to_u32(), lane: first_lane.to_u32(), seen: seen.to_u32(),
+        count: s.kept.to_u32(), lane: first_lane.to_u32(),
     })
 }
 
@@ -392,12 +437,28 @@ priv fn Segment.arrange(mut s: Segment) fails { Broken } {
 /// the entity the low bits of the handle refer to, whatever it is by then.
 priv fn Segment.look_at_weapons(mut s: Segment) {
     s.weapons_changed = false
-    for i in 0..s.arranged {
-        s.lanes.weapon[i] = if s.lanes.knows[i] & KNOWS_ACTIVE != 0 {
-            s.definitions[(s.lanes.active[i] & 0x7ff).to_u64()]
-        } else {
-            NO_WEAPON
+    for i in 0..s.kept {
+        let definition: u16 = NO_WEAPON
+        if s.lanes.knows[i] & KNOWS_ACTIVE != 0 { definition = s.definitions[(s.lanes.active[i] & 0x7ff).to_u64()] }
+        s.lanes.weapon[i] = s.rows.number_of(definition, s.rows.len + i)
+    }
+}
+
+/// Finds out who sees each player with a row.
+priv fn Segment.look_at_sight(mut s: Segment) {
+    s.sight_changed = false
+    s.sight.clear()
+    for i in 0..s.kept {
+        let mask: u32 = s.lanes.spotted[i].to_u32()
+        let count: u8 = 0
+        while mask != 0 {
+            let by: u64 = s.watchers[mask.trailing_zeros().to_u64() & 15]
+            mask &= mask - 1
+            if by == 0 { continue }
+            s.sight.push(by)
+            count += 1
         }
+        s.lanes.seen_count[i] = count
     }
 }
 
@@ -406,13 +467,19 @@ priv fn Segment.look_at_weapons(mut s: Segment) {
 fn Segment.write_tick(mut s: Segment) fails { Broken } {
     if s.people_changed { s.arrange()? }
     if s.weapons_changed { s.look_at_weapons() }
+    if s.sight_changed { s.look_at_sight() }
     s.tick_rows += s.arranged
     if s.kept > 0 {
         s.rows.room(s.kept)
         s.rows.ticks.push(s.tick)
+        s.rows.seen_before.push(s.rows.seen_by.len().to_u32())
+        s.rows.seen_by.append_copy(s.sight)
         let from: u64 = 0
         while from < s.kept {
             let at: u64 = s.rows.len + from
+            for i in 0..AT_ONCE { s.rows.tick[at + i] = s.tick }
+            put(mut s.rows.player, at, s.lanes.steam_id, from)
+            put(mut s.rows.side, at, s.lanes.side, from)
             put(mut s.rows.x, at, s.lanes.at[0], from)
             put(mut s.rows.y, at, s.lanes.at[1], from)
             put(mut s.rows.z, at, s.lanes.at[2], from)
@@ -422,7 +489,7 @@ fn Segment.write_tick(mut s: Segment) fails { Broken } {
             put(mut s.rows.velocity, at, s.lanes.velocity, from)
             put(mut s.rows.shots, at, s.lanes.shots, from)
             put(mut s.rows.weapon, at, s.lanes.weapon, from)
-            put(mut s.rows.spotted, at, s.lanes.spotted, from)
+            put(mut s.rows.seen_count, at, s.lanes.seen_count, from)
             for i in 0..AT_ONCE {
                 let h: i32 = s.lanes.health[from + i]
                 s.rows.health[at + i] = (if h < 0 { 0 } else if h > 255 { 255 } else { h }).to_u8()

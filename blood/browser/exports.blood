@@ -7,6 +7,25 @@ namespace omarcs.browser
 // What lives longer than a call goes by a number. Zero stands for something that
 // is broken. Places in a Demo have 32 bits, as has all memory here.
 
+/// Tells where a list lies in memory, so that `program.js` can copy it from
+/// there. Blood cannot say that itself, but whoever a list is lent to outside of
+/// it gets to know. This one leads back to the function below.
+extern service Places {
+    fn of_bytes(list: [u8]) -> u32 = "omarcs_place"
+    fn of_shorts(list: [u16]) -> u32 = "omarcs_place"
+    fn of_words(list: [u32]) -> u32 = "omarcs_place"
+    fn of_numbers(list: [i32]) -> u32 = "omarcs_place"
+    fn of_longs(list: [u64]) -> u32 = "omarcs_place"
+    fn of_floats(list: [f32]) -> u32 = "omarcs_place"
+    fn of_held(list: [omarcs.demo.Held]) -> u32 = "omarcs_place"
+}
+
+@export("omarcs_place")
+pub fn place(list: Option<std.ffi.Ptr<u8>>, count: std.ffi.CSize) -> u32 {
+    let _ = count
+    if list is .Some(p) { p.raw().to_u32() } else { 0 }
+}
+
 // Looking for the parts.
 
 /// Starts to look for the parts of a Demo with its first and its last bytes.
@@ -157,13 +176,15 @@ priv struct Begun {
 }
 
 /// Starts to read the part that goes up to `to`, in a Demo that ends at `last`.
-/// Both count from where the part starts.
+/// Both count from where the part starts. `rows` are those of a part before it that
+/// nobody needs any more, or zero: the new ones take their room.
 @export("omarcs_begin")
-pub fn begin(learned: u64, to: u32, last: u32, flags: u32) -> u64 {
+pub fn begin(learned: u64, rows: u64, to: u32, last: u32, flags: u32) -> u64 {
     let first: bool = flags & FIRST != 0
     let from: u64 = if first { omarcs.demo.HEADER_LEN } else { 0 }
+    let room: omarcs.demo.Rows = if rows == 0 { omarcs.demo.Rows {} } else { std.hot.box_into_inner<omarcs.demo.Rows>(rows) }
     let l: Learned = std.hot.box_take<Learned>(learned)
-    let reader: omarcs.demo.Reader = omarcs.demo.Reader.start(l.outline.known, from, to.to_u64(), last.to_u64(), first)
+    let reader: omarcs.demo.Reader = omarcs.demo.Reader.start(l.outline.known, move room, from, to.to_u64(), last.to_u64(), first)
     std.hot.box_put(learned, move l)
     std.hot.box_new(Begun { reader: move reader, to: to.to_u64(), last: last.to_u64(), sure: flags & SURE != 0 })
 }
@@ -197,10 +218,33 @@ pub fn end(begun: u64, mut rows: [u64]) -> u64 {
     let s: omarcs.demo.Segment = reader.done()
     if !sure && (s.odd || (s.end != to && to != last)) { return 0 }
     omarcs.facts.grow_clouds(mut s)
-    let all: omarcs.demo.Rows = move s.rows
-    s.rows = omarcs.demo.Rows { len: all.len, ticks: all.ticks.clone(), stretches: all.stretches.clone(), lanes: all.lanes.clone() }
+    let all: omarcs.demo.Rows = std.mem.replace(mut s.rows, omarcs.demo.Rows {})
+    // To join the parts, nobody has to know the rows themselves.
+    s.rows = omarcs.demo.Rows {
+        len: all.len, ticks: std.mem.replace(mut all.ticks, []), seen_before: std.mem.replace(mut all.seen_before, []),
+        stretches: std.mem.replace(mut all.stretches, []), lanes: std.mem.replace(mut all.lanes, []),
+    }
     rows[0] = std.hot.box_new(move all)
     std.hot.box_new(move s)
+}
+
+/// Says where the columns of the rows lie, and then how many rows there are, how
+/// many values in `seen_by` and how many weapons.
+@export("omarcs_rows")
+pub fn rows(rows: u64, mut out: [u32]) {
+    let r: omarcs.demo.Rows = std.hot.box_take<omarcs.demo.Rows>(rows)
+    let all: [u32; 19] = provide { Places } {
+        [
+            Places.of_numbers(r.tick.view_of()), Places.of_longs(r.player.view_of()), Places.of_bytes(r.side.view_of()),
+            Places.of_bytes(r.health.view_of()), Places.of_floats(r.x.view_of()), Places.of_floats(r.y.view_of()),
+            Places.of_floats(r.z.view_of()), Places.of_floats(r.pitch.view_of()), Places.of_floats(r.yaw.view_of()),
+            Places.of_floats(r.duck.view_of()), Places.of_floats(r.velocity.view_of()), Places.of_shorts(r.shots.view_of()),
+            Places.of_shorts(r.weapon.view_of()), Places.of_bytes(r.seen_count.view_of()), Places.of_longs(r.seen_by.view_of()),
+            Places.of_held(r.weapons.view_of()), r.len.to_u32(), r.seen_by.len().to_u32(), r.weapons.len().to_u32(),
+        ]
+    }
+    let _ = std.slice.copy_from(mut out, all)
+    std.hot.box_put(rows, move r)
 }
 
 /// Forgets a part nobody will ask for.
@@ -213,7 +257,7 @@ pub fn drop_rows(rows: u64) { std.hot.box_drop<omarcs.demo.Rows>(rows) }
 
 // Joining them.
 
-/// The facts, and the weapons the rows name.
+/// The facts, and the names of the weapons in the rows.
 priv struct Joined { facts: omarcs.facts.MatchFacts, weapons: omarcs.demo.Names = omarcs.demo.Names {} }
 
 /// Joins the lists of all parts as far as it takes to know the rounds, and
@@ -238,7 +282,7 @@ pub fn complete(learned: u64, joined: u64) {
     std.hot.box_put(learned, move l)
 }
 
-/// Which ticks of which part lie in which round. Gives how many such spans there
+/// Which rows of which part lie in which round. Gives how many such spans there
 /// are, and as many of them as there is room for.
 @export("omarcs_spans")
 pub fn spans(joined: u64, mut out: [omarcs.facts.Span]) -> u32 {
@@ -249,51 +293,12 @@ pub fn spans(joined: u64, mut out: [omarcs.facts.Span]) -> u32 {
     count
 }
 
-/// Writes the rows of a part that lie in rounds, and forgets the others. Gives how
-/// many there are, how often one player saw another, and how many weapons there are.
-@export("omarcs_ticks")
-pub fn ticks(rows: u64, spans: [omarcs.facts.Span], mut counts: [u32]) -> u64 {
-    let r: omarcs.demo.Rows = std.hot.box_into_inner<omarcs.demo.Rows>(rows)
-    let t: omarcs.facts.TickColumns = omarcs.facts.TickColumns.of(r, spans)
-    counts[0] = t.tick.len().to_u32()
-    counts[1] = t.spotted_by.len().to_u32()
-    counts[2] = t.weapons.len().to_u32()
-    std.hot.box_new(move t)
-}
-
-/// Copies those rows out and forgets them.
-@export("omarcs_ticks_give")
-pub fn ticks_give(
-    ticks: u64, mut tick: [i32], mut round: [u16], mut player: [u64], mut side: [u8], mut health: [u8], mut x: [f32], mut y: [f32],
-    mut z: [f32], mut pitch: [f32], mut yaw: [f32], mut duck: [f32], mut velocity: [f32], mut shots: [u16], mut weapon: [u16],
-    mut spotted_count: [u8], mut spotted_by: [u64], mut weapons: [u32],
-) {
-    let t: omarcs.facts.TickColumns = std.hot.box_into_inner<omarcs.facts.TickColumns>(ticks)
-    let _ = std.slice.copy_from(mut tick, t.tick.view_of())
-    let _ = std.slice.copy_from(mut round, t.round.view_of())
-    let _ = std.slice.copy_from(mut player, t.player.view_of())
-    let _ = std.slice.copy_from(mut side, t.side.view_of())
-    let _ = std.slice.copy_from(mut health, t.health.view_of())
-    let _ = std.slice.copy_from(mut x, t.x.view_of())
-    let _ = std.slice.copy_from(mut y, t.y.view_of())
-    let _ = std.slice.copy_from(mut z, t.z.view_of())
-    let _ = std.slice.copy_from(mut pitch, t.pitch.view_of())
-    let _ = std.slice.copy_from(mut yaw, t.yaw.view_of())
-    let _ = std.slice.copy_from(mut duck, t.duck.view_of())
-    let _ = std.slice.copy_from(mut velocity, t.velocity.view_of())
-    let _ = std.slice.copy_from(mut shots, t.shots.view_of())
-    let _ = std.slice.copy_from(mut weapon, t.weapon.view_of())
-    let _ = std.slice.copy_from(mut spotted_count, t.spotted_count.view_of())
-    let _ = std.slice.copy_from(mut spotted_by, t.spotted_by.view_of())
-    let _ = std.slice.copy_from(mut weapons, t.weapons.view_of())
-}
-
-/// The numbers that the weapons of a part have among those of all parts. To be
-/// asked for one part after the other.
+/// Numbers the weapons in the rows of a part among those of all parts. To be asked
+/// for one part after the other.
 @export("omarcs_weapons")
-pub fn weapons(joined: u64, weapons: [u32], mut numbers: [u16]) {
+pub fn weapons(joined: u64, weapons: [omarcs.demo.Held], mut held: [u16], spans: [omarcs.facts.Span]) {
     let j: Joined = std.hot.box_take<Joined>(joined)
-    omarcs.facts.renumber(mut j.weapons, weapons, mut numbers)
+    omarcs.facts.number_weapons(mut j.weapons, weapons, mut held, spans)
     std.hot.box_put(joined, move j)
 }
 
@@ -318,13 +323,14 @@ pub fn heads(joined: u64, rows: u32, spotted: u32, mut ends: [u32]) -> u64 {
     std.hot.box_new(move c.out)
 }
 
-/// How many bytes there are.
-@export("omarcs_size")
-pub fn size(bytes: u64) -> u32 { std.hot.with_box<Vec<u8>, u32>(bytes) { v => v.len().to_u32() } }
-
-/// Copies bytes out and forgets them.
+/// Where some bytes lie, and how many there are.
 @export("omarcs_bytes")
-pub fn bytes(bytes: u64, mut out: [u8]) {
-    let v: Vec<u8> = std.hot.box_into_inner<Vec<u8>>(bytes)
-    let _ = std.slice.copy_from(mut out, v.view_of())
+pub fn bytes(bytes: u64, mut out: [u32]) {
+    let v: Vec<u8> = std.hot.box_take<Vec<u8>>(bytes)
+    out[0] = provide { Places } { Places.of_bytes(v.view_of()) }
+    out[1] = v.len().to_u32()
+    std.hot.box_put(bytes, move v)
 }
+
+@export("omarcs_drop_bytes")
+pub fn drop_bytes(bytes: u64) { std.hot.box_drop<Vec<u8>>(bytes) }

@@ -1,165 +1,49 @@
 namespace omarcs.facts
 
-// The rows of the players that lie in rounds, one column after the other. Each
-// part of a Demo has its own share of them, so whoever read a part can write its
-// share once the rounds are known.
+// The rows of the players that lie in rounds. Each part of a Demo has written its
+// own, one column after the other, before anybody knew where the rounds are. So
+// what is left is to say which of them count, and to agree on the numbers of the
+// weapons.
 
-/// The rows of a part that lie in rounds.
-pub struct TickColumns {
-    pub tick: Vec<i32> = []
-    pub round: Vec<u16> = []
-    pub player: Vec<u64> = []
-    pub side: Vec<u8> = []
-    pub health: Vec<u8> = []
-    pub x: Vec<f32> = []
-    pub y: Vec<f32> = []
-    pub z: Vec<f32> = []
-    pub pitch: Vec<f32> = []
-    pub yaw: Vec<f32> = []
-    pub duck: Vec<f32> = []
-    pub velocity: Vec<f32> = []
-    pub shots: Vec<u16> = []
-    /// Which of `weapons` is in hand.
-    pub weapon: Vec<u16> = []
-    pub spotted_count: Vec<u8> = []
-    pub spotted_by: Vec<u64> = []
-    /// Item definitions with different names, as they came up.
-    pub weapons: Vec<u32> = []
+/// Rows of one part that lie in one round, and their share of `Rows.seen_by`.
+@repr(C)
+@derive(Copy)
+pub struct Span {
+    pub part: u32
+    pub round: u32
+    pub from: u32
+    pub to: u32
+    pub seen_from: u32
+    pub seen_to: u32
 }
 
 /// The first row of the tick at `at` in `Rows.ticks`, or behind all rows.
 @overflow(wrap)
-priv fn row_of(rows: omarcs.demo.Rows, at: u64) -> u64 {
-    if at >= rows.ticks.len() { return rows.len }
+priv fn row_of(rows: omarcs.demo.Rows, at: u64) -> u32 {
+    if at >= rows.ticks.len() { return rows.len.to_u32() }
     let i: u64 = rows.stretches.view_of().partition_point { s => s.tick.to_u64() <= at } - 1
     let s: omarcs.demo.Stretch = rows.stretches[i]
-    s.row.to_u64() + (at - s.tick.to_u64()) * s.count.to_u64()
+    s.row + (at.to_u32() - s.tick) * s.count
 }
 
-/// How many rows of a part lie in rounds.
-@overflow(wrap)
-pub fn rows_in(rows: omarcs.demo.Rows, spans: [Span]) -> u64 {
-    let count: u64 = 0
-    for s in spans { count += row_of(rows, s.to.to_u64()) - row_of(rows, s.from.to_u64()) }
-    count
-}
-
-priv fn copy_rows<T: std.Copy + std.Default>(from: Vec<T>, rows: omarcs.demo.Rows, spans: [Span], count: u64) -> Vec<T> {
-    let out: Vec<T> = Vec.filled(count, std.Default.default<T>())
-    let at: u64 = 0
-    for s in spans {
-        let part: [T] = from.view_of()[row_of(rows, s.from.to_u64())..row_of(rows, s.to.to_u64())]
-        at += std.slice.copy_from(mut out.slice_mut(at, at + part.len()), part)
-    }
-    out
-}
-
-/// The rows of a part that lie in these spans, which are in the order of play.
-pub fn TickColumns.of(rows: omarcs.demo.Rows, spans: [Span]) -> TickColumns {
-    let count: u64 = rows_in(rows, spans)
-    let t: TickColumns = TickColumns {
-        tick: Vec.filled(count, 0i32), round: Vec.filled(count, 0u16), player: Vec.filled(count, 0u64), side: Vec.filled(count, 0u8),
-        health: copy_rows(rows.health, rows, spans, count),
-        x: copy_rows(rows.x, rows, spans, count), y: copy_rows(rows.y, rows, spans, count), z: copy_rows(rows.z, rows, spans, count),
-        pitch: copy_rows(rows.pitch, rows, spans, count), yaw: copy_rows(rows.yaw, rows, spans, count),
-        duck: copy_rows(rows.duck, rows, spans, count), velocity: copy_rows(rows.velocity, rows, spans, count),
-        shots: copy_rows(rows.shots, rows, spans, count), weapon: copy_rows(rows.weapon, rows, spans, count),
-        spotted_count: Vec.filled(count, 0u8),
-    }
-    let at: u64 = 0
-    for s in spans { t.fill(rows, s, mut at) }
-    t.number_weapons()
-    t
-}
-
-/// Writes what is the same for all rows of a tick or of a player.
-@overflow(wrap)
-priv fn TickColumns.fill(mut t: TickColumns, rows: omarcs.demo.Rows, span: Span, mut out: u64) {
-    let until: u64 = span.to.to_u64()
-    let at: u64 = span.from.to_u64()
-    let i: u64 = rows.stretches.view_of().partition_point { s => s.tick.to_u64() <= at } - 1
-    let row: u64 = row_of(rows, at)
-    while at < until {
-        let s: omarcs.demo.Stretch = rows.stretches[i]
-        i += 1
-        let end: u64 = if i < rows.stretches.len() && rows.stretches[i].tick.to_u64() < until { rows.stretches[i].tick.to_u64() } else { until }
-        let lanes: [omarcs.demo.Lane] = rows.lanes.view_of()[s.lane.to_u64()..(s.lane + s.count).to_u64()]
-        let seen: [u64] = rows.seen_by.view_of()[s.seen.to_u64()..s.seen.to_u64() + 16]
-        while at < end {
-            let tick: i32 = rows.ticks[at]
-            for lane in lanes {
-                t.tick[out] = tick
-                t.round[out] = span.round.to_u16()
-                t.player[out] = lane.steam_id
-                t.side[out] = lane.side
-                let mask: u32 = rows.spotted[row].to_u32()
-                while mask != 0 {
-                    let by: u64 = seen[mask.trailing_zeros().to_u64() & 15]
-                    mask &= mask - 1
-                    if by == 0 { continue }
-                    t.spotted_by.push(by)
-                    t.spotted_count[out] += 1
-                }
-                row += 1
-                out += 1
-            }
-            at += 1
+/// Finds which rows lie in rounds. A round ends at the latest where the next starts.
+fn MatchFacts.find_spans(mut f: MatchFacts) {
+    for p in 0..f.history.parts.len() {
+        for r in 0..f.rounds.len() {
+            let start: i32 = f.rounds[r].start_tick
+            let end: i32 = f.rounds[r].official_end_tick
+            if r + 1 < f.rounds.len() && f.rounds[r + 1].start_tick <= end { end = f.rounds[r + 1].start_tick - 1 }
+            let ticks: [i32] = f.history.parts[p].rows.ticks.view_of()
+            let from: u64 = ticks.partition_point { tick => tick < start }
+            let to: u64 = ticks.partition_point { tick => tick <= end }
+            if from >= to { continue }
+            f.spans.push(Span {
+                part: p.to_u32(), round: r.to_u32(),
+                from: row_of(f.history.parts[p].rows, from), to: row_of(f.history.parts[p].rows, to),
+                seen_from: f.history.parts[p].rows.seen_before[from], seen_to: f.history.parts[p].rows.seen_before[to],
+            })
         }
     }
-}
-
-/// Turns item definitions into numbers of names, in the order they come up.
-@overflow(wrap)
-priv fn TickColumns.number_weapons(mut t: TickColumns) {
-    // By definition: the number plus one.
-    let numbers: Vec<u16> = Vec.filled(65536, 0u16)
-    let names: omarcs.demo.Names = omarcs.demo.Names {}
-    for row in 0..t.weapon.len() {
-        let definition: u64 = t.weapon[row].to_u64()
-        let number: u16 = numbers[definition]
-        if number == 0 {
-            let known: u64 = names.len()
-            number = names.add(item_name(definition.to_u32())).to_u16() + 1
-            if names.len() > known { t.weapons.push(definition.to_u32()) }
-            numbers[definition] = number
-        }
-        t.weapon[row] = number - 1
-    }
-}
-
-/// The numbers the weapons of a share have among those of all shares so far.
-pub fn renumber(mut all: omarcs.demo.Names, weapons: [u32], mut numbers: [u16]) {
-    for i in 0..weapons.len() { numbers[i] = all.add(item_name(weapons[i])).to_u16() }
-}
-
-/// Adds the share of the next part.
-priv fn TickColumns.append(mut t: TickColumns, move next: TickColumns, mut weapons: omarcs.demo.Names) {
-    let numbers: Vec<u16> = Vec.filled(next.weapons.len(), 0u16)
-    renumber(mut weapons, next.weapons.view_of(), mut numbers.view_of_mut())
-    for row in 0..next.weapon.len() { next.weapon[row] = numbers[next.weapon[row].to_u64()] }
-    t.tick.append_copy(next.tick)
-    t.round.append_copy(next.round)
-    t.player.append_copy(next.player)
-    t.side.append_copy(next.side)
-    t.health.append_copy(next.health)
-    t.x.append_copy(next.x)
-    t.y.append_copy(next.y)
-    t.z.append_copy(next.z)
-    t.pitch.append_copy(next.pitch)
-    t.yaw.append_copy(next.yaw)
-    t.duck.append_copy(next.duck)
-    t.velocity.append_copy(next.velocity)
-    t.shots.append_copy(next.shots)
-    t.weapon.append_copy(next.weapon)
-    t.spotted_count.append_copy(next.spotted_count)
-    t.spotted_by.append_copy(next.spotted_by)
-}
-
-/// The ticks of all parts, and the names of their weapons.
-fn MatchFacts.all_ticks(f: MatchFacts, mut weapons: omarcs.demo.Names) -> TickColumns {
-    let t: TickColumns = TickColumns {}
-    for p in 0..f.history.parts.len() { t.append(TickColumns.of(f.history.parts[p].rows, f.spans_of(p)), mut weapons) }
-    t
 }
 
 /// The spans of one part.
@@ -167,4 +51,47 @@ pub fn MatchFacts.spans_of(f: MatchFacts, part: u64) -> [Span] {
     let from: u64 = f.spans.view_of().partition_point { s => s.part.to_u64() < part }
     let to: u64 = f.spans.view_of().partition_point { s => s.part.to_u64() <= part }
     f.spans.view_of()[from..to]
+}
+
+/// A weapon, and the first row in a round where somebody holds it.
+@derive(Copy)
+priv struct Appearance { row: u64, which: u64 }
+
+/// Turns the weapons in the rows of a part into numbers of `all`. Those count in
+/// the order the names come up in rounds, one part after the other.
+pub fn number_weapons(mut all: omarcs.demo.Names, weapons: [omarcs.demo.Held], mut held: [u16], spans: [Span]) {
+    let order: Vec<Appearance> = []
+    for which in 0..weapons.len() {
+        let row: u64 = weapons[which].row.to_u64()
+        for s in spans {
+            let (from, to) = (s.from.to_u64(), s.to.to_u64())
+            if to <= row { continue }
+            // It came up before the round. That does not mean it is still there.
+            if row < from { row = from }
+            while row < to && held[row].to_u64() != which { row += 1 }
+            if row == to { continue }
+            order.push(Appearance { row, which })
+            break
+        }
+    }
+    order.sort_by { (a: Appearance, b: Appearance) -> std.Ordering => a.row.cmp(b.row) }
+    let numbers: Vec<u16> = Vec.filled(weapons.len(), 0u16)
+    let is_new: bool = false
+    for x in order {
+        numbers[x.which] = all.add(item_name(weapons[x.which].definition)).to_u16()
+        if numbers[x.which].to_u64() != x.which { is_new = true }
+    }
+    if !is_new { return }
+    for s in spans { for row in s.from.to_u64()..s.to.to_u64() { held[row] = numbers[held[row].to_u64()] } }
+}
+
+/// Numbers the weapons of all parts.
+fn MatchFacts.number_all_weapons(mut f: MatchFacts) {
+    let weapons: omarcs.demo.Names = omarcs.demo.Names {}
+    for p in 0..f.history.parts.len() {
+        let held: Vec<u16> = std.mem.take(mut f.history.parts[p].rows.weapon)
+        number_weapons(mut weapons, f.history.parts[p].rows.weapons.view_of(), mut held.view_of_mut(), f.spans_of(p))
+        f.history.parts[p].rows.weapon = move held
+    }
+    f.weapons = move weapons
 }

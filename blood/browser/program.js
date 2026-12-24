@@ -5,12 +5,18 @@
 const [FIRST, SURE] = [1, 2];
 const DAMAGED = "this demo is damaged";
 
-/** Bytes a value of each column of the ticks takes, and at the end the numbers of the weapons. */
-const TICK_WIDTHS = [4, 2, 8, 1, 1, 4, 4, 4, 4, 4, 4, 4, 2, 2, 1, 8, 4];
-/** Which of them does not have a value for each row, and where the weapon in hand is. */
-const SPOTTED_BY = 15;
-const WEAPON = 13;
-const LISTS = 31;
+/**
+ * Bytes that a value takes in each column of the rows: tick, player, side, health,
+ * x, y, z, pitch, yaw, duck, velocity, shots fired, weapon in hand, and how many
+ * others see them. Then who those are, which has no value for each row, and at
+ * last the weapons that the numbers stand for.
+ */
+const ROW_WIDTHS = [4, 8, 1, 1, 4, 4, 4, 4, 4, 4, 4, 2, 2, 1, 8, 8];
+const [WEAPON, SEEN_BY, WEAPONS] = [12, 14, 15];
+/** Columns a file of facts has for the rows: those, and the round behind the tick. */
+const FACTS_COLUMNS = 16;
+const SPAN = ["part", "round", "from", "to", "seenFrom", "seenTo"];
+const LISTS = 32;
 
 const round = (bytes) => Math.ceil(bytes / 16) * 16;
 
@@ -166,7 +172,9 @@ export class Program {
   begin({ to, last, first, sure }) {
     if (!this.learned) throw new Error(DAMAGED);
     this.window.used = 0;
-    return this.exports.omarcs_begin(this.learned, to, last, (first ? FIRST : 0) | (sure ? SURE : 0));
+    const room = this.spare ?? 0n;
+    this.spare = null;
+    return this.exports.omarcs_begin(this.learned, room, to, last, (first ? FIRST : 0) | (sure ? SURE : 0));
   }
 
   /** Reads on with the next bytes of a part. */
@@ -195,22 +203,38 @@ export class Program {
     this.exports.omarcs_give_up(begun);
   }
 
-  /** Ends a part. Gives its lists and its rows, or nothing if it is no part. */
+  /** Ends a part. Gives its lists, and the columns of its rows. Nothing if it is no part. */
   end(begun) {
-    return this.among([8], ([rows]) => {
-      const lists = this.exports.omarcs_end(begun, rows, 1);
-      return lists ? { lists, rows: new BigUint64Array(this.memory, rows, 1)[0] } : null;
+    const [lists, rows] = this.among([8], ([at]) => {
+      const lists = this.exports.omarcs_end(begun, at, 1);
+      return [lists, lists && new BigUint64Array(this.memory, at, 1)[0]];
     });
+    return lists ? { lists, rows: this.rows(rows) } : null;
+  }
+
+  /** Copies rows to where the page can have them, one column behind the other. The next part gets their room. */
+  rows(rows) {
+    const told = this.words(ROW_WIDTHS.length + 3, (at, room) => {
+      this.exports.omarcs_rows(rows, at, room);
+      return room;
+    });
+    const [count, seen, weapons] = told.subarray(ROW_WIDTHS.length);
+    const lengths = ROW_WIDTHS.map((width, i) => width * (i === SEEN_BY ? seen : i === WEAPONS ? weapons : count));
+    const all = new Uint8Array(lengths.reduce((sum, length) => sum + round(length), 0));
+    let at = 0;
+    const columns = lengths.map((length, i) => {
+      const column = all.subarray(at, at + length);
+      column.set(this.bytes(told[i], length));
+      at += round(length);
+      return column;
+    });
+    this.spare = rows;
+    return columns;
   }
 
   /** Forgets the lists of a part that nobody will join. */
   dropPart(lists) {
     this.exports.omarcs_drop_part(lists);
-  }
-
-  /** Forgets the rows of a part. */
-  dropRows(rows) {
-    this.exports.omarcs_drop_rows(rows);
   }
 
   /** The lists of a part, ready for another program. This one forgets them. */
@@ -253,39 +277,30 @@ export class Program {
     });
   }
 
-  /** Which ticks of which part lie in which round: four words each, sorted by part. */
+  /** Which rows of which part lie in which round, in the order of play. */
   spans(joined) {
     const count = this.exports.omarcs_spans(joined, 0, 0);
-    return this.words(count * 4, (at) => 4 * this.exports.omarcs_spans(joined, at, count));
-  }
-
-  /** Writes the rows of a part that lie in these spans, a list of bytes for each column. */
-  ticks(rows, spans) {
-    return this.among([spans.length * 4, 12], ([at, counts]) => {
-      new Uint32Array(this.memory, at, spans.length).set(spans);
-      const ticks = this.exports.omarcs_ticks(rows, at, spans.length / 4, counts, 3);
-      const [count, spotted, weapons] = new Uint32Array(this.memory, counts, 3);
-      const lengths = TICK_WIDTHS.map((_, i) => (i < SPOTTED_BY ? count : i === SPOTTED_BY ? spotted : weapons));
-      return this.among(lengths.map((length, i) => length * TICK_WIDTHS[i]), (places, start, size) => {
-        this.exports.omarcs_ticks_give(ticks, ...places.flatMap((place, i) => [place, lengths[i]]));
-        const bytes = this.memory.slice(start, start + size);
-        const columns = places.map((place, i) => new Uint8Array(bytes, place - start, lengths[i] * TICK_WIDTHS[i]));
-        return { count, spotted, weapons: new Uint32Array(bytes, places.at(-1) - start, weapons), columns: columns.slice(0, -1) };
-      });
-    });
+    const words = this.words(count * SPAN.length, (at) => SPAN.length * this.exports.omarcs_spans(joined, at, count));
+    return Array.from({ length: count }, (_, i) => Object.fromEntries(SPAN.map((name, j) => [name, words[i * SPAN.length + j]])));
   }
 
   /** Numbers the weapons in the rows of a part like those of the parts before it. */
-  renumber(joined, { weapons, columns }) {
-    const numbers = this.among([weapons.byteLength, weapons.length * 2], ([at, out]) => {
-      new Uint32Array(this.memory, at, weapons.length).set(weapons);
-      this.exports.omarcs_weapons(joined, at, weapons.length, out, weapons.length);
-      return new Uint16Array(this.memory, out, weapons.length).slice();
+  numberWeapons(joined, columns, spans) {
+    const [held, weapons] = [columns[WEAPON], columns[WEAPONS]];
+    this.among([weapons.length, held.length, spans.length * SPAN.length * 4], ([names, at, places]) => {
+      this.bytes(names, weapons.length).set(weapons);
+      this.bytes(at, held.length).set(held);
+      new Uint32Array(this.memory, places, spans.length * SPAN.length).set(spans.flatMap((span) => SPAN.map((name) => span[name])));
+      this.exports.omarcs_weapons(joined, names, weapons.length / 8, at, held.length / 2, places, spans.length);
+      held.set(this.bytes(at, held.length));
     });
-    if (numbers.every((number, i) => number === i)) return;
-    const { buffer, byteOffset, byteLength } = columns[WEAPON];
-    const held = new Uint16Array(buffer, byteOffset, byteLength / 2);
-    for (let row = 0; row < held.length; row++) held[row] = numbers[held[row]];
+  }
+
+  /** The columns of the rows that lie in rounds, each as a list of pieces. */
+  static cut(parts, spans) {
+    return ROW_WIDTHS.slice(0, WEAPONS).map((width, i) =>
+      spans.map(({ part, from, to, seenFrom, seenTo }) =>
+        i === SEEN_BY ? parts[part][i].subarray(seenFrom * width, seenTo * width) : parts[part][i].subarray(from * width, to * width)));
   }
 
   /** Finds all other facts. Gives the columns in front of those of the rows, and the ones behind. */
@@ -294,21 +309,24 @@ export class Program {
     return [0, 1].map((behind) => this.written(this.exports.omarcs_columns(joined, behind)));
   }
 
-  /** What stands in front of the values in each column of the rows, and where the values belong. It then forgets the facts. */
-  heads(joined, rows, spotted) {
-    return this.among([SPOTTED_BY * 4 + 4], ([at]) => {
-      const heads = this.exports.omarcs_heads(joined, rows, spotted, at, SPOTTED_BY + 1);
-      const ends = new Uint32Array(this.memory, at, SPOTTED_BY + 1).slice();
-      return { bytes: this.written(heads), ends };
+  /** What stands in front of the values in each column of the rows. It then forgets the facts. */
+  heads(joined, rows, seen) {
+    return this.among([FACTS_COLUMNS * 4], ([at]) => {
+      const heads = this.exports.omarcs_heads(joined, rows, seen, at, FACTS_COLUMNS);
+      const ends = new Uint32Array(this.memory, at, FACTS_COLUMNS).slice();
+      const bytes = this.written(heads);
+      return [...ends].map((end, i) => bytes.subarray(i ? ends[i - 1] : 0, end));
     });
   }
 
   /** Bytes the program has written, which it then forgets. */
   written(bytes) {
-    const size = this.exports.omarcs_size(bytes) >>> 0;
-    return this.among([size], ([at]) => {
-      this.exports.omarcs_bytes(bytes, at, size);
-      return this.bytes(at, size).slice();
+    const [at, size] = this.words(2, (room, count) => {
+      this.exports.omarcs_bytes(bytes, room, count);
+      return count;
     });
+    const all = this.bytes(at, size).slice();
+    this.exports.omarcs_drop_bytes(bytes);
+    return all;
   }
 }

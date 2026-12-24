@@ -53,7 +53,7 @@ priv fn nothing_known() -> Known {
 /// Reads a part in pieces. Each starts where the last whole frame before it ended.
 priv fn in_pieces(demo: [u8], k: Known, mut d: Dice, from: u64, to: u64, usual: u64) -> Segment fails { Broken } {
     let t: Strides = Strides.new(k)
-    let r: Reader = Reader.start(k, from, to, demo.len(), false)
+    let r: Reader = Reader.start(k, Rows {}, from, to, demo.len(), false)
     let until: u64 = if to + ROOM < demo.len() { to + ROOM } else { demo.len() }
     let end: u64 = from
     while end < until {

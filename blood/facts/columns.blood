@@ -24,7 +24,6 @@ priv fn Columns.begin(mut c: Columns, name: str, kind: u8, count: u64, bytes: u6
 
 priv fn put_u64(mut out: [u8], at: u64, v: u64) { std.bytes.store_u64_le_slice(mut out, at, v) }
 priv fn put_u32(mut out: [u8], at: u64, v: u32) { std.bytes.store_u32_le_slice(mut out, at, v) }
-priv fn put_u16(mut out: [u8], at: u64, v: u16) { std.bytes.store_u16_le_slice(mut out, at, v) }
 
 fn Columns.wide(mut c: Columns, name: str, values: Vec<u64>) {
     let at: u64 = c.begin(name, 113, values.len(), values.len() * 8)
@@ -57,14 +56,6 @@ fn Columns.floats(mut c: Columns, name: str, values: Vec<f32>) {
     for v in values {
         put_u32(mut c.out, at, v.to_bits())
         at += 4
-    }
-}
-
-fn Columns.small(mut c: Columns, name: str, values: Vec<u16>) {
-    let at: u64 = c.begin(name, 104, values.len(), values.len() * 2)
-    for v in values {
-        put_u16(mut c.out, at, v)
-        at += 2
     }
 }
 
@@ -410,26 +401,47 @@ pub fn Columns.tick_heads(mut c: Columns, weapons: omarcs.demo.Names, rows: u64,
     }
 }
 
+/// Adds a column of the rows that lie in rounds: its share of each span.
+priv fn Columns.rows_column(mut c: Columns, i: u64, count: u64, f: MatchFacts) {
+    c.head(TICK_COLUMNS[i].name, TICK_COLUMNS[i].kind, count, count * TICK_COLUMNS[i].width)
+    for s in f.spans {
+        let (from, to) = (s.from.to_u64(), s.to.to_u64())
+        let r: omarcs.demo.Rows = f.history.parts[s.part.to_u64()].rows
+        match i {
+            0 => { for v in r.tick.view_of()[from..to] { c.out.push_u32_le(v.to_u32()) } }
+            1 => { for _ in from..to { c.out.push_u16_le(s.round.to_u16()) } }
+            2 => { for v in r.player.view_of()[from..to] { c.out.push_u64_le(v) } }
+            3 => c.out.push_bytes(r.side.view_of()[from..to])
+            4 => c.out.push_bytes(r.health.view_of()[from..to])
+            5 => c.more_floats(r.x.view_of()[from..to])
+            6 => c.more_floats(r.y.view_of()[from..to])
+            7 => c.more_floats(r.z.view_of()[from..to])
+            8 => c.more_floats(r.pitch.view_of()[from..to])
+            9 => c.more_floats(r.yaw.view_of()[from..to])
+            10 => c.more_floats(r.duck.view_of()[from..to])
+            11 => c.more_floats(r.velocity.view_of()[from..to])
+            12 => { for v in r.shots.view_of()[from..to] { c.out.push_u16_le(v) } }
+            13 => { for v in r.weapon.view_of()[from..to] { c.out.push_u16_le(v) } }
+            14 => c.out.push_bytes(r.seen_count.view_of()[from..to])
+            _ => { for v in r.seen_by.view_of()[s.seen_from.to_u64()..s.seen_to.to_u64()] { c.out.push_u64_le(v) } }
+        }
+    }
+}
+
+priv fn Columns.more_floats(mut c: Columns, values: [f32]) { for v in values { c.out.push_u32_le(v.to_bits()) } }
+
 priv fn Columns.add_ticks(mut c: Columns, f: MatchFacts) {
-    let weapons: omarcs.demo.Names = omarcs.demo.Names {}
-    let t: TickColumns = f.all_ticks(mut weapons)
-    c.signed("ticks.tick", t.tick)
-    c.small("ticks.round", t.round)
-    c.wide("ticks.player", t.player)
-    c.bytes("ticks.side", t.side)
-    c.bytes("ticks.health", t.health)
-    c.floats("ticks.x", t.x)
-    c.floats("ticks.y", t.y)
-    c.floats("ticks.z", t.z)
-    c.floats("ticks.pitch", t.pitch)
-    c.floats("ticks.yaw", t.yaw)
-    c.floats("ticks.duck", t.duck)
-    c.floats("ticks.velocity", t.velocity)
-    c.small("ticks.shots_fired", t.shots)
-    c.small("ticks.weapon", t.weapon)
-    c.weapon_names(weapons)
-    c.bytes("ticks.spotted_count", t.spotted_count)
-    c.wide("ticks.spotted_by", t.spotted_by)
+    let rows: u64 = 0
+    let seen: u64 = 0
+    for s in f.spans {
+        rows += (s.to - s.from).to_u64()
+        seen += (s.seen_to - s.seen_from).to_u64()
+    }
+    c.out.reserve(rows * 52 + seen * 8 + 4096)
+    for i in 0..TICK_COLUMNS.len() {
+        if i == 14 { c.weapon_names(f.weapons) }
+        c.rows_column(i, if i == 15 { seen } else { rows }, f)
+    }
 }
 
 pub fn Columns.weapon_names(mut c: Columns, weapons: omarcs.demo.Names) {

@@ -7,9 +7,9 @@
 //
 // A demo has a full packet every minute, from where it can be read without what
 // came before. They are found with a few looks into the file. Then each worker
-// takes the next part nobody has begun, reads it from the file and gives back its
-// lists, which are joined here. The workers keep the rows of the players, by far
-// the most there is, and write them once it is known where the rounds are.
+// takes the next part nobody has begun, reads it from the file and gives back what
+// it found. The lists in that are joined here. The rows of the players, by far the
+// most there is, are finished then: it only has to be said which lie in rounds.
 import { Program } from "./program.js";
 import { Work } from "./work.js";
 
@@ -112,21 +112,19 @@ export class DemoReader {
     const parts = (await this.looked(file, head)) ?? (await this.walked(file));
     if (!parts) throw new Error("this demo is damaged");
     const { lead } = this;
-    const joined = lead.join(parts);
-    // The workers write their rows while the rest is found here.
-    const written = this.all("ticks", lead.spans(joined));
+    const joined = lead.join(parts.map(({ lists }) => lists));
     const [before, behind] = lead.complete(joined);
-    const shares = (await written).flat().sort(([a], [b]) => a - b);
-    let [rows, spotted] = [0, 0];
-    for (const [, share] of shares) {
-      lead.renumber(joined, share);
-      rows += share.count;
-      spotted += share.spotted;
-    }
-    const { bytes, ends } = lead.heads(joined, rows, spotted);
-    const pieces = [before];
-    ends.forEach((end, i) => pieces.push(bytes.subarray(i ? ends[i - 1] : 0, end), ...shares.map(([, { columns }]) => columns[i])));
-    pieces.push(behind);
+    const spans = lead.spans(joined);
+    parts.forEach(({ rows }, i) => lead.numberWeapons(joined, rows, spans.filter(({ part }) => part === i)));
+    const rows = spans.reduce((sum, { from, to }) => sum + to - from, 0);
+    const seen = spans.reduce((sum, { seenFrom, seenTo }) => sum + seenTo - seenFrom, 0);
+    // Only now is it known in which rounds they lie.
+    const rounds = new Uint16Array(rows);
+    let row = 0;
+    for (const { round, from, to } of spans) rounds.fill(round, row, (row += to - from));
+    const columns = Program.cut(parts.map(({ rows }) => rows), spans);
+    columns.splice(1, 0, [new Uint8Array(rounds.buffer)]);
+    const pieces = [before, ...lead.heads(joined, rows, seen).flatMap((head, i) => [head, ...columns[i]]), behind];
     return { pieces: pieces.filter(({ length }) => length), parts: parts.length };
   }
 
@@ -208,8 +206,8 @@ export class DemoReader {
     await Promise.all([
       ...this.helpers.map(async (helper) => {
         for (let part; (part = waiting.shift()); ) {
-          const lists = await helper.ask("read", file, part);
-          if (lists) read[part.index] = this.alone ? lists : lead.take(lists);
+          const found = await helper.ask("read", file, part);
+          if (found) read[part.index] = this.alone ? found : { ...found, lists: lead.take(found.lists) };
           else waiting.length = 0;
         }
       }),
@@ -217,7 +215,7 @@ export class DemoReader {
       (async () => this.alone || lead.learn(small))(),
     ]);
     if (parts.every((_, i) => read[i])) return read;
-    for (const lists of read) if (lists) lead.dropPart(lists);
+    for (const part of read) if (part) lead.dropPart(part.lists);
     return null;
   }
 }

@@ -84,6 +84,11 @@ pub struct Segment {
     kept: u64 = 0
     people_changed: bool = true
     weapons_changed: bool = true
+    sight_changed: bool = true
+    /// The players that the bits of a spotted mask stand for, and who sees whom
+    /// right now, as in `Rows.seen_by`.
+    watchers: [u64; 16] = [0; 16]
+    sight: Vec<u64> = []
     players: Vec<Player> = []
     controllers: Vec<Controller> = []
     /// Controllers the current message changed.
@@ -454,7 +459,10 @@ priv fn Segment.take_body(mut s: Segment, entity: u64, slot: Slot, action: u32, 
         }
         // The mask has two halves, but the Rust parser keeps them in one place,
         // so whichever came last is the one that counts.
-        P_SPOTTED => { s.lanes.spotted[lane] = bits_of(v).to_u16() }
+        P_SPOTTED => {
+            s.lanes.spotted[lane] = bits_of(v).to_u16()
+            s.sight_changed = true
+        }
         _ => {
             if mode != LIVE { return }
             let place: u32 = if action & ALWAYS_FIRST != 0 { 0 } else { w.outer.to_u32() }

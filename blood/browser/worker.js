@@ -8,18 +8,14 @@ const acts = {
   learn: (small) => work.learn(small),
   learnTables: (tables) => work.learnTables(tables),
   read: async (file, part) => {
-    const lists = await work.read(file, part);
-    return lists && work.program.give(lists);
+    const read = await work.read(file, part);
+    return read && { ...read, lists: work.program.give(read.lists) };
   },
-  ticks: (spans) => work.ticks(spans),
   memory: () => work.program.memory.byteLength,
 };
 
 /** The buffers in an answer, which can go to the page without a copy. */
-function buffers(answer) {
-  if (answer?.bytes instanceof ArrayBuffer) return [answer.bytes];
-  return Array.isArray(answer) ? answer.map(([, { columns }]) => columns[0].buffer) : [];
-}
+const buffers = (answer) => (answer?.rows ? [answer.lists.bytes, answer.rows[0].buffer] : []);
 
 let line = Promise.resolve();
 addEventListener("message", ({ data: { id, act, given } }) => {
