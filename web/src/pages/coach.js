@@ -33,16 +33,14 @@ export async function coachPage(tab = "", query = "") {
     h("a", { href: address({ [key]: value }), "aria-current": String(filters[key] === value) }, text)));
 
   const top = h("section", { class: "hero coach-top" });
-  const page = h("main", {},
-    top,
-    h("div", { class: "coach-bar" }, h("div", { class: "wrap" },
+  const bar = h("div", { class: "coach-bar" }, h("div", { class: "wrap" },
       h("nav", { class: "tabs", "aria-label": "Parts of the coach" }, TABS.map(([name, text]) => h("a", { href: address({}, name), "aria-current": name === (tab ?? "") ? "page" : null }, text))),
       h("div", { class: "choices" },
         h("select", { "aria-label": "Map", onchange: (event) => (location.hash = address({ map: event.target.value })) },
           h("option", { value: "" }, "All maps"), names.map((map) => h("option", { value: map, selected: map === filters.map }, mapName(map)))),
         options("Side", "side", [[null, "Both sides"], ["T", "T"], ["CT", "CT"]]),
-        options("Matches", "last", [[null, "All matches"], [30, "Last 30"], [10, "Last 10"]])))),
-    h("div", { class: "wrap" }, content));
+        options("Matches", "last", [[null, "All matches"], [30, "Last 30"], [10, "Last 10"]]))));
+  const page = h("main", {}, top, bar, h("div", { class: "wrap" }, content));
 
   /** The first tab opens with what to work on; the others with what they are about. */
   function header(picked) {
@@ -62,9 +60,10 @@ export async function coachPage(tab = "", query = "") {
     const unreadable = Object.keys(progress.missing).length - gone;
     state.textContent = progress.working
       ? reading(progress)
-      : [`${count(picked.rounds.length)} rounds in ${plural(picked.matches.length, "match").replace("matchs", "matches")}`, gone && `${gone} older demos are no longer on disk`, unreadable && `${unreadable} could not be read`].filter(Boolean).join(". ");
+      : !matches.length ? "" : [`${count(picked.rounds.length)} rounds in ${plural(picked.matches.length, "match").replace("matchs", "matches")}`, gone && `${gone} older demos are no longer on disk`, unreadable && `${unreadable} could not be read`].filter(Boolean).join(". ");
     header(picked);
-    content.replaceChildren(...(picked.rounds.length ? [draw(picked, filters, library)].flat(2).filter(Boolean) : [h("p", {}, progress.working ? "The first matches will show up here in a moment." : "No rounds with these filters.")]));
+    content.replaceChildren(...(picked.rounds.length ? [draw(picked, filters, library)].flat(2).filter(Boolean) : [h("p", {}, progress.working ? "The first matches will show up here in a moment." : matches.length ? "No rounds with these filters." : ["Your habits show up here once ", h("a", { class: "link", href: "#/" }, "you add a match"), "."])]));
+    bar.hidden = !matches.length;
   }
   async function follow() {
     const before = library.progress;

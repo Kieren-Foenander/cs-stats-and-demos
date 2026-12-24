@@ -10,9 +10,13 @@ const worker = () => new Worker("/worker.js", { type: "module" });
 const MAP = /^\/assets\/((?:de|cs|ar)_\w+?)(-sky)?\.(json|bin)$/;
 /** Anything else people wear, hold or hear, by what the engine calls it. */
 const THING = /^\/assets\/(?:([\w-]+)\.glb|sounds\/([\w/-]+)\.\w+)$/;
+/** More of them mostly wait for the page, which hands everything to the graphics card. */
+const CREW = 4;
 const events = new EventTarget();
 let library = null;
-let game = null;
+/** Who unpacks textures, models and sounds. There are hundreds for a map, so they take turns. */
+let crew = [];
+let turn = 0;
 let map = null;
 /** The files of CS2 once it has been found, and the folder from last time while it may not be read yet. */
 let files = null;
@@ -55,16 +59,17 @@ export async function open() {
   if ((await handle.queryPermission({ mode: "read" })) === "granted") await searchHandle(handle).then(use).catch(() => {});
 }
 
+const fromGame = (asked, ports) => crew[turn++ % crew.length].postMessage(asked, ports);
 const say = (port, status, value) => port.postMessage({ status, type: "application/json", body: JSON.stringify(value) });
 
 function route(address, port) {
   if (address === "/api/settings") return say(port, 200, {});
   if (address.startsWith("/api/scene/")) return say(port, 200, { status: files ? "ready" : "flat" });
-  if (/^\/api\/(texture|icon|art|radar)\//.test(address)) return files ? game.postMessage({ role: "game", address }, [port]) : say(port, 404, { error: "CS2 is not connected" });
+  if (/^\/api\/(texture|icon|art|radar)\//.test(address)) return files ? fromGame({ role: "game", address }, [port]) : say(port, 404, { error: "CS2 is not connected" });
   if (MAP.test(address)) return world(address, port);
   if (THING.test(address)) {
     const [, figure, sound] = address.match(THING);
-    return files ? game.postMessage({ role: "game", address: figure ? `/api/figure/${figure}` : `/api/sound/${sound}` }, [port]) : say(port, 404, { error: "CS2 is not connected" });
+    return files ? fromGame({ role: "game", address: figure ? `/api/figure/${figure}` : `/api/sound/${sound}` }, [port]) : say(port, 404, { error: "CS2 is not connected" });
   }
   if (address.startsWith("/api/")) return library.postMessage({ role: "demos", address }, [port]);
   say(port, 404, { error: `there is no ${address}` });
@@ -93,8 +98,8 @@ function doneWithMap() {
 function use(found) {
   files = found;
   waiting = null;
-  game ??= worker();
-  game.postMessage({ files });
+  if (!crew.length) crew = Array.from({ length: Math.min(CREW, Math.max(1, navigator.hardwareConcurrency >> 1)) }, worker);
+  for (const one of crew) one.postMessage({ files });
   library.postMessage({ files });
   doneWithMap();
   forget();

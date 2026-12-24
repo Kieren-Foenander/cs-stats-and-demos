@@ -7,6 +7,8 @@ import { lineup } from "./manage.js";
 import { addDemo, addShared, canPick, canShare, connected, gameFromEntry, gameFromFiles, known, lastPlayer, onGame, pickGame, reconnect, seeAs } from "./site.js";
 
 const CODE = /CSGO(-[A-Za-z2-9]{5}){5}/;
+/** A phone or a tablet: no CS2 on it, and nothing to drag files with. */
+const HANDHELD = matchMedia("(hover: none) and (pointer: coarse)").matches;
 const DEMO = /\.dem(\.bz2|\.zst|\.gz)?$/i;
 const megabytes = (size) => `${Math.round(size / 1e6)} MB`;
 /** Closing a chooser is not a problem worth telling. */
@@ -72,13 +74,14 @@ function makeAdder(sample, shares) {
     const code = h("input", { type: "text", name: "code", placeholder: "CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx", "aria-label": "Match share code", autocomplete: "off", spellcheck: "false" });
     show(
       h("h2", {}, "Add a match"),
-      h("p", { class: "soft" }, shares ? "Paste a match share code, or drop a demo file anywhere on this page. In CS2 both are under Watch, Your matches."
+      h("p", { class: "soft" }, HANDHELD ? `${shares ? "Paste a match share code, or see" : "See"} what it looks like with one of ours. For your own demo files, open this page on your computer.`
+        : shares ? "Paste a match share code, or drop a demo file anywhere on this page. In CS2 both are under Watch, Your matches."
         : "Drop a demo file anywhere on this page. In CS2 you find them under Watch, Your matches, Download."),
       problem && h("p", { class: "problem", role: "alert" }, problem),
       shares && h("form", { class: "share", onsubmit: (event) => { event.preventDefault(); getShared(code.value); } }, code, h("button", { class: "button main" }, "Get the match")),
       h("div", { class: "actions" },
-        h("button", { class: shares ? "button" : "button main", onclick: () => input.click() }, glyph("down"), "Choose a demo"),
-        sample && h("a", { class: "button", href: `#/match/${sample}` }, glyph("play"), "Try it with one of ours")));
+        !HANDHELD && h("button", { class: shares ? "button" : "button main", onclick: () => input.click() }, glyph("down"), "Choose a demo"),
+        sample && h("a", { class: HANDHELD && !shares ? "button main" : "button", href: `#/match/${sample}` }, glyph("play"), "Try it with one of ours")));
   }
 
   function add(file) {
@@ -141,6 +144,9 @@ function gameCard() {
   const button = (words, act, look = "button") => h("button", { class: look, onclick: act }, words);
 
   function show(problem = "") {
+    if (HANDHELD) {
+      return box.replaceChildren(h("h2", {}, "In 3D on your computer"), h("p", { class: "soft" }, "Open this page where CS2 is installed. Maps, players and weapons then come straight out of your own copy of the game. Here you see matches from above."));
+    }
     if (connected()) {
       return box.replaceChildren(h("h2", {}, "CS2 is connected"), h("p", { class: "soft" }, "Maps, players and weapons come straight out of your own copy of the game."));
     }
