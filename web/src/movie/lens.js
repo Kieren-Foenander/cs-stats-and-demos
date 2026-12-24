@@ -39,10 +39,10 @@ export class Lens {
       depthTest: false, depthWrite: false, toneMapped: false,
       uniforms: {
         tSum: { value: this.sum.texture }, tWords: { value: this.words }, uShadows: { value: new THREE.Vector3(...shadows) }, uHighlights: { value: new THREE.Vector3(...highlights) }, uContrast: { value: contrast }, uColor: { value: color },
-        uGain: { value: 1 }, uKnock: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uSeed: { value: 0 }, uEdge: { value: grade === "game" ? 0.12 : 0.34 }, uBlood: { value: Number(grade !== "game") }, uWide: { value: width / height }, uBars: { value: bars > width / height ? (1 - width / height / bars) / 2 : 0 },
+        uGain: { value: 1 }, uKnock: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uSeed: { value: 0 }, uGhost: { value: new THREE.Vector4() }, uDot: { value: new THREE.Vector2(1 / width, 1 / height) }, uEdge: { value: grade === "game" ? 0.12 : 0.34 }, uBlood: { value: Number(grade !== "game") }, uWide: { value: width / height }, uBars: { value: bars > width / height ? (1 - width / height / bars) / 2 : 0 },
       },
       vertexShader: COVER,
-      fragmentShader: `uniform sampler2D tSum, tWords; uniform vec3 uShadows, uHighlights; uniform float uContrast, uColor, uGain, uKnock, uFlash, uFade, uSeed, uEdge, uWide, uBars, uBlood; varying vec2 vUv;
+      fragmentShader: `uniform sampler2D tSum, tWords; uniform vec3 uShadows, uHighlights; uniform vec4 uGhost; uniform vec2 uDot; uniform float uContrast, uColor, uGain, uKnock, uFlash, uFade, uSeed, uEdge, uWide, uBars, uBlood; varying vec2 vUv;
         vec3 at(vec2 uv) { return texture2D(tSum, uv).rgb; }
         void main() {
           vec2 off = vUv - 0.5;
@@ -64,13 +64,24 @@ export class Lens {
           float blood = smoothstep(0.68, 0.92, 1.0 - max(c.g, c.b) / max(c.r, 0.001)) * smoothstep(0.2, 0.6, c.r) * uBlood;
           c = mix(c, vec3(0.46, 0.03, 0.025) * c.r, blood * 0.9);
           c *= 1.0 - uEdge * smoothstep(0.18, 1.05, round_);
+          // Someone behind a wall: their shape, brighter along its edge.
+          if (uGhost.a > 0.0) {
+            float here = texture2D(tSum, vUv).a, least = here, most = here;
+            for (int step_ = 0; step_ < 12; step_++) {
+              float turn_ = float(step_) * 0.5236;
+              float near = texture2D(tSum, vUv + vec2(cos(turn_), sin(turn_)) * uDot * uWide * 1.6).a;
+              least = min(least, near);
+              most = max(most, near);
+            }
+            c = mix(c, uGhost.rgb, uGhost.a * clamp(0.34 * here + 0.85 * (most - least), 0.0, 1.0));
+          }
           c = mix(c, vec3(1.0, 0.97, 0.92), uFlash);
           float grain = fract(sin(dot(gl_FragCoord.xy + uSeed, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
           c += grain * 0.016;
           c *= uFade;
           vec4 words = texture2D(tWords, vUv);
           // Words stand behind the hero, except for the kills in the corner.
-          words *= 1.0 - smoothstep(0.1, 0.9, texture2D(tSum, vUv).a) * (1.0 - step(0.7, vUv.x) * step(0.7, vUv.y));
+          words *= 1.0 - (uGhost.a > 0.0 ? 0.0 : 1.0) * smoothstep(0.1, 0.9, texture2D(tSum, vUv).a) * (1.0 - step(0.7, vUv.x) * step(0.7, vUv.y));
           c = c * (1.0 - words.a) + words.rgb;
           c *= step(uBars, vUv.y) * step(uBars, 1.0 - vUv.y);
           gl_FragColor = vec4(c, 1.0);
@@ -109,11 +120,12 @@ export class Lens {
   }
 
   /** `words` is a canvas to lay over the picture, `effects` numbers from 0 to 1. */
-  finish(words, { knock = 0, flash = 0, fade = 1, seed = 0, gain = 1 }) {
+  finish(words, { knock = 0, flash = 0, fade = 1, seed = 0, gain = 1, ghost = null }) {
     const { uniforms } = this.develop.material;
     this.words.image = words;
     this.words.needsUpdate = true;
     uniforms.uGain.value = gain;
+    uniforms.uGhost.value.set(...(ghost ? [...ghost, 1] : [0, 0, 0, 0]));
     Object.assign(uniforms.uKnock, { value: knock });
     Object.assign(uniforms.uFlash, { value: flash });
     Object.assign(uniforms.uFade, { value: fade });

@@ -51,7 +51,7 @@ enum News {
 /// The receiving end of a page that draws a movie.
 pub struct Studio {
     reel: Value,
-    music: Option<PathBuf>,
+    music: Vec<PathBuf>,
     folder: PathBuf,
     frames: Mutex<Option<ChildStdin>>,
     news: Mutex<Sender<News>>,
@@ -62,8 +62,8 @@ impl Studio {
         self.reel.clone()
     }
 
-    pub fn music(&self) -> Option<&Path> {
-        self.music.as_deref()
+    pub fn music(&self, number: &str) -> Option<&Path> {
+        Some(self.music.get(number.parse::<usize>().ok()?)?)
     }
 
     fn tell(&self, news: News) {
@@ -219,6 +219,15 @@ fn draw(reel: &Reel, job: &Job, home: &Path, report: &mut dyn FnMut(&str, f32)) 
     let scratch = Scratch(home.join(format!("work-{}", std::process::id())));
     fs::create_dir_all(&scratch.0)?;
     let silent = scratch.0.join("silent.mp4");
+    let assets = serve::asset_root();
+    if matches!(job, Job::Video { .. })
+        && !assets
+            .join(format!("sounds/air/{}.ogg", reel.map))
+            .is_file()
+    {
+        // Without what the place itself sounds like it is only a bit too quiet.
+        let _ = serve::tool(&serve::web_root(), &assets, "air.mjs", &[&reel.map]);
+    }
     let mut encoder = match job {
         Job::Stills { .. } => None,
         Job::Video { .. } => Some(encode(reel, &silent, &scratch.0.join("ffmpeg.log"))?),
@@ -234,7 +243,10 @@ fn draw(reel: &Reel, job: &Job, home: &Path, report: &mut dyn FnMut(&str, f32)) 
             Job::Video { draft: true } => "draft",
             Job::Video { draft: false } => "video",
         }}),
-        music: reel.music.as_ref().map(|music| music.file.clone()),
+        music: reel
+            .music
+            .as_ref()
+            .map_or_else(Vec::new, |music| music.files.clone()),
         folder: scratch.0.clone(),
         frames: Mutex::new(encoder.as_mut().and_then(|encoder| encoder.0.stdin.take())),
         news: Mutex::new(sender),

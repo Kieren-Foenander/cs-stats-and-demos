@@ -7,6 +7,17 @@ import { api } from "../ui.js";
 const FACE = "Archivo, 'Inter', 'Helvetica Neue', sans-serif";
 const SIDES = { T: "#e8b64c", CT: "#7fb2ff" };
 const MINE = "#ff4d3d";
+/** The colour of a side of the game, 2 or 3, as three numbers from 0 to 1. */
+export const sideColor = (side) => [1, 3, 5].map((at) => parseInt(SIDES[side === 2 ? "T" : "CT"].slice(at, at + 2), 16) / 255);
+const ROUND = 115;
+const FUSE = 40;
+/** From here on the clock warns, and counts tenths, in seconds. */
+const LATE = 10;
+const LAST = 5;
+const AMBER = "#ffb52e";
+/** How long the clock stands still when the bomb is planted, and a lost teammate is listed, in seconds. */
+const HELD = 1.1;
+const MOURNED = 6;
 /** How long titles take to come and go, in seconds. */
 const COME = 0.28;
 const GO = 0.22;
@@ -56,7 +67,9 @@ export class Titles {
     if (shot.seat !== null) this.view(shot, stage, blind);
     if (reel.look.killFeed) this.feed(shot, stage.tick);
     if (shot.seat === reel.hero) this.plate(shot, second, stage.tick);
-    if (shot.caption?.text) this.caption(shot, second, hero);
+    if (shot.mark !== undefined) this.mark(stage, shot.mark);
+    if (shot.clock) this.clock(shot, stage.tick, second);
+    if (shot.caption?.text && second >= shot.said) this.caption(shot, second, hero);
     return canvas;
   }
 
@@ -87,13 +100,17 @@ export class Titles {
     return width;
   }
 
-  caption({ caption: { text, small, style }, seconds }, second, hero) {
+  caption({ caption: { text, small, style }, seconds: all, said }, now, hero) {
     const { draw, unit } = this;
     const [width, height] = this.reel.size;
+    const [second, seconds] = [now - said, all - said];
     const here = out(second / COME) * out((seconds - second) / GO);
     draw.save();
     draw.globalAlpha = here;
-    if (style === "corner") {
+    if (style === "note") {
+      this.text(text.toUpperCase(), width / 2, this.bar + 134 * unit, 40, { weight: 900, align: "center", space: 2, shadow: 0.9 });
+      if (small) this.text(small.toUpperCase(), width / 2, this.bar + 170 * unit, 24, { weight: 700, align: "center", space: 2, shadow: 0.9 });
+    } else if (style === "corner") {
       const x = 48 * unit;
       const y = height - this.bar - 62 * unit;
       draw.fillStyle = MINE;
@@ -124,12 +141,106 @@ export class Titles {
     draw.restore();
   }
 
-  /** The hero's kills of the round so far, piling up. */
+  /** Points at someone, also through walls, and says how far they are from the hero. */
+  mark(stage, seat) {
+    const spot = stage.spot(seat);
+    if (!spot) return;
+    const { draw, unit, reel } = this;
+    const [width, height] = reel.size;
+    // Never under the clock.
+    const [x, y] = [Math.max(0.05, Math.min(0.95, spot[0])) * width, Math.max(this.bar + 175 * unit, spot[1] * height - 10 * unit)];
+    const color = SIDES[stage.round.sides[seat] === 2 ? "T" : "CT"];
+    draw.save();
+    draw.beginPath();
+    draw.moveTo(x - 9 * unit, y - 12 * unit);
+    draw.lineTo(x + 9 * unit, y - 12 * unit);
+    draw.lineTo(x, y);
+    draw.fillStyle = color;
+    draw.fill();
+    draw.restore();
+    const apart = seat === reel.hero ? null : stage.apart(seat, reel.hero);
+    if (apart !== null) this.text(`${Math.round(apart)} m`, x, y - 24 * unit, 30, { weight: 900, align: "center", shadow: 0.8 });
+  }
+
+  /** What the clock says at a tick: `{ words, left, color, beat, stopped }`. */
+  time(round, tick) {
+    const { live, bomb } = round.about;
+    const when = (name) => bomb.find(({ moment }) => moment === name)?.tick ?? Infinity;
+    const [planted, defused] = [when("planted"), when("defused")];
+    if (tick >= defused) return { words: "DEFUSED", color: SIDES.CT, beat: Math.exp(-(tick - defused) / 64 / 0.14), stopped: false, since: 0 };
+    const since = (tick - planted) / 64;
+    const stopped = since >= 0 && since < HELD;
+    const fuse = since >= HELD;
+    const left = Math.max(0, fuse ? FUSE - since : ROUND - (Math.min(tick, planted) - live) / 64);
+    const tenths = !fuse && left < LAST;
+    // Rounded up, as the game does, until tenths matter.
+    const whole = tenths ? Math.floor(left * 10) / 10 : Math.ceil(left);
+    const words = `${Math.floor(whole / 60)}:${tenths ? (whole % 60).toFixed(1).padStart(4, "0") : String(whole % 60).padStart(2, "0")}`;
+    const color = fuse || left < LAST ? MINE : left < LATE ? AMBER : "#fff";
+    // Every second lands like a heartbeat once it is late.
+    const beat = stopped ? Math.exp(-since / 0.14) : !fuse && left < LATE ? Math.exp(-((Math.ceil(left) - left) % 1) / 0.16) : 0;
+    return { words, color, beat, stopped, since };
+  }
+
+  clock(shot, tick, second) {
+    const { draw, unit } = this;
+    const [width, height] = this.reel.size;
+    const round = this.rounds.get(shot.round);
+    const { words, color, beat, stopped, since } = this.time(round, tick);
+    const big = shot.clock === "big";
+    const size = big ? 330 : 62;
+    draw.save();
+    draw.font = `900 ${size * unit}px ${FACE}`;
+    draw.fontStretch = "normal";
+    draw.letterSpacing = "0px";
+    // Every digit gets the same room, so nothing jumps about.
+    const cell = Math.max(...[..."0123456789"].map((digit) => draw.measureText(digit).width));
+    const rooms = [...words].map((letter) => (/\d/.test(letter) ? cell : /[:.]/.test(letter) ? cell * 0.42 : draw.measureText(letter).width));
+    const scale = 1 + (big ? 0.05 : 0.14) * beat;
+    const y = big ? height * 0.62 : this.bar + 84 * unit;
+    draw.translate(width / 2, y - size * 0.36 * unit);
+    draw.scale(scale, scale);
+    draw.globalAlpha = big ? 0.94 * out(second / 0.2) : 1;
+    // Stopped by the plant it blinks.
+    if (stopped && since > 0.35 && Math.floor(since * 8) % 2) draw.globalAlpha *= 0.35;
+    let x = -rooms.reduce((sum, room) => sum + room, 0) / 2;
+    [...words].forEach((letter, index) => {
+      this.text(letter, x + rooms[index] / 2, size * 0.36 * unit, size, { weight: 900, align: "center", color, shadow: 0.55 });
+      x += rooms[index];
+    });
+    draw.restore();
+    if (!big) this.defuse(round, tick);
+  }
+
+  /** How far somebody is with defusing. */
+  defuse(round, tick) {
+    const { draw, unit, reel } = this;
+    const { bomb } = round.about;
+    const start = bomb.findLast(({ moment, tick: at }) => moment === "defuseStarted" && at <= tick);
+    const over = start && bomb.find((event) => event.tick > start.tick)?.tick;
+    if (!start || tick > (over ?? Infinity)) return;
+    const kit = round.track(round.seats.get(start.player), "kit", start.tick);
+    const all = kit ? 5 : 10;
+    const done = Math.min(1, (tick - start.tick) / 64 / all);
+    const [wide, high] = [380 * unit, 9 * unit];
+    const [x, y] = [(reel.size[0] - wide) / 2, this.bar + 104 * unit];
+    draw.save();
+    draw.fillStyle = "rgba(8,8,10,0.6)";
+    draw.fillRect(x, y, wide, high);
+    draw.fillStyle = SIDES.CT;
+    draw.fillRect(x, y, wide * done, high);
+    draw.restore();
+    this.text(`${kit ? "" : "NO KIT   "}${(all * (1 - done)).toFixed(1)}`, reel.size[0] / 2, y + 38 * unit, 25, { weight: 800, align: "center", space: 2.5, shadow: 0.8 });
+  }
+
+  /** The hero's kills of the round so far, piling up, and who was lost just now. */
   feed(shot, tick) {
     const { draw, unit, match, reel } = this;
     const round = this.rounds.get(shot.round);
     const mine = match.players[reel.hero].steamId;
-    const seen = round.about.kills.filter((kill) => kill.attacker === mine && kill.victimSide !== kill.attackerSide && kill.tick <= tick).slice(-5);
+    const ours = round.sides[reel.hero] === 2 ? "T" : "CT";
+    const mineToo = (kill) => kill.attacker === mine && kill.victimSide !== kill.attackerSide;
+    const seen = round.about.kills.filter((kill) => kill.tick <= tick && (mineToo(kill) || (reel.look.losses && kill.victimSide === ours && tick - kill.tick < MOURNED * 64))).slice(-7);
     const name = (steamId) => match.players.find((player) => player.steamId === steamId)?.name ?? "";
     const [high, gap, size] = [38, 7, 21];
     let y = this.bar + 40 * unit;
@@ -153,9 +264,11 @@ export class Titles {
       draw.roundRect(x, y, width, high * unit, 5 * unit);
       draw.fillStyle = "rgba(8,8,10,0.72)";
       draw.fill();
-      draw.lineWidth = 2.4 * unit;
-      draw.strokeStyle = MINE;
-      draw.stroke();
+      if (mineToo(kill)) {
+        draw.lineWidth = 2.4 * unit;
+        draw.strokeStyle = MINE;
+        draw.stroke();
+      }
       const base = y + (high / 2 + size * 0.36) * unit;
       x += pad;
       this.text(names[0], x, base, size, { color: SIDES[kill.attackerSide], shadow: 0 });

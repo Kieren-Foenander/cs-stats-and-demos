@@ -155,7 +155,7 @@ pub fn all() -> Vec<(Script, Status, u64)> {
 }
 
 /// A piece of music that has been listened to.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Tune {
     #[serde(skip)]
     pub file: PathBuf,
@@ -202,16 +202,16 @@ pub fn tune(track: &str) -> Result<Tune> {
         bail!("{track:?} is neither a file nor a piece of a music kit");
     };
     let base = music_root().join(kit).join(piece);
-    if !base.with_extension("json").is_file() {
+    if !music_root().join(kit).join("kit.json").is_file() {
         take(&[kit]).with_context(|| format!("taking {kit} out of the game"))?;
     }
-    let mut tune = read_tune(&base.with_extension("json"))
-        .with_context(|| format!("{kit} has no {piece} that a movie can use"))?;
+    // Nothing is known of the beats of the short ones.
+    let mut tune = read_tune(&base.with_extension("json")).unwrap_or_default();
     tune.file = ["ogg", "mp3", "wav"]
         .iter()
         .map(|kind| base.with_extension(kind))
         .find(|file| file.is_file())
-        .ok_or_else(|| anyhow!("{track} is missing"))?;
+        .ok_or_else(|| anyhow!("{kit} has no {piece}"))?;
     Ok(tune)
 }
 

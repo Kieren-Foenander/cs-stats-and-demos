@@ -256,6 +256,8 @@ export class Actor {
     if (state.fallen !== undefined) {
       puppet.hold(null);
       puppet.strike([["world-death_chest_a", 1, state.fallen / TICKS]]);
+      // Lying still, clips leave the back alone too; without this it would sit up again.
+      for (const { bone, straight } of puppet.spine) straight.copy(bone.quaternion);
       return;
     }
     const gun = this.gunOf(state, this.player, tick);
@@ -266,7 +268,15 @@ export class Actor {
     if (kind === "plant" || kind === "defuse") {
       const clip = kind === "plant" ? own[low ? "plantLow" : "plantBody"] : low ? "world-defuse_crouch_loop_rifle" : "world-defuse_loop_rifle";
       const length = puppet.length(clip);
-      if (length > 0) return puppet.strike([[clip, 1, kind === "plant" ? time : time % length]]);
+      if (length > 0) {
+        puppet.strike([[clip, 1, kind === "plant" ? time : time % length]]);
+        if (kind === "defuse") {
+          // Both hands are at the bomb, and so are the eyes.
+          puppet.hold(null);
+          this.lean(puppet, state.pitch);
+        }
+        return;
+      }
     }
     const busy = { reload: own[low ? "reloadLow" : "reloadBody"] ?? own.reloadBody, throw: own.throwBody, toss: own.tossBody }[kind];
     const left = busy ? puppet.length(busy) - time : -1;

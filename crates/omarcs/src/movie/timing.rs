@@ -73,45 +73,46 @@ fn speed(shot: &Shot, tick: f32) -> f32 {
     now.clamp(0.02, 16.0)
 }
 
-/// Lengthens or shortens every shot a little so that its first kill and its
-/// end land on a beat. `beats` are in seconds of film, `kills` ticks that
-/// matter, and `free` says how far a shot may reach: its first and last tick.
-pub fn sync(shots: &mut [Shot], beats: &[f32], kills: &[i32], free: impl Fn(&Shot) -> (i32, i32)) {
-    let nearest = |second: f32| {
-        beats
-            .iter()
-            .copied()
-            .min_by(|a, b| (a - second).abs().total_cmp(&(b - second).abs()))
-            .filter(|beat| (beat - second).abs() <= REACH)
+fn nearest(beats: &[f32], second: f32) -> Option<f32> {
+    beats
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - second).abs().total_cmp(&(b - second).abs()))
+        .filter(|beat| (beat - second).abs() <= REACH)
+}
+
+fn inside(shot: &Shot, kills: &[i32]) -> impl DoubleEndedIterator<Item = i32> {
+    let ticks = shot.from..=shot.to;
+    kills
+        .iter()
+        .copied()
+        .filter(move |kill| ticks.contains(kill))
+}
+
+/// Moves the beginning of a shot a little so that its first kill lands on a
+/// beat. `beats` are in seconds of film and the shot begins at `start`;
+/// `first` is the earliest tick it may use.
+pub fn land(shot: &mut Shot, start: f32, beats: &[f32], kills: &[i32], first: i32) {
+    let Some(kill) = inside(shot, kills).next() else {
+        return;
     };
-    let mut start = 0.0;
-    for shot in shots {
-        let (first, last) = free(shot);
-        let inside = |shot: &Shot| {
-            kills
-                .iter()
-                .copied()
-                .filter(|kill| (shot.from..=shot.to).contains(kill))
-                .collect::<Vec<_>>()
-        };
-        let landed = inside(shot);
-        if let Some(kill) = landed.first() {
-            let lead = Clock::new(shot).second(*kill as f32);
-            if let Some(beat) = nearest(start + lead) {
-                let wanted = (beat - start).max(BEFORE);
-                let more = ((wanted - lead) * RATE * shot.speed).round() as i32;
-                shot.from = (shot.from - more).clamp(first, *kill);
-            }
-        }
-        let clock = Clock::new(shot);
-        if let Some(beat) = nearest(start + clock.length()) {
-            let more = (beat - start - clock.length()) * RATE * shot.speed;
-            let least = landed
-                .last()
-                .map_or(shot.from + 16, |kill| kill + (AFTER * RATE) as i32);
-            shot.to = (shot.to + more.round() as i32).clamp(least.min(last), last);
-        }
-        start += Clock::new(shot).length();
+    let lead = Clock::new(shot).second(kill as f32);
+    if let Some(beat) = nearest(beats, start + lead) {
+        let wanted = (beat - start).max(BEFORE);
+        let more = ((wanted - lead) * RATE * shot.speed).round() as i32;
+        shot.from = (shot.from - more).clamp(first, kill);
+    }
+}
+
+/// Moves the end of a shot a little so that the cut lands on a beat.
+pub fn part(shot: &mut Shot, start: f32, beats: &[f32], kills: &[i32], last: i32) {
+    let length = Clock::new(shot).length();
+    if let Some(beat) = nearest(beats, start + length) {
+        let more = (beat - start - length) * RATE * shot.speed;
+        let least = inside(shot, kills)
+            .next_back()
+            .map_or(shot.from + 16, |kill| kill + (AFTER * RATE) as i32);
+        shot.to = (shot.to + more.round() as i32).clamp(least.min(last), last);
     }
 }
 
@@ -130,6 +131,12 @@ mod tests {
             ramps: Vec::new(),
             enter: Enter::Cut,
             caption: None,
+            clock: None,
+            xray: None,
+            mark: None,
+            music: None,
+            sounds: Vec::new(),
+            loud: 1.0,
             note: String::new(),
         }
     }
@@ -162,7 +169,12 @@ mod tests {
     fn kills_and_cuts_land_on_beats() {
         let mut shots = vec![shot(1000, 1150), shot(2000, 2100)];
         let beats = (0..20).map(|beat| beat as f32 * 0.5).collect::<Vec<_>>();
-        sync(&mut shots, &beats, &[1100, 2060], |_| (900, 3000));
+        let mut start = 0.0;
+        for shot in &mut shots {
+            land(shot, start, &beats, &[1100, 2060], 900);
+            part(shot, start, &beats, &[1100, 2060], 3000);
+            start += Clock::new(shot).length();
+        }
         let mut start = 0.0;
         for (shot, kill) in shots.iter().zip([1100.0, 2060.0]) {
             let clock = Clock::new(shot);

@@ -31,33 +31,56 @@ The user is the hero of their matches.
 
 To make a frag movie:
 1. find_highlights lists the best rounds. Take the `match` and `highlight` ids from there.
-2. make_movie writes a complete movie about one or more highlights of a match: a list of shots with \
-several points of view, slow motion and titles. It does not film yet.
-3. look_at_movie shows stills of the shots. Always look, and judge like a film editor: is the person or the \
+2. get_round has the ticks of everything that happened. Read it and find the story before anything else: who was \
+left, how much time there was, where the bomb was, why the hero did what they did.
+3. make_movie writes a complete movie about one or more highlights of a match: a list of shots. It does not film yet.
+4. look_at_movie shows stills of the shots. Always look, and judge like a film editor: is the person or the \
 kill in the picture, is it varied, does anything block the view?
-4. edit_movie changes what is not good yet. get_round has the ticks of everything that happened.
-5. render_movie films it in the background; movie_status with `wait` tells when it is ready and where the \
+5. edit_movie changes what does not serve the story.
+6. render_movie films it in the background; movie_status with `wait` tells when it is ready and where the \
 video is. Rendering takes minutes, so look at stills first, and tell the user the path of the video.
 
-Times: a Demo has 64 ticks a second. A shot shows `from` to `to` of a round at `speed` (0.3 is slow motion); \
-`ramps` change the speed inside a shot. Shots of 1.5 to 4 seconds of film work best. Show each kill out of the \
-hero's eyes, and the best ones once more from outside.
+What makes one good:
+- It tells the round, not a list of kills. Someone who was not there must understand why the last kill was hard.
+- Show each kill once, out of the hero's eyes, whole: finding them, aiming, hitting. Another view of the same kill \
+only if it shows something new.
+- Waiting is tension. If the hero hid or held an angle, keep it in real time, with the clock, and cut between them \
+and whoever is coming.
+- Show enemies from outside (follow, tripod), not out of their eyes: nobody knows whose arms those are.
+- Contrast: stop the music when it gets tense and bring it back on the kill that ends it.
+- Do not give away the ending in the title. Show how the round ended, not only the last kill.
+
+Times: a Demo has 64 ticks a second. A shot shows `from` to `to` of a round at `speed` (0.3 is slow motion, 7 a \
+rotation in a second); `ramps` change the speed inside a shot. Shots of 1.5 to 4 seconds of film work best.
 
 Cameras (`camera.kind`):
-- eyes {who}: what someone saw. `who` is \"hero\", a name or a SteamID64; the enemy's eyes work too.
+- eyes {who}: what someone saw. `who` is \"hero\", a name or a SteamID64.
 - follow {who, angle, distance, height, drift, fov}: moves with someone. Angle 0 is in front of them, 90 to \
 their left, 180 behind; metres; drift is how many degrees it goes round them.
-- tripod {who, angle, distance, height, aim, fov}: stands still and turns after them; aim is how many metres above the ground it points.
-- duel {near, far}: past one person onto another.
+- tripod {who, angle, distance, height, aim, fov, push}: stands still and turns after them; aim is how many metres \
+above the ground it points; push slides it so many metres nearer.
+- duel {near, far}: past one person onto another; with xray on `far` it also works through walls.
 - bullet {tick}: rides along with the bullet of the kill at that tick.
 - descend {who, height}: from high above the map down to someone; needs open sky.
-- path {points:[{tick, at:[x,y,z], pitch, yaw, roll, fov}]}: exact, in game units.
+- path {points:[{tick, at:[x,y,z], pitch, yaw, roll, fov, focus, open}]}: exact, in game units.
 Whatever is left out is chosen by trying what is free at that place on the map, so leave numbers out unless a \
 still showed that they need changing. To let a camera be chosen again, set it with only its kind and who.
 
-enter: cut, whip, flash or fade. caption: {text, small, style: title|punch|corner}. \
-look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed}. \
-music: {track: \"kit/piece\" from list_music or the absolute path of an audio file, start, volume, sync}.";
+More for a shot:
+- clock: small (at the top) or big (across the picture, behind the hero): the time the round has left, then the bomb. \
+Defusing shows under it by itself.
+- xray: someone whose shape glows through walls. mark: someone to point at, with their distance to the hero.
+- caption: {text, small, style, at}; style is title, punch (lands hard), corner, or note (a line under the clock); \
+`at` is the tick it appears at.
+- music: {at, track, start, lands, volume, muffle, fade}: what the music does from tick `at` on. volume 0 is \
+silence; `start` jumps to a second of the track; `lands` has that second fall on `at` and plays up to it; muffle \
+takes away everything above so many hertz.
+- sounds: [{kind, from, to, volume}]; kind is heartbeat, ticking, riser, boom or drone. Use them sparingly: steps and \
+the keypad of the bomb say more. loud: how loud the game is, 1.5 for quiet steps.
+- enter: cut, whip, flash or fade.
+
+look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed, losses}. \
+music of the movie: {track: \"kit/piece\" from list_music or the absolute path of an audio file, start, volume, sync}.";
 
 type Loaded = Arc<LoadedMatch>;
 
@@ -574,7 +597,7 @@ fn tools() -> Value {
     let match_id = json!({ "type": "string", "description": "Id of a match, from list_matches or find_highlights" });
     let map =
         json!({ "type": "string", "description": "Only this map, such as cache or de_mirage" });
-    let look = json!({ "type": "object", "description": "{grade: game|warm|cold|noir, blur: 0-1, bars: 0 or 2.39, crosshair: bool, killFeed: bool}" });
+    let look = json!({ "type": "object", "description": "{grade: game|warm|cold|noir, blur: 0-1, bars: 0 or 2.39, crosshair: bool, killFeed: bool, losses: bool (teammates lost, in the same corner)}" });
     let music = json!({
         "type": "object",
         "description": "Music that cuts and kills are timed to",
@@ -655,8 +678,8 @@ fn tools() -> Value {
                     "type": "array",
                     "description": "Changes to single shots. Shots are counted from 1, as they were before any of these changes.",
                     "items": { "oneOf": [
-                        { "type": "object", "description": "Replaces fields of a shot, such as camera, from, to, speed, caption; null takes one away", "properties": { "change": { "type": "object", "properties": { "shot": { "type": "integer" }, "set": { "type": "object" } }, "required": ["shot", "set"] } }, "required": ["change"] },
-                        { "type": "object", "description": "Puts a new shot after another; 0 is before the first", "properties": { "add": { "type": "object", "properties": { "after": { "type": "integer" }, "shot": { "type": "object", "description": "{round, from, to, camera: {kind, who, …}, speed, ramps: [{from, to, speed}], enter, caption, note}" } }, "required": ["after", "shot"] } }, "required": ["add"] },
+                        { "type": "object", "description": "Replaces fields of a shot, such as camera, from, to, speed, caption, clock, music; null takes one away", "properties": { "change": { "type": "object", "properties": { "shot": { "type": "integer" }, "set": { "type": "object" } }, "required": ["shot", "set"] } }, "required": ["change"] },
+                        { "type": "object", "description": "Puts a new shot after another; 0 is before the first", "properties": { "add": { "type": "object", "properties": { "after": { "type": "integer" }, "shot": { "type": "object", "description": "{round, from, to, camera: {kind, who, …}, speed, ramps: [{from, to, speed}], enter, caption, clock, xray, mark, music, sounds, loud, note}" } }, "required": ["after", "shot"] } }, "required": ["add"] },
                         { "type": "object", "properties": { "remove": { "type": "object", "properties": { "shot": { "type": "integer" } }, "required": ["shot"] } }, "required": ["remove"] },
                     ] },
                 },

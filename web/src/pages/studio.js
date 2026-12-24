@@ -4,7 +4,7 @@ import { clock } from "../clock.js";
 import { FilmStage, knock } from "../movie/film.js";
 import { Lens } from "../movie/lens.js";
 import { soundtrack, wav } from "../movie/sound.js";
-import { Titles } from "../movie/titles.js";
+import { sideColor, Titles } from "../movie/titles.js";
 import { loadMatch, loadRound } from "../round.js";
 import { api, h, prepare } from "../ui.js";
 
@@ -96,7 +96,9 @@ class Camera {
     const next = reel.shots[index + 1] ?? null;
     const count = shot.seat === null ? layers[1] : layers[0];
     const open = reel.look.blur / reel.fps;
-    const behind = written && shot.seat === null && Boolean(shot.caption?.text) && shot.caption.style !== "corner";
+    const ghost = shot.xray ?? null;
+    // Big words stand behind the hero.
+    const behind = written && shot.seat === null && ghost === null && (shot.clock === "big" || ["title", "punch"].includes(shot.caption?.text && shot.caption.style));
     lens.open();
     for (let layer = 0; layer < count; layer++) {
       const now = Math.min(shot.seconds - 1e-4, second + ((layer + 0.5) / count) * open);
@@ -104,15 +106,15 @@ class Camera {
       stage.set(shot, now, { lens: onLens((layer * 7) % count, count), next });
       stage.game.repeats = layer % SHADOWS > 0;
       stage.draw(0);
-      lens.expose(1 / count, behind ? stage.hero() : null, stage.camera);
+      lens.expose(1 / count, ghost !== null ? stage.body(ghost) : behind ? stage.body(reel.hero) : null, stage.camera);
       await stage.game.sharpening;
     }
     stage.game.repeats = false;
-    const words = titles.paint(written ? shot : { ...shot, caption: null }, second, { stage, hero: stage.across(), blind: shot.seat === null ? 0 : stage.round.blind(shot.seat, stage.tick) * 0.92 });
+    const words = titles.paint(written ? shot : { ...shot, caption: null, clock: null, mark: undefined }, second, { stage, hero: stage.across(), blind: shot.seat === null ? 0 : stage.round.blind(shot.seat, stage.tick) * 0.92 });
     const last = index === reel.shots.length - 1;
     const flash = shot.enter === "flash" ? Math.max(0, 1 - second / FLASH) ** 2 * 0.8 : 0;
     const fade = Math.min(shot.enter === "fade" ? second / FADE : 1, last ? (shot.seconds - second) / FADE : 1);
-    lens.finish(words, { knock: written ? knock(shot, second) : 0, flash: written ? flash : 0, fade: written ? Math.max(0, Math.min(1, fade)) : 1, seed, gain: this.gain });
+    lens.finish(words, { knock: written ? knock(shot, second) : 0, flash: written ? flash : 0, fade: written ? Math.max(0, Math.min(1, fade)) : 1, seed, gain: this.gain, ghost: ghost === null ? null : sideColor(stage.round.sides[ghost]) });
   }
 }
 

@@ -283,10 +283,12 @@ impl Site {
                 .as_ref()
                 .map(|studio| json_reply(studio.reel()))
                 .context("no movie is being made here"),
-            ["api", "studio", "music"] => match self.studio.as_ref().and_then(|it| it.music()) {
-                Some(path) => return whole_file(path),
-                None => Err(anyhow!("the movie has no music")),
-            },
+            ["api", "studio", "music", number] => {
+                match self.studio.as_ref().and_then(|it| it.music(number)) {
+                    Some(path) => return whole_file(path),
+                    None => Err(anyhow!("the movie does not have that music")),
+                }
+            }
             ["api", "steam"] => Ok(json_reply(self.steam.status())),
             ["api", "settings"] => Ok(json_reply(game_look())),
             ["api", "scene", map] => self.scene(map).map(json_reply),

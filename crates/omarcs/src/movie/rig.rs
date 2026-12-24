@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use super::script::{Camera, Point, Shot};
+use super::script::{Camera, Caption, CaptionStyle, Point, Shot};
 use super::set::{METRE, Set, Stance, Vec3, add, angles, apart, between, heading, length, turn};
 use super::timing::Clock;
 use crate::match_facts::PlayerId;
@@ -77,8 +77,8 @@ impl Walk {
         });
         Ok(Self {
             from: from as f32,
-            places: steady(&stances, |stance| stance.origin),
-            chests: steady(&stances, Stance::chest),
+            places: steady(&stances, shot.speed, |stance| stance.origin),
+            chests: steady(&stances, shot.speed, Stance::chest),
             facing: f32::atan2(sin, cos).to_degrees(),
         })
     }
@@ -98,9 +98,10 @@ impl Walk {
     }
 }
 
-fn steady(stances: &[Stance], of: impl Fn(&Stance) -> Vec3) -> Vec<Vec3> {
+/// Sped up, the same jerks come faster and need more smoothing.
+fn steady(stances: &[Stance], speed: f32, of: impl Fn(&Stance) -> Vec3) -> Vec<Vec3> {
     let points = stances.iter().map(of).collect::<Vec<_>>();
-    blur(&points, STEADY)
+    blur(&points, STEADY * speed.max(1.0))
 }
 
 fn blur(points: &[Vec3], over: f32) -> Vec<Vec3> {
@@ -207,6 +208,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                                 height,
                                 drift,
                                 aim: None,
+                                push: 0.0,
                                 fov: fov.unwrap_or(42.0),
                                 aside: aside(shot, angle, fov.unwrap_or(42.0)),
                             };
@@ -247,6 +249,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
             height,
             fov,
             aim,
+            push,
         } => {
             let player = set.player(who)?;
             let walk = Walk::new(set, player, shot)?;
@@ -268,6 +271,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                                 height,
                                 drift: 0.0,
                                 aim: *aim,
+                                push: push.unwrap_or(0.0),
                                 fov,
                                 aside: aside(shot, angle, fov),
                             },
@@ -295,6 +299,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                                     height: Some(height),
                                     fov: Some(fov),
                                     aim: *aim,
+                                    push: *push,
                                 }),
                             },
                         ));
@@ -391,14 +396,20 @@ struct Round {
     aside: f32,
     /// How high above the ground to point, in metres, if not at their chest.
     aim: Option<f32>,
+    /// How many metres nearer the camera ends up than it starts.
+    push: f32,
 }
 
 /// Room for words beside someone, or else for where they are going: someone
 /// moving left through the picture has more of it in front of them.
 fn aside(shot: &Shot, angle: f32, fov: f32) -> f32 {
     let way = angle.to_radians().sin();
-    if shot.caption.is_some() {
+    let beside = |caption: &Caption| caption.style != CaptionStyle::Note;
+    if shot.caption.as_ref().is_some_and(beside) {
         0.34 * fov * way.signum()
+    } else if shot.mark.is_some() {
+        // Out from under the clock.
+        0.24 * fov * way.signum()
     } else {
         0.13 * fov * way
     }
@@ -481,6 +492,7 @@ fn tripod(set: &Set, walk: &Walk, ticks: &[f32], round: &Round) -> Option<Vec<Vi
         fov,
         aside,
         aim,
+        push,
         ..
     } = *round;
     // Where they are a little after the middle, so they come towards it.
@@ -495,13 +507,21 @@ fn tripod(set: &Set, walk: &Walk, ticks: &[f32], round: &Round) -> Option<Vec<Vi
         [0.0, 0.0, height * METRE],
         1.0,
     );
-    if set.free(target, at) < 1.0 || set.room(at, WALL) < WALL {
+    // It ends where it was asked to stand, having come from further away.
+    let back = add(at, heading(walk.facing + angle), push * METRE);
+    if set.free(target, at) < 1.0
+        || set.room(at, WALL) < WALL
+        || (push != 0.0 && (set.free(at, back) < 1.0 || set.room(back, WALL) < WALL))
+    {
         return None;
     }
+    let last = (ticks.len() - 1).max(1) as f32;
     Some(
         ticks
             .iter()
-            .map(|tick| {
+            .enumerate()
+            .map(|(place, tick)| {
+                let at = between(back, at, place as f32 / last);
                 view(Aim {
                     at,
                     target: match aim {
@@ -686,8 +706,8 @@ fn along(points: &[Point], tick: f32) -> View {
         yaw: round(|point| point.yaw),
         roll: round(|point| point.roll),
         fov: bend(a.fov, b.fov, c.fov, d.fov),
-        focus: 4.0 * METRE,
-        open: 0.0,
+        focus: bend(a.focus, b.focus, c.focus, d.focus).max(0.1) * METRE,
+        open: bend(a.open, b.open, c.open, d.open).max(0.0),
     }
 }
 

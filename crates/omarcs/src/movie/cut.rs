@@ -6,16 +6,14 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::library;
+use super::library::{self, Tune};
 use super::rig::{self, PLACES, Take, View};
-use super::script::{Camera, Caption, Enter, Look, Script};
+use super::script::{Camera, Caption, ClockStyle, EffectKind, Enter, Look, Script, Shot};
 use super::set::Set;
-use super::timing::{Clock, sync};
+use super::timing::{Clock, land, part};
 
 /// Longer movies than this would take hours and fill the disk.
 const LONGEST: f32 = 15.0 * 60.0;
-/// Seconds of music under the title when nothing says where it starts.
-const RUN_UP: f32 = 0.0;
 
 /// A movie with nothing left to decide. The website draws exactly this.
 #[derive(Serialize)]
@@ -38,14 +36,28 @@ pub struct Reel {
     pub shots: Vec<Piece>,
 }
 
+/// The music from beginning to end.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
-    pub track: String,
     #[serde(skip)]
-    pub file: PathBuf,
+    pub files: Vec<PathBuf>,
+    pub parts: Vec<Part>,
+}
+
+/// A stretch in which the music does one thing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    /// Which of the files.
+    pub file: usize,
+    /// The second of the film it begins at, and the second of the file.
     pub start: f32,
+    pub from: f32,
     pub volume: f32,
+    /// In hertz, 0 for all of it.
+    pub muffle: f32,
+    pub fade: f32,
 }
 
 #[derive(Serialize)]
@@ -57,6 +69,18 @@ pub struct Piece {
     pub enter: Enter,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caption: Option<Caption>,
+    /// The second of the shot the caption appears at.
+    pub said: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockStyle>,
+    /// Who shows through walls, by place in the match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xray: Option<usize>,
+    /// Who is pointed at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<usize>,
+    pub sounds: Vec<Sound>,
+    pub loud: f32,
     /// Whose eyes it is seen with, or null.
     pub seat: Option<usize>,
     pub ticks: Vec<f32>,
@@ -66,6 +90,16 @@ pub struct Piece {
     pub kills: Vec<(f32, usize)>,
     #[serde(skip)]
     pub seen: f32,
+}
+
+/// A sound the game does not make, in seconds of the shot.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sound {
+    pub kind: EffectKind,
+    pub from: f32,
+    pub to: f32,
+    pub volume: f32,
 }
 
 pub struct Cut {
@@ -111,57 +145,7 @@ pub fn cut(set: &Set, script: &Script) -> Result<Cut> {
         .filter(|kill| kill.attacker == Some(set.hero) && kill.attacker_side != kill.victim_side)
         .map(|kill| kill.tick)
         .collect::<Vec<_>>();
-    let music = match &mut script.music {
-        None => None,
-        Some(music) => match library::tune(&music.track) {
-            Err(problem) => {
-                notes.push(format!("There is no music: {problem:#}."));
-                None
-            }
-            Ok(tune) => {
-                let start = music.start.unwrap_or_else(|| {
-                    // The first kill lands where the music opens up.
-                    let mut now = 0.0;
-                    let first = script.shots.iter().find_map(|shot| {
-                        let clock = Clock::new(shot);
-                        let kill = kills
-                            .iter()
-                            .find(|kill| (shot.from..=shot.to).contains(kill));
-                        let at = kill.map(|kill| now + clock.second(*kill as f32));
-                        now += clock.length();
-                        at
-                    });
-                    first
-                        .and_then(|first| {
-                            tune.best
-                                .iter()
-                                .chain(&tune.drops)
-                                .map(|drop| drop - first)
-                                .find(|start| *start >= 0.0)
-                        })
-                        .unwrap_or(RUN_UP)
-                });
-                if music.sync {
-                    let beats = tune
-                        .beats
-                        .iter()
-                        .map(|beat| beat - start)
-                        .filter(|beat| *beat >= 0.0)
-                        .collect::<Vec<_>>();
-                    sync(&mut script.shots, &beats, &kills, |shot| {
-                        span(set, shot.round).unwrap_or((shot.from, shot.to))
-                    });
-                }
-                music.start = Some(start);
-                Some(Score {
-                    track: music.track.clone(),
-                    file: tune.file,
-                    start,
-                    volume: music.volume,
-                })
-            }
-        },
-    };
+    let music = compose(set, &mut script, &kills, &mut notes);
     let mut shots = Vec::new();
     let mut now = 0.0;
     for (index, shot) in script.shots.iter_mut().enumerate() {
@@ -174,7 +158,7 @@ pub fn cut(set: &Set, script: &Script) -> Result<Cut> {
                 take.seen * 100.0
             ));
         }
-        shots.push(piece(shot, &clock, &take, &kills, now, set));
+        shots.push(piece(shot, &clock, &take, &kills, now, set)?);
         now += clock.length();
         if let Some(camera) = take.chosen {
             shot.camera = camera;
@@ -207,21 +191,42 @@ pub fn cut(set: &Set, script: &Script) -> Result<Cut> {
 }
 
 fn piece(
-    shot: &super::script::Shot,
+    shot: &Shot,
     clock: &Clock,
     take: &Take,
     kills: &[i32],
     start: f32,
     set: &Set,
-) -> Piece {
+) -> Result<Piece> {
     let count = (clock.length() * PLACES).ceil().max(1.0) as usize + 1;
     let round = span(set, shot.round).unwrap_or_default();
-    Piece {
+    let seat = |who: &Option<String>| {
+        who.as_ref()
+            .map(|who| set.seat(set.player(who)?))
+            .transpose()
+    };
+    let second = |tick: Option<i32>, otherwise: i32| clock.second(tick.unwrap_or(otherwise) as f32);
+    Ok(Piece {
         round: shot.round,
         start,
         seconds: clock.length(),
         enter: shot.enter,
         caption: shot.caption.clone(),
+        said: second(shot.caption.as_ref().and_then(|it| it.at), shot.from),
+        clock: shot.clock,
+        xray: seat(&shot.xray)?,
+        mark: seat(&shot.mark)?,
+        sounds: shot
+            .sounds
+            .iter()
+            .map(|sound| Sound {
+                kind: sound.kind,
+                from: second(sound.from, shot.from),
+                to: second(sound.to, shot.to),
+                volume: sound.volume,
+            })
+            .collect(),
+        loud: shot.loud,
         seat: take.seat,
         ticks: (0..count)
             .map(|place| clock.tick(place as f32 / PLACES))
@@ -253,7 +258,157 @@ fn piece(
             .map(|(before, kill)| (clock.second(*kill as f32), before + 1))
             .collect(),
         seen: take.seen,
+    })
+}
+
+/// The tracks of a movie, each listened to once.
+#[derive(Default)]
+struct Shelf {
+    tracks: Vec<(String, Tune)>,
+    notes: Vec<String>,
+}
+
+impl Shelf {
+    fn find(&mut self, track: &str) -> Option<usize> {
+        if let Some(known) = self.tracks.iter().position(|(name, _)| name == track) {
+            return Some(known);
+        }
+        match library::tune(track) {
+            Err(problem) => {
+                self.notes
+                    .push(format!("There is no music from {track}: {problem:#}."));
+                None
+            }
+            Ok(tune) => {
+                self.tracks.push((track.to_owned(), tune));
+                Some(self.tracks.len() - 1)
+            }
+        }
     }
+
+    /// The beats of whatever a part plays, in seconds of film.
+    fn beats(&self, part: &Part) -> Vec<f32> {
+        if part.volume <= 0.0 {
+            return Vec::new();
+        }
+        self.tracks[part.file]
+            .1
+            .beats
+            .iter()
+            .map(|beat| beat - part.from + part.start)
+            .filter(|beat| *beat >= part.start - 0.01)
+            .collect()
+    }
+}
+
+/// Puts the music under the shots and, if it is to be in time, the shots on
+/// the music.
+fn compose(
+    set: &Set,
+    script: &mut Script,
+    kills: &[i32],
+    notes: &mut Vec<String>,
+) -> Option<Score> {
+    let mut shelf = Shelf::default();
+    let mut parts: Vec<Part> = Vec::new();
+    let in_time = script.music.as_ref().is_none_or(|music| music.sync);
+    let mut beats = Vec::new();
+    if let Some(music) = &mut script.music
+        && let Some(file) = shelf.find(&music.track)
+    {
+        let start = music
+            .start
+            .unwrap_or_else(|| opening(&script.shots, &shelf.tracks[file].1, kills));
+        music.start = Some(start);
+        let part = Part {
+            file,
+            start: 0.0,
+            from: start,
+            volume: music.volume,
+            muffle: 0.0,
+            fade: 0.4,
+        };
+        beats = if in_time {
+            shelf.beats(&part)
+        } else {
+            Vec::new()
+        };
+        parts.push(part);
+    }
+    let mut now = 0.0;
+    for shot in &mut script.shots {
+        let (first, last) = span(set, shot.round).unwrap_or((shot.from, shot.to));
+        land(shot, now, &beats, kills, first);
+        if let Some(cue) = shot.music.clone() {
+            let clock = Clock::new(shot);
+            let on = clock.second(cue.at.unwrap_or(shot.from) as f32);
+            let before = parts.last();
+            let next = match &cue.track {
+                Some(track) => shelf.find(track),
+                None => before.map(|part| part.file),
+            };
+            if let Some(file) = next {
+                let same = before.filter(|part| part.file == file);
+                let (start, from) = match (cue.start, cue.lands) {
+                    (_, Some(second)) => (now + (on - second).max(0.0), (second - on).max(0.0)),
+                    (Some(second), None) => (now + on, second),
+                    // It plays on.
+                    (None, None) => (
+                        now + on,
+                        same.map_or(0.0, |part| part.from + now + on - part.start),
+                    ),
+                };
+                let part = Part {
+                    file,
+                    start,
+                    from,
+                    volume: cue.volume.or(same.map(|part| part.volume)).unwrap_or(1.0),
+                    muffle: cue.muffle.or(same.map(|part| part.muffle)).unwrap_or(0.0),
+                    fade: cue.fade.unwrap_or(0.05).max(0.005),
+                };
+                beats = if in_time {
+                    shelf.beats(&part)
+                } else {
+                    Vec::new()
+                };
+                parts.push(part);
+            }
+        }
+        part(shot, now, &beats, kills, last);
+        now += Clock::new(shot).length();
+    }
+    notes.append(&mut shelf.notes);
+    (!parts.is_empty()).then(|| Score {
+        files: shelf
+            .tracks
+            .into_iter()
+            .map(|(_, tune)| tune.file)
+            .collect(),
+        parts,
+    })
+}
+
+/// Where a track has to start for the first kill to land where it opens up.
+fn opening(shots: &[Shot], tune: &Tune, kills: &[i32]) -> f32 {
+    let mut now = 0.0;
+    let first = shots.iter().find_map(|shot| {
+        let clock = Clock::new(shot);
+        let kill = kills
+            .iter()
+            .find(|kill| (shot.from..=shot.to).contains(kill));
+        let at = kill.map(|kill| now + clock.second(*kill as f32));
+        now += clock.length();
+        at
+    });
+    first
+        .and_then(|first| {
+            tune.best
+                .iter()
+                .chain(&tune.drops)
+                .map(|drop| drop - first)
+                .find(|start| *start >= 0.0)
+        })
+        .unwrap_or(0.0)
 }
 
 /// The ticks a shot of a round may use.

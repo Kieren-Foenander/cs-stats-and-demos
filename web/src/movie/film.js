@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { clock } from "../clock.js";
 import { ReplayStage } from "../replay3d.js";
 import { SECOND } from "../round.js";
-import { FOV, radians } from "../stage.js";
+import { FOV, place, radians } from "../stage.js";
 
 /** Beyond this many metres the shadows of people are not worth following. */
 const NEAR = 8;
@@ -135,16 +135,31 @@ export class FilmStage extends ReplayStage {
     if (sweep) camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), radians(sweep)));
   }
 
-  /** The body of the hero alone, to keep words behind it. Null while they are out of sight. */
-  hero() {
-    const actor = this.actors[this.reel.hero];
+  /** The body of someone alone, or null while they are not on the map. */
+  body(seat) {
+    const actor = this.actors[seat];
     const body = actor && Object.values(actor.sides).find((side) => side?.root?.visible && side.root.parent);
     return body?.root ?? null;
   }
 
+  /** Where someone's head is in the picture, from 0 to 1 across and down, or null behind the camera. */
+  spot(seat) {
+    const state = this.ticks.at(seat, this.tick);
+    if (!(state?.health > 0)) return null;
+    const [x, y, z] = state.origin;
+    const at = place([x, y, z + 84 - 18 * state.duck]).project(this.camera);
+    return at.z > 1 ? null : [(at.x + 1) / 2, (1 - at.y) / 2];
+  }
+
+  /** How many metres two people are apart. */
+  apart(one, other) {
+    const [a, b] = [one, other].map((seat) => this.seen(seat, this.tick)?.origin);
+    return a && b ? Math.hypot(...a.map((value, axis) => value - b[axis])) * INCH : null;
+  }
+
   /** Where the hero is across the picture, from 0 to 1. */
   across() {
-    const body = this.hero();
+    const body = this.body(this.reel.hero);
     if (!body) return 0.5;
     return (new THREE.Vector3().setFromMatrixPosition(body.matrixWorld).project(this.camera).x + 1) / 2;
   }

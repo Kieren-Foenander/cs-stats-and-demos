@@ -160,6 +160,12 @@ impl Story<'_> {
             ramps: Vec::new(),
             enter: Enter::Cut,
             caption: None,
+            clock: None,
+            xray: None,
+            mark: None,
+            music: None,
+            sounds: Vec::new(),
+            loud: 1.0,
             note: note.to_owned(),
         });
         self.shots.last_mut()
@@ -211,6 +217,7 @@ impl Story<'_> {
                 text: String::new(),
                 small: String::new(),
                 style: CaptionStyle::Title,
+                at: None,
             });
         }
         self.shot(
@@ -254,6 +261,7 @@ impl Story<'_> {
                     text: name,
                     small: String::new(),
                     style: CaptionStyle::Corner,
+                    at: None,
                 });
             }
             look = look.max(at + 26);
@@ -289,6 +297,7 @@ impl Story<'_> {
                     text,
                     small: String::new(),
                     style: CaptionStyle::Punch,
+                    at: None,
                 });
             }
             told = true;
@@ -384,6 +393,7 @@ impl Story<'_> {
                     text,
                     small: String::new(),
                     style: CaptionStyle::Punch,
+                    at: None,
                 });
             }
         }
@@ -398,6 +408,7 @@ impl Story<'_> {
                     height: Some(1.3),
                     fov: Some(60.0),
                     aim: Some(0.55),
+                    push: None,
                 },
                 1.0,
                 "Defusing to win the round",
@@ -477,5 +488,6 @@ fn tripod(who: &str) -> Camera {
         height: None,
         fov: None,
         aim: None,
+        push: None,
     }
 }
