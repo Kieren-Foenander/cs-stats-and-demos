@@ -9,10 +9,12 @@ pub struct Known {
     pub schema: Schema
     pub codes: Codes
     pub events: EventList
-    /// The string tables of the last full packet. A part that lacks an entry in
-    /// its own takes it from here, since the Rust parser starts every part with
-    /// the tables of the whole Demo, where later entries win.
-    pub last: Tables
+    /// The string tables of the whole Demo, where later entries win. A full
+    /// packet only lists the entries that changed since the one before, so
+    /// whatever a part has not seen yet comes from here.
+    pub tables: Tables
+    /// The string tables the Demo starts with, for updates of them.
+    pub kinds: Vec<TableKind>
 }
 
 /// An entity as the server numbers them.
@@ -85,10 +87,6 @@ pub struct Segment {
     round: RoundNotes = RoundNotes {}
     buys: Vec<Buy> = []
     decoys: Vec<Event> = []
-
-    // What the string tables did not have.
-    missed_classes: Vec<u32> = []
-    missed_users: [bool; 256] = [false; 256]
 
     // The facts.
     pub names: Names = Names {}
@@ -202,12 +200,10 @@ priv fn Segment.create(mut s: Segment, k: Known, own: Tables, d: [u8], mut b: Bi
         let (from, to) = own.baseline(at)
         let start: Bits = Bits { at: from * 8, end: to * 8 }
         s.update(k, own.bytes.view_of(), mut start, entity, BASELINE)?
-    } else if k.last.has_baseline(at) {
-        let (from, to) = k.last.baseline(at)
+    } else if k.tables.has_baseline(at) {
+        let (from, to) = k.tables.baseline(at)
         let start: Bits = Bits { at: from * 8, end: to * 8 }
-        s.update(k, k.last.bytes.view_of(), mut start, entity, BASELINE)?
-    } else if !s.missed_classes.contains(class) {
-        s.missed_classes.push(class)
+        s.update(k, k.tables.bytes.view_of(), mut start, entity, BASELINE)?
     }
 }
 

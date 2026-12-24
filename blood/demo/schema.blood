@@ -232,9 +232,6 @@ priv struct Layout {
     asked: bool
 }
 
-@derive(Copy)
-priv struct Range { from: u32, to: u32 }
-
 /// Works through the send tables. Lives only while a `Schema` is built.
 priv struct Builder {
     out: Schema = Schema {}
@@ -256,7 +253,7 @@ priv struct Builder {
 
 priv fn Builder.symbol(b: Builder, d: [u8], s: u32) -> [u8] {
     let r: Range = b.symbols[s.to_u64()]
-    d[r.from.to_u64()..r.to.to_u64()]
+    d[r.from..r.to]
 }
 
 priv fn Builder.word_of(b: Builder, s: u32) -> u32 { b.word[s.to_u64()] }
@@ -597,19 +594,19 @@ pub fn Schema.build(tables: [u8], list: [u8], touched: bool) -> Schema fails { B
     let p: Proto = Proto.over(from, to)
     while p.next(tables)? {
         if p.wire != 2 { continue }
-        let r: Range = Range { from: p.from.to_u32(), to: p.to.to_u32() }
+        let r: Range = Range { from: p.from, to: p.to }
         if p.field == 1 { structures.push(r) }
         if p.field == 2 { b.symbols.push(r) }
         if p.field == 3 { fields.push(r) }
     }
     for r in b.symbols {
-        b.word.push(b.words.find(tables[r.from.to_u64()..r.to.to_u64()]))
+        b.word.push(b.words.find(tables[r.from..r.to]))
         b.ruled.push(false)
         b.rules.push(Rule { category: 0, rule: 0, kind: 0 })
         b.latest.push(0)
     }
-    for r in fields { b.read_field(tables, r.from.to_u64(), r.to.to_u64())? }
-    for r in structures { b.read_structure(tables, r.from.to_u64(), r.to.to_u64())? }
+    for r in fields { b.read_field(tables, r.from, r.to)? }
+    for r in structures { b.read_structure(tables, r.from, r.to)? }
     b.read_classes(tables, list, asks.view_of())?
     b.out
 }

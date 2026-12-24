@@ -1,0 +1,287 @@
+namespace omarcs.demo
+
+// The way through a Demo: first what all of it has in common, then the parts
+// between its full packets.
+
+pub const NET_CREATE_TABLE: u32 = 44
+pub const NET_UPDATE_TABLE: u32 = 45
+pub const NET_CLEAR_TABLES: u32 = 51
+pub const NET_ENTITIES: u32 = 55
+pub const NET_EVENT_LIST: u32 = 205
+pub const NET_EVENT: u32 = 207
+pub const NET_SOUND: u32 = 208
+pub const NET_RANKS: u32 = 352
+pub const NET_FIRE_BULLETS: u32 = 452
+pub const NET_BULLET_HIT: u32 = 453
+
+/// Frames start here; before that is a header.
+priv const MAGIC: str = "PBDEMS2\0"
+
+/// Buffers that are used again for every frame.
+struct Buffers {
+    /// The current frame, unpacked, with room for a load after it.
+    frame: Vec<u8> = []
+    /// The current message, moved to a byte boundary.
+    message: Vec<u8> = []
+    kinds: Vec<TableKind> = []
+}
+
+/// Where the bytes of a message lie.
+@derive(Copy)
+struct Range { from: u64 = 0, to: u64 = 0 }
+
+/// The last bytes a message has for a field.
+fn range_of(d: [u8], around: Range, field: u32) -> Range fails { Broken } {
+    let found: Range = Range {}
+    let p: Proto = Proto.over(around.from, around.to)
+    while p.next(d)? { if p.field == field && p.wire == 2 { found = Range { from: p.from, to: p.to } } }
+    found
+}
+
+/// Unpacks a frame into the buffer.
+@overflow(wrap)
+fn Buffers.unpack(mut b: Buffers, demo: [u8], f: Frame) -> Range fails { Broken } {
+    let packed: [u8] = demo[f.at..f.end()]
+    let size: u64 = f.size
+    if f.is_compressed() {
+        size = snappy.uncompressed_length(packed) catch { _ => { fail Broken.Malformed } }
+        if size > MOST_BYTES { fail Broken.Malformed }
+    }
+    if b.frame.len() < size + SLACK { b.frame = Vec.filled(size + size / 2 + SLACK, 0u8) }
+    if f.is_compressed() {
+        let _ = snappy.decompress_slice(packed, mut b.frame.slice_mut(0, size)) catch { _ => { fail Broken.Malformed } }
+    } else {
+        let _ = std.slice.copy_from(mut b.frame.slice_mut(0, size), packed)
+    }
+    Range { from: 0, to: size }
+}
+
+@overflow(wrap)
+priv fn shift_bytes(mut out: [u8], d: [u8], b: Bits, size: u64) {
+    let at: Bits = b
+    let i: u64 = 0
+    while i < size {
+        // A load gives seven whole bytes wherever it starts.
+        std.bytes.store_u64_le_slice(mut out, i, at.peek(d))
+        at.at += 56
+        i += 7
+    }
+}
+
+/// Moves a message that starts at any bit to the start of `out`.
+@overflow(wrap)
+fn copy_message(mut out: Vec<u8>, d: [u8], b: Bits, size: u64) {
+    if out.len() < size + SLACK { out = Vec.filled(size * 2 + SLACK, 0u8) }
+    shift_bytes(mut out.slice_mut(0, size + SLACK), d, b, size)
+}
+
+/// Handles the messages about string tables. True if it was one of those.
+///
+/// The Rust parser goes through the start of a Demo twice, and the list of
+/// tables an update refers to holds only those it needs the first time.
+fn Buffers.table(mut b: Buffers, mut own: Tables, message: u32, size: u64, first: bool) -> bool fails { Broken } {
+    if message == NET_CLEAR_TABLES {
+        b.kinds.clear()
+        return true
+    }
+    if message != NET_CREATE_TABLE && message != NET_UPDATE_TABLE { return false }
+    let t: TableKind = TableKind {}
+    let count: u32 = 0
+    let data: Range = Range {}
+    let packed: bool = false
+    let which: u64 = 0
+    let p: Proto = Proto.over(0, size)
+    let d: [u8] = b.message.view_of()
+    while p.next(d)? {
+        if message == NET_CREATE_TABLE {
+            match p.field {
+                1 => { t.holds = holds(d[p.from..p.to]) }
+                2 => { count = p.u32() }
+                3 => { t.fixed = p.value != 0 }
+                4 => { t.size = p.u32() }
+                6 => { t.flags = p.u32() }
+                7 => { data = Range { from: p.from, to: p.to } }
+                9 => { packed = p.value != 0 }
+                10 => { t.varints = p.value != 0 }
+                _ => {}
+            }
+        } else {
+            match p.field {
+                1 => { which = p.value & 0xffff_ffff }
+                2 => { count = p.u32() }
+                3 => { data = Range { from: p.from, to: p.to } }
+                _ => {}
+            }
+        }
+    }
+    if message == NET_UPDATE_TABLE {
+        // The Rust parser passes over updates of tables it has not seen.
+        if which >= b.kinds.len() { return true }
+        t = b.kinds[which]
+    }
+    if t.holds == HOLDS_NOTHING {
+        if !first { b.kinds.push(t) }
+        return true
+    }
+    b.kinds.push(t)
+    let entries: Vec<u8> = []
+    if packed {
+        entries = snappy.decompress(d[data.from..data.to], MOST_BYTES) catch { _ => { fail Broken.Malformed } }
+    } else {
+        entries.push_bytes(d[data.from..data.to])
+    }
+    let len: u64 = entries.len()
+    for _ in 0..SLACK { entries.push(0) }
+    own.read_entries(t, entries.view_of(), len, count)?
+    true
+}
+
+/// Reads the messages of a packet.
+@overflow(wrap)
+priv fn Segment.read_packet(mut s: Segment, k: Known, mut own: Tables, mut b: Buffers, packet: Range, mode: u32) fails { Broken } {
+    let at: Bits = Bits { at: packet.from * 8, end: packet.to * 8 }
+    while at.left() > 8 {
+        let message: u32 = at.ubit_var(b.frame.view_of())
+        let size: u64 = at.varint(b.frame.view_of()).to_u64()
+        if size * 8 > at.left() { fail Broken.CutShort }
+        if message == NET_ENTITIES {
+            let e: EntityData = EntityData.find(b.frame.view_of(), at.at, at.at + size * 8)?
+            s.read_entities(k, own, b.frame.view_of(), e, mode)?
+            if mode == LIVE { s.write_tick()? }
+        } else if is_needed(message) {
+            copy_message(mut b.message, b.frame.view_of(), at, size)
+            if !b.table(mut own, message, size, false)? {
+                let d: [u8] = b.message.view_of()[0..size]
+                match message {
+                    NET_EVENT => s.game_event(own, k, d)?
+                    NET_SOUND => s.sound(d)
+                    NET_RANKS => s.rank_update(d)?
+                    NET_FIRE_BULLETS => s.fire_bullets(d)?
+                    _ => s.bullet_hit(d)?
+                }
+            }
+        }
+        at.at += size * 8
+    }
+    // The engine sends some events before the entities they are about.
+    for i in 0..s.decoys.len() {
+        let e: Event = s.decoys[i]
+        s.happen(own, k.tables, e)
+    }
+    s.decoys.clear()
+}
+
+@inline(always)
+priv fn is_needed(message: u32) -> bool {
+    message == NET_EVENT || message == NET_SOUND || message == NET_FIRE_BULLETS || message == NET_BULLET_HIT
+        || message == NET_RANKS || message == NET_CREATE_TABLE || message == NET_UPDATE_TABLE || message == NET_CLEAR_TABLES
+}
+
+/// Reads the part of a Demo that starts at `from` and ends at `to`, where the
+/// next one starts.
+pub fn Segment.read(demo: [u8], k: Known, from: u64, to: u64) -> Segment fails { Broken } {
+    let s: Segment = Segment {}
+    let own: Tables = Tables {}
+    let b: Buffers = Buffers {}
+    if from == HEADER_LEN { for t in k.kinds { b.kinds.push(t) } }
+    let at: u64 = from
+    while at < to && at + 3 <= demo.len() {
+        let f: Frame = frame_at(demo, at)?
+        at = f.end()
+        s.tick = f.tick
+        // The Rust parser leaves out a frame that reaches the end of the file.
+        if f.kind() == DEM_STOP || f.end() >= demo.len() { continue }
+        if f.kind() == DEM_FULL_PACKET {
+            let whole: Range = b.unpack(demo, f)?
+            b.kinds.clear()
+            own.read_full(b.frame.view_of(), range_of(b.frame.view_of(), whole, 1)?)?
+            let packet: Range = range_of(b.frame.view_of(), range_of(b.frame.view_of(), whole, 2)?, 3)?
+            s.read_packet(k, mut own, mut b, packet, LISTED)?
+        } else if f.kind() == DEM_PACKET || f.kind() == DEM_SIGNON_PACKET {
+            let whole: Range = b.unpack(demo, f)?
+            let packet: Range = range_of(b.frame.view_of(), whole, 3)?
+            s.read_packet(k, mut own, mut b, packet, LIVE)?
+        }
+    }
+    s
+}
+
+/// What all parts of a Demo have in common.
+pub struct Outline {
+    pub known: Known
+    /// Where the parts start, and behind the last one where it ends.
+    pub parts: Vec<u64>
+    pub map: Vec<u8>
+}
+
+/// Reads what is at the start of a Demo, and finds its parts.
+pub fn Outline.read(demo: [u8]) -> Outline fails { Broken } {
+    if demo.len() < HEADER_LEN || !std.bytes.starts_with(demo, MAGIC) { fail Broken.NotADemo }
+    let b: Buffers = Buffers {}
+    let send_tables: Vec<u8> = []
+    let classes: Vec<u8> = []
+    let map: Vec<u8> = []
+    let events: EventList = EventList {}
+    let tables: Tables = Tables {}
+    let parts: Vec<u64> = [HEADER_LEN]
+    let at: u64 = HEADER_LEN
+    let end: u64 = demo.len()
+    while at + 3 <= demo.len() {
+        let f: Frame = frame_at(demo, at)?
+        if f.kind() == DEM_STOP {
+            end = at
+            break
+        }
+        at = f.end()
+        if at >= demo.len() { continue }
+        match f.kind() {
+            DEM_FILE_HEADER => {
+                let whole: Range = b.unpack(demo, f)?
+                let name: Range = range_of(b.frame.view_of(), whole, 5)?
+                map.clear()
+                map.push_bytes(b.frame.view_of()[name.from..name.to])
+            }
+            DEM_SEND_TABLES => {
+                let whole: Range = b.unpack(demo, f)?
+                send_tables.push_bytes(b.frame.view_of()[whole.from..whole.to])
+            }
+            DEM_CLASS_INFO => {
+                let whole: Range = b.unpack(demo, f)?
+                classes.push_bytes(b.frame.view_of()[whole.from..whole.to])
+            }
+            DEM_SIGNON_PACKET => {
+                let whole: Range = b.unpack(demo, f)?
+                let packet: Range = range_of(b.frame.view_of(), whole, 3)?
+                b.read_signon(mut events, mut tables, packet)?
+            }
+            DEM_FULL_PACKET => {
+                parts.push(f.start)
+                let whole: Range = b.unpack(demo, f)?
+                tables.read_full(b.frame.view_of(), range_of(b.frame.view_of(), whole, 1)?)?
+            }
+            _ => {}
+        }
+    }
+    parts.push(end)
+    let schema: Schema = Schema.build(send_tables.view_of(), classes.view_of(), true)?
+    let known: Known = Known {
+        schema: move schema, codes: Codes.new(), events: move events, tables: move tables, kinds: move b.kinds,
+    }
+    Outline { known: move known, parts: move parts, map: move map }
+}
+
+/// Takes the list of events and the string tables from the packets at the start.
+@overflow(wrap)
+priv fn Buffers.read_signon(mut b: Buffers, mut events: EventList, mut tables: Tables, packet: Range) fails { Broken } {
+    let at: Bits = Bits { at: packet.from * 8, end: packet.to * 8 }
+    while at.left() > 8 {
+        let message: u32 = at.ubit_var(b.frame.view_of())
+        let size: u64 = at.varint(b.frame.view_of()).to_u64()
+        if size * 8 > at.left() { fail Broken.CutShort }
+        if message == NET_EVENT_LIST || message == NET_CREATE_TABLE || message == NET_UPDATE_TABLE || message == NET_CLEAR_TABLES {
+            copy_message(mut b.message, b.frame.view_of(), at, size)
+            if !b.table(mut tables, message, size, true)? { events = EventList.read(b.message.view_of()[0..size])? }
+        }
+        at.at += size * 8
+    }
+}

@@ -43,7 +43,7 @@ pub fn Tables.has_baseline(t: Tables, class: u64) -> bool { class < t.to.len() &
 /// Where the baseline of a class lies in `bytes`.
 pub fn Tables.baseline(t: Tables, class: u64) -> (u64, u64) { (t.from[class].to_u64(), t.to[class].to_u64()) }
 
-pub fn Tables.set_baseline(mut t: Tables, class: u64, from: u64, to: u64) {
+priv fn Tables.set_baseline(mut t: Tables, class: u64, from: u64, to: u64) {
     // Class numbers are small. Anything else is a name of another kind.
     if class > 0xffff { return }
     while t.to.len() <= class {
@@ -84,10 +84,9 @@ pub fn Tables.add_user(mut t: Tables, d: [u8], from: u64, to: u64) {
     if steam_id != 0 { t.users[user] = steam_id }
 }
 
-/// Takes the tables of a full packet, which lie in `d` between `from` and `to`.
-/// Baselines stay where they are, so `bytes` has to be that same buffer.
-pub fn Tables.read_full(mut t: Tables, d: [u8], from: u64, to: u64) fails { Broken } {
-    let p: Proto = Proto.over(from, to)
+/// Takes the tables of a full packet, which lie in `d` within `around`.
+pub fn Tables.read_full(mut t: Tables, d: [u8], around: Range) fails { Broken } {
+    let p: Proto = Proto.over(around.from, around.to)
     while p.next(d)? {
         if p.field != 1 || p.wire != 2 { continue }
         let table: Proto = p.inner()
@@ -97,19 +96,23 @@ pub fn Tables.read_full(mut t: Tables, d: [u8], from: u64, to: u64) fails { Brok
             if table.field != 2 || kind == HOLDS_NOTHING { continue }
             let item: Proto = table.inner()
             let class: u64 = NO_NAME.to_u64()
-            let value_from: u64 = 0
-            let value_to: u64 = 0
+            let value: Range = Range {}
             while item.next(d)? {
                 if item.field == 1 { class = number_of(d[item.from..item.to]) }
-                if item.field == 2 {
-                    value_from = item.from
-                    value_to = item.to
-                }
+                if item.field == 2 { value = Range { from: item.from, to: item.to } }
             }
-            if kind == HOLDS_BASELINES { t.set_baseline(class, value_from, value_to) }
-            if kind == HOLDS_USERS { t.add_user(d, value_from, value_to) }
+            if kind == HOLDS_BASELINES { t.add_baseline(class, d[value.from..value.to]) }
+            if kind == HOLDS_USERS { t.add_user(d, value.from, value.to) }
         }
     }
+}
+
+/// Keeps a baseline, with room for a load after it.
+fn Tables.add_baseline(mut t: Tables, class: u64, value: [u8]) {
+    let from: u64 = t.bytes.len()
+    t.bytes.push_bytes(value)
+    t.set_baseline(class, from, t.bytes.len())
+    for _ in 0..SLACK { t.bytes.push(0) }
 }
 
 /// Copies bytes that start at any bit.
@@ -184,10 +187,7 @@ pub fn Tables.read_entries(mut t: Tables, kind: TableKind, d: [u8], len: u64, co
             t.add_user(value.view_of(), 0, value.len())
         } else {
             let class: u64 = number_of(names.view_of()[starts[known].to_u64()..names.len()])
-            let from: u64 = t.bytes.len()
-            t.bytes.push_bytes(value.view_of())
-            t.set_baseline(class, from, t.bytes.len())
-            for _ in 0..SLACK { t.bytes.push(0) }
+            t.add_baseline(class, value.view_of())
         }
     }
 }

@@ -1,0 +1,41 @@
+namespace omarcs
+
+/// Reads a Demo part after part and says what was found.
+fn read_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    try {
+        let map: std.ReadMap = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.os.args()[1]))?
+        defer std.ReadMap.close(move map) ?? ()
+        let d: [u8] = map.view_of()
+        let started: u64 = std.perf.now_ns()
+        let o: omarcs.demo.Outline = omarcs.demo.Outline.read(d)?
+        let outlined: u64 = std.perf.now_ns()
+        let rows: u64 = 0
+        let ticks: u64 = 0
+        let kills: u64 = 0
+        let bullets: u64 = 0
+        let sounds: u64 = 0
+        let changes: u64 = 0
+        for i in 0..o.parts.len() - 1 {
+            let s: omarcs.demo.Segment = omarcs.demo.Segment.read(d, o.known, o.parts[i], o.parts[i + 1])?
+            rows += s.rows.len
+            if std.os.args().len() > 2 {
+                std.sys.Stdio.write_out("part $i: ${s.tick_rows} rows, ${s.rows.len} kept, ${s.rows.ticks.len()} ticks, ${s.rows.stretches.len()} stretches\n")?
+                for st in s.rows.stretches { std.sys.Stdio.write_out(" ${st.tick}:${st.count}")? }
+                std.sys.Stdio.write_out("\n")?
+            }
+            ticks += s.tick_rows
+            kills += s.kills.len()
+            bullets += s.bullets.len()
+            sounds += s.sounds.len()
+            changes += s.changes.len()
+        }
+        let done: u64 = std.perf.now_ns()
+        std.sys.Stdio.write_out("${std.bytes.to_str(o.map.view_of()) ?? "?"}: ${o.parts.len() - 1} parts\n")?
+        std.sys.Stdio.write_out("$ticks rows of which $rows kept, $kills kills, $bullets bullets, $sounds sounds, $changes changes\n")?
+        std.sys.Stdio.write_out("outline ${(outlined - started) / 1000} us, parts ${(done - outlined) / 1000} us\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read the Demo"); 1 }
+        _ => { std.sys.Stdio.eprintln("the Demo is broken"); 1 }
+    }
+}

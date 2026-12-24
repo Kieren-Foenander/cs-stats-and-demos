@@ -323,17 +323,14 @@ priv fn Segment.somebody(mut s: Segment, pawn: u32) -> Somebody {
 }
 
 /// The player a user id in an event refers to.
-priv fn Segment.user(mut s: Segment, own: Tables, last: Tables, g: Given) -> Somebody {
+priv fn Segment.user(mut s: Segment, own: Tables, all: Tables, g: Given) -> Somebody {
     if g.form != IS_I32 { return Somebody {} }
     let id: i32 = g.number.to_i32()
     // The Rust parser compares the whole id with the low byte of the known ones.
     if id < 0 || id > 255 { return Somebody {} }
     let steam_id: u64 = own.users[id.to_u64()]
-    if steam_id == 0 { steam_id = last.users[id.to_u64()] }
-    if steam_id == 0 {
-        s.missed_users[id.to_u64()] = true
-        return Somebody {}
-    }
+    if steam_id == 0 { steam_id = all.users[id.to_u64()] }
+    if steam_id == 0 { return Somebody {} }
     if s.player_with(steam_id) is .Some(i) { return s.somebody(s.players[i].pawn) }
     Somebody {}
 }
@@ -367,7 +364,7 @@ fn Segment.game_event(mut s: Segment, own: Tables, k: Known, d: [u8]) fails { Br
         weapon = s.names.add(d[given[K_WEAPON].from.to_u64()..given[K_WEAPON].to.to_u64()])
     }
     let e: Event = Event { kind: kind.kind, given, named, weapon }
-    if kind.kind == E_DECOY { s.decoys.push(e) } else { s.happen(own, k.last, e) }
+    if kind.kind == E_DECOY { s.decoys.push(e) } else { s.happen(own, k.tables, e) }
 }
 
 /// An event with everything it says.
@@ -380,12 +377,12 @@ struct Event {
 }
 
 /// Turns an event into facts.
-fn Segment.happen(mut s: Segment, own: Tables, last: Tables, e: Event) {
-    let attacker: Somebody = s.user(own, last, e.given[K_ATTACKER])
-    let assister: Somebody = s.user(own, last, e.given[K_ASSISTER])
+fn Segment.happen(mut s: Segment, own: Tables, all: Tables, e: Event) {
+    let attacker: Somebody = s.user(own, all, e.given[K_ATTACKER])
+    let assister: Somebody = s.user(own, all, e.given[K_ASSISTER])
     let user: Somebody = Somebody {}
     if e.named[K_USER] {
-        user = s.user(own, last, e.given[K_USER])
+        user = s.user(own, all, e.given[K_USER])
     } else if e.named[K_ENTITY] {
         // Some events only name the grenade, which knows its thrower.
         if e.given[K_ENTITY].i32() is .Some(id) {
@@ -396,7 +393,7 @@ fn Segment.happen(mut s: Segment, own: Tables, last: Tables, e: Event) {
     } else if e.given[K_USER_BODY].i32() is .Some(handle) {
         user = s.somebody(handle.to_u32() & 0x7ff)
     }
-    let victim: Somebody = s.user(own, last, e.given[K_VICTIM])
+    let victim: Somebody = s.user(own, all, e.given[K_VICTIM])
     let tick: i32 = s.tick
     match e.kind {
         E_ROUND_START => s.markers.push(Marker { tick, kind: e.kind })
