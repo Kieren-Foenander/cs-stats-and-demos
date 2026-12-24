@@ -29,6 +29,9 @@ through LLVM) with the 114,241 compressed frames of the same Demo. Snappy took
 about 45 ms in both, and a bit-reader like the entity decoder's about 680 ms in
 both, with equal checksums. The language is not what limits omarCS.
 
+A whole parser in Blood that goes about it differently finds the same Match Facts 6
+to 10 times as fast, also in a browser: see [blood.md](blood.md).
+
 ## Parity gates
 
 1. The vendored parser must retain the upstream fixture checksum before its output construction is changed.

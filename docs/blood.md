@@ -119,14 +119,16 @@ on 8 Workers, which Blood does not change.
 No, not in any fair comparison.
 
 - **Terminal, all threads:** it would take 9.5 ms for the 229 MB Demo, and it takes
-  47. Only touching every byte of that file takes 8.4 to 9.1 ms on this machine, so
-  nobody gets there with a Demo of that size.
+  47. Only touching every byte of that file takes 8.4 to 9.1 ms on this machine, which
+  leaves at most a millisecond for all of the work.
 - **Terminal, one thread:** it would take 37 ms, and it takes 301. Touching the bytes
   takes 16 to 18, and the least I can imagine for the rest is 60 to 100.
 - **Browser:** 51x and 52x stand in the table, for a first read of the two largest
-  Demos. That counts a checksum Blood does not make (and which Chromium makes seven
-  times slower than it has to, see below), and compares eight Workers with
-  one. Without the checksum it is 13x to 29x, and 7x to 8x one Worker against one.
+  Demos. That counts a checksum Blood does not make (and which Chromium makes six
+  times slower than it has to, see below), and compares eight Workers with one.
+  Without the checksum it is 13x to 29x, and 7x to 8x one Worker against one.
+- **The real website:** the whole wait gets 7x to 10x shorter for the first Demo, 5x
+  to 6x for later ones and 3x for one that comes packed from Valve.
 - **Opening a match again:** the facts of the 229 MB Demo are a file of 72 MB, which
   Rust loads in 27 ms on one thread instead of parsing for 1847. That is 68x, but it
   is not parsing.
@@ -141,7 +143,8 @@ check` compares every value bit by bit, without any tolerance, not for floats ei
   and after the change of format below): 1,333,859,836 values, 0 differ. The WASM
   module gives the same files byte for byte, both when it reads the Demo from a file
   and when it is given the bytes.
-- **In Chromium** with 8 Workers, six Demos up to the largest: the same bytes.
+- **In Chromium** with 8 Workers, six Demos up to the largest: the same bytes. In
+  Firefox four of them.
 - **What the website makes of it:** the Rust engine gives the same 14 answers for
   five Demos, 10 MB of JSON, whether it parsed the Demo or was given Blood's facts.
   And the real website keeps the same reports and insights of five matches, 960 KB,
@@ -153,7 +156,8 @@ check` compares every value bit by bit, without any tolerance, not for floats ei
   time. It finds 22, and the last one changes nothing.
 - **Damaged Demos:** 260 broken copies. Both parsers refuse them or find the same
   facts, but for one: Rust refuses it for a damaged message of which Blood reads only
-  a part. After 540 more, the reader in the browser always read the next good Demo.
+  a part. After each of 540 more, the browser's reader read the next good Demo as it
+  should. That was tried in Node, and in Chromium with a few.
 
 Two rules that were not obvious: a full packet lists only the entries of string
 tables that changed since the one before, so a part needs the tables of the whole
