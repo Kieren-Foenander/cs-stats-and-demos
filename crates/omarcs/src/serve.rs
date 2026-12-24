@@ -21,7 +21,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::answers::{self, Answer};
-use crate::game_files::{self, Archive};
+use crate::game::{Archive, pictures};
 use crate::geometry;
 use crate::insights::library::Library;
 use crate::insights::odds::Odds;
@@ -406,7 +406,7 @@ impl Site {
                 return Ok(Reply {
                     status: "200 OK",
                     kind: "application/octet-stream",
-                    body: Body::Bytes(game_files::texture(&file, largest)?),
+                    body: Body::Bytes(pictures::texture(&file, largest)?),
                 });
             }
         }
@@ -427,7 +427,7 @@ impl Site {
         let text = self
             .game_file(&format!("resource/overviews/{map}.txt"))?
             .with_context(|| format!("CS2 has no radar for {map}"))?;
-        game_files::overview(map, &String::from_utf8_lossy(&text))
+        pictures::overview(map, &String::from_utf8_lossy(&text))
     }
 
     /// One of the game's own pictures of a weapon or a kill.
@@ -449,7 +449,7 @@ impl Site {
         Ok(Reply {
             status: "200 OK",
             kind: "image/svg+xml",
-            body: Body::Bytes(game_files::drawing(&file)?.to_vec()),
+            body: Body::Bytes(pictures::drawing(&file)?.to_vec()),
         })
     }
 
@@ -477,7 +477,7 @@ impl Site {
             let Some(file) = self.game_file(&choice)? else {
                 continue;
             };
-            if let Ok(photo) = game_files::photo(&file) {
+            if let Ok(photo) = pictures::photo(&file) {
                 return Ok(Reply {
                     status: "200 OK",
                     kind: "image/png",

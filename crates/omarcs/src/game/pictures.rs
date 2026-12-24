@@ -1,115 +1,16 @@
-//! Reads textures straight out of the local CS2 install for the 3D viewer.
+//! Textures, icons and radars as a browser takes them.
 //!
-//! The game already stores them in formats graphics cards read, so nothing is
-//! decoded here: the browser uploads the same bytes the game would.
-
-use std::collections::HashMap;
-use std::fs::File;
-use std::os::unix::fs::FileExt;
-use std::path::{Path, PathBuf};
+//! The game already stores textures in formats graphics cards read, so nothing
+//! is decoded here: the browser uploads the same bytes the game would.
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-const DIRECTORY_PART: u16 = 0x7fff;
-const LAST_ENTRY: u16 = 0xffff;
+use super::bytes::{half, slice, word};
+use super::lz4;
+
 /// Larger than any texture the game ships.
 const MAX_TEXTURE_BYTES: usize = 1 << 30;
-
-/// A Valve package: `*_dir.vpk` with numbered parts, or one whole file.
-pub struct Archive {
-    path: PathBuf,
-    directory: File,
-    data_start: u64,
-    files: HashMap<String, Entry>,
-}
-
-struct Entry {
-    part: u16,
-    offset: u64,
-    length: usize,
-    preload: Vec<u8>,
-}
-
-impl Archive {
-    pub fn open(path: &Path) -> Result<Self> {
-        let directory = File::open(path).with_context(|| format!("no {}", path.display()))?;
-        let mut head = [0; 12];
-        directory.read_exact_at(&mut head, 0)?;
-        if word(&head, 0)? != 0x55aa_1234 {
-            bail!("{} is not a game archive", path.display());
-        }
-        let header = if word(&head, 4)? == 2 { 28 } else { 12 };
-        let mut tree = vec![0; word(&head, 8)? as usize];
-        directory.read_exact_at(&mut tree, header)?;
-        Ok(Self {
-            path: path.to_owned(),
-            directory,
-            data_start: header + tree.len() as u64,
-            files: index(&tree)?,
-        })
-    }
-
-    pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        let Some(entry) = self.files.get(name) else {
-            return Ok(None);
-        };
-        let mut bytes = vec![0; entry.preload.len() + entry.length];
-        bytes[..entry.preload.len()].copy_from_slice(&entry.preload);
-        let rest = &mut bytes[entry.preload.len()..];
-        if entry.part == DIRECTORY_PART {
-            self.directory
-                .read_exact_at(rest, self.data_start + entry.offset)?;
-        } else {
-            let name = self.path.to_string_lossy();
-            let stem = name.strip_suffix("_dir.vpk").unwrap_or(&name);
-            File::open(format!("{stem}_{:03}.vpk", entry.part))?
-                .read_exact_at(rest, entry.offset)?;
-        }
-        Ok(Some(bytes))
-    }
-}
-
-/// The directory lists files grouped by extension, then folder.
-fn index(tree: &[u8]) -> Result<HashMap<String, Entry>> {
-    let mut at = 0;
-    let mut files = HashMap::new();
-    loop {
-        let extension = text(tree, &mut at)?;
-        if extension.is_empty() {
-            return Ok(files);
-        }
-        loop {
-            let folder = text(tree, &mut at)?;
-            if folder.is_empty() {
-                break;
-            }
-            loop {
-                let name = text(tree, &mut at)?;
-                if name.is_empty() {
-                    break;
-                }
-                let preload = half(tree, at + 4)? as usize;
-                if half(tree, at + 16)? != LAST_ENTRY {
-                    bail!("the game archive's directory is damaged");
-                }
-                let entry = Entry {
-                    part: half(tree, at + 6)?,
-                    offset: u64::from(word(tree, at + 8)?),
-                    length: word(tree, at + 12)? as usize,
-                    preload: slice(tree, at + 18, preload)?.to_vec(),
-                };
-                at += 18 + preload;
-                let path = if folder == " " {
-                    format!("{name}.{extension}")
-                } else {
-                    format!("{folder}/{name}.{extension}")
-                };
-                files.insert(path, entry);
-            }
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Unit {
@@ -198,7 +99,7 @@ pub fn texture(file: &[u8], largest: usize) -> Result<Vec<u8>> {
     reply.extend(slice(file, head + 4, 16)?);
     for (_, stored, full) in kept.into_iter().rev() {
         if stored.len() < full {
-            unpack_lz4(stored, full, &mut reply)?;
+            lz4::unpack(stored, full, &mut reply)?;
         } else {
             reply.extend(stored);
         }
@@ -324,78 +225,6 @@ fn packed_sizes(file: &[u8], head: usize) -> Result<Option<Vec<usize>>> {
     Ok(None)
 }
 
-fn unpack_lz4(from: &[u8], size: usize, to: &mut Vec<u8>) -> Result<()> {
-    let start = to.len();
-    let mut at = 0;
-    let next = |at: &mut usize| -> Result<usize> {
-        let value = *from.get(*at).context("packed texture is cut short")?;
-        *at += 1;
-        Ok(value as usize)
-    };
-    let run = |mut length: usize, at: &mut usize| -> Result<usize> {
-        if length == 15 {
-            loop {
-                let more = next(at)?;
-                length += more;
-                if more != 255 {
-                    break;
-                }
-            }
-        }
-        Ok(length)
-    };
-    while at < from.len() {
-        let token = next(&mut at)?;
-        let literals = run(token >> 4, &mut at)?;
-        to.extend(slice(from, at, literals)?);
-        at += literals;
-        if at >= from.len() {
-            break;
-        }
-        let back = next(&mut at)? | (next(&mut at)? << 8);
-        let length = run(token & 15, &mut at)? + 4;
-        if back == 0 || back > to.len() - start || to.len() - start + length > size {
-            bail!("packed texture is damaged");
-        }
-        let source = to.len() - back;
-        if back >= length {
-            to.extend_from_within(source..source + length);
-        } else {
-            for offset in 0..length {
-                to.push(to[source + offset]);
-            }
-        }
-    }
-    if to.len() - start != size {
-        bail!("packed texture is damaged");
-    }
-    Ok(())
-}
-
-fn slice(bytes: &[u8], at: usize, length: usize) -> Result<&[u8]> {
-    at.checked_add(length)
-        .and_then(|end| bytes.get(at..end))
-        .context("game file is cut short")
-}
-
-fn word(bytes: &[u8], at: usize) -> Result<u32> {
-    Ok(u32::from_le_bytes(slice(bytes, at, 4)?.try_into()?))
-}
-
-fn half(bytes: &[u8], at: usize) -> Result<u16> {
-    Ok(u16::from_le_bytes(slice(bytes, at, 2)?.try_into()?))
-}
-
-fn text(bytes: &[u8], at: &mut usize) -> Result<String> {
-    let rest = bytes.get(*at..).context("game archive is cut short")?;
-    let end = rest
-        .iter()
-        .position(|byte| *byte == 0)
-        .context("game archive is cut short")?;
-    *at += end + 1;
-    Ok(String::from_utf8_lossy(&rest[..end]).into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,7 +331,5 @@ mod tests {
         assert!(texture(&[], 4096).is_err());
         assert!(texture(&[0; 64], 4096).is_err());
         assert!(texture(&sample(), 4096).is_err());
-        let mut reply = Vec::new();
-        assert!(unpack_lz4(&[0x10, 7, 9, 0], 32, &mut reply).is_err());
     }
 }

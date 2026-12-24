@@ -7,6 +7,7 @@ pub mod ballistics;
 mod browser;
 pub mod coaching;
 pub mod duels;
+pub mod game;
 pub mod geometry;
 pub mod highlights;
 pub mod hitbox;
@@ -29,8 +30,6 @@ pub mod autofetch;
 pub mod bunzip;
 #[cfg(not(target_family = "wasm"))]
 pub mod config;
-#[cfg(not(target_family = "wasm"))]
-pub mod game_files;
 #[cfg(not(target_family = "wasm"))]
 pub mod movie;
 #[cfg(not(target_family = "wasm"))]
