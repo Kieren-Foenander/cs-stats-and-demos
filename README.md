@@ -179,7 +179,7 @@ sign in to Steam or start a download.
 
 Keys in a replay: Space plays and pauses, Left/Right skips five seconds, Up/Down goes
 to the previous or next kill, `,` and `.` step one tick, `[` and `]` change round, `1`
-to `0` pick a player, `V` looks from behind, `F` flies freely (WASD, `Q`, `E`, Shift),
+to `0` pick a player, `V` looks from behind, `F` flies freely (WASD, `Q`, `E`, Shift for faster, Alt for slower, the wheel sets the speed; click the picture to catch the mouse),
 `M` enlarges the radar, `N` changes whose names show. Keys in a duel: Left/Right moves
 between bullets and `1` to `3` change camera. Escape goes back.
 
@@ -344,6 +344,48 @@ copyright and licence files; the CSDM licence is saved beside its library.
 
 This plugin runs unsandboxed inside `omarchy-shell` with your user
 permissions. Marketplace listing approval is not a security review.
+
+## Frag movies
+
+omarCS can film your highlights as a movie: the kills through your eyes, the best
+ones again from outside, the enemy's view, slow motion, titles, the game's own sounds
+and music. It is filmed from the Demo with the same pictures as the replays, so CS2
+does not run and your Steam session is not touched.
+
+On the website, choose **Make movie** on a highlight. Or on the command line:
+
+```bash
+omarcs movie highlights --map cache        # what there is to film
+omarcs movie new MATCH [HIGHLIGHT…]        # writes a movie, a list of shots
+omarcs movie look MOVIE                    # one picture with stills of every shot
+omarcs movie render MOVIE [--draft]        # makes the video
+```
+
+Videos are 1920×1080 at 60 frames a second and end up in `~/Videos/omarCS/`. It needs
+Chromium or Chrome with hardware acceleration, FFmpeg, and the website built as above.
+
+### Let your AI agent make them
+
+`omarcs mcp` is an [MCP](https://modelcontextprotocol.io) server. With it, an agent can
+look through your matches for highlights, write a movie, look at stills of it, change
+shots and cameras, and film it. For Claude Code:
+
+```bash
+claude mcp add --scope user omarcs -- /path/to/omarcs mcp
+```
+
+Other agents take the same command in their settings:
+
+```json
+{ "mcpServers": { "omarcs": { "command": "/path/to/omarcs", "args": ["mcp"] } } }
+```
+
+Then ask for what you want: *"Make a frag movie of my ace on Cache, slow the last kill
+down and put it on this song: /home/me/Music/track.mp3"*. The agent can only read
+matches and write movies; it cannot delete anything or use your Steam sign-in.
+
+Music kits belong to their artists. Music from the game in a movie you upload can be
+claimed or muted.
 
 ## Highlights
 

@@ -1,7 +1,12 @@
-import { h } from "../ui.js";
+import { glyph } from "../glyphs.js";
+import { art, badge, day, h, plural } from "../ui.js";
 
+const clock = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const time = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const date = (iso) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+/** Steam writes "Dust II" where the game's files say de_dust2. */
+const MAPS = { "dust ii": "de_dust2", office: "cs_office", italy: "cs_italy", agency: "cs_agency" };
+const fileOf = (name) => MAPS[name.toLowerCase()] ?? `de_${name.toLowerCase().replace(/\W/g, "")}`;
 
 async function ask(path = "", method = "GET") {
   const response = await fetch(`/api/steam${path}`, { method });
@@ -18,15 +23,20 @@ export async function steamPage() {
   let gone = false;
   let timer = 0;
   let asked = 0;
-  const content = h("div", {});
+  const top = h("section", { class: "hero steam-top" }, art("de_ancient", { eager: true }));
+  const words = h("div", { class: "wrap" });
+  top.append(words);
+  const content = h("div", { class: "wrap" });
 
   const render = () => {
     // Drawing only what changed keeps buttons and links steady.
     const now = JSON.stringify([status, trouble]);
     if (now === shown) return;
     shown = now;
-    content.replaceChildren(
-      ...[trouble && h("p", { class: "problem", role: "alert" }, trouble), status.signedIn ? account(status, act) : signIn(status, act)].flat().filter(Boolean));
+    const inside = Boolean(status.signedIn);
+    top.classList.toggle("tall", !inside);
+    words.replaceChildren(...[trouble && problem(trouble), inside ? account(status, act) : signIn(status, act)].flat().filter(Boolean));
+    content.replaceChildren(...(inside ? list(status) : []).filter(Boolean));
   };
   async function update(path, method) {
     clearTimeout(timer);
@@ -37,9 +47,9 @@ export async function steamPage() {
       if (turn !== asked) return;
       status = answer;
       trouble = "";
-    } catch (problem) {
+    } catch (failure) {
       if (turn !== asked) return;
-      trouble = problem instanceof TypeError ? "omarCS is not running any more. Start it again with `omarcs serve`." : problem.message;
+      trouble = failure instanceof TypeError ? "omarCS is not running any more. Start it again with `omarcs serve`." : failure.message;
     }
     if (gone) return;
     render();
@@ -48,10 +58,7 @@ export async function steamPage() {
   const act = (action) => update(`/${action}`, "POST");
 
   render();
-  const page = h("main", { class: "page" },
-    h("nav", { class: "crumbs" }, h("a", { href: "#/" }, "Matches"), h("span", {}, "Steam")),
-    h("div", { class: "top" }, h("h1", {}, "Get matches from Steam")),
-    content);
+  const page = h("main", {}, top, content);
   page.mounted = () => {
     timer = setTimeout(update, 1000);
     return () => {
@@ -64,31 +71,32 @@ export async function steamPage() {
 }
 
 const waiting = ({ login }) => Boolean(login) && login.stage !== "failed";
+const problem = (text) => h("p", { class: "problem", role: "alert" }, text);
 
 function signIn({ login, ended }, act) {
-  const start = (label) => h("button", { class: "button strong", onclick: () => act("login") }, label);
   if (!login || login.stage === "failed") {
     return [
-      login && h("p", { class: "problem", role: "alert" }, login.message),
-      !login && ended && h("p", { class: "problem" }, "Steam has ended your sign-in. Sign in again to keep getting matches."),
-      h("p", { class: "note" }, "Steam keeps a list of your Premier, Competitive and Wingman matches from the last few weeks. Sign in once and omarCS can read that list and download the demos. You approve it with the Steam app on your phone, so omarCS never sees your password."),
-      start(login ? "Get a new code" : "Sign in with your phone"),
+      h("h1", {}, "Get your matches from Steam"),
+      h("p", { class: "lead" }, "Sign in once and omarCS finds your Premier, Competitive and Wingman matches from the last few weeks and downloads the demos."),
+      login && problem(login.message),
+      !login && ended && problem("Steam has ended your sign-in. Sign in again to keep getting matches."),
+      h("div", { class: "actions" },
+        h("button", { class: "button main large", onclick: () => act("login") }, glyph("phone"), login ? "Get a new code" : "Sign in with your phone"),
+        h("span", { class: "aside" }, "You approve it in the Steam app, so omarCS never sees your password.")),
     ];
   }
   const cancel = h("button", { class: "button", onclick: () => act("cancel") }, "Cancel");
-  const step = (text) => h("p", { class: "step", role: "status" }, text);
-  if (login.stage === "approve") return [step("Approve on your phone…"), h("p", { class: "note" }, "The Steam app is asking whether this was you."), cancel];
-  if (login.stage === "finishing") return step("Approved. Finishing the sign-in…");
+  if (login.stage === "approve") return [h("h1", {}, "Now approve it on your phone"), h("p", { class: "lead", role: "status" }, "The Steam app is asking whether this was you."), h("div", { class: "actions" }, cancel)];
+  if (login.stage === "finishing") return [h("h1", {}, "Approved"), h("p", { class: "lead", role: "status" }, "Finishing the sign-in…")];
   return h("div", { class: "scan" },
     login.size > 0 ? code(login) : h("div", { class: "code empty" }),
     h("div", {},
+      h("h1", {}, "Scan this with your phone"),
       h("ol", {},
-        h("li", {}, "Open the Steam app on your phone."),
+        h("li", {}, "Open the Steam app."),
         h("li", {}, "Tap the shield (Steam Guard), then scan the code."),
         h("li", {}, "Approve the sign-in.")),
-      step(login.size > 0 ? "Waiting for your phone…" : "Getting a code from Steam…"),
-      h("p", { class: "soft" }, "The code changes now and then. That is normal, just scan the one you see."),
-      cancel));
+      h("div", { class: "actions" }, cancel, h("span", { class: "aside", role: "status" }, login.size > 0 ? "Waiting for your phone… The code changes now and then, just scan the one you see." : "Getting a code from Steam…"))));
 }
 
 /** Always dark on white: phones have trouble with the other way round. */
@@ -104,39 +112,56 @@ function code({ size, squares }) {
   return svg;
 }
 
-function account(status, act) {
-  const { demos } = status;
+const tally = (demos) => {
   const count = (state) => demos.filter((demo) => demo.state === state).length;
-  const left = count("waiting") + count("working");
+  return { ready: count("ready"), skipped: count("skipped"), left: count("waiting") + count("working") };
+};
+
+function account(status, act) {
+  const { left } = tally(status.demos);
+  const total = status.demos.length;
+  const title = status.busy ? (left && total ? `${total - left} of ${plural(total, "match").replace("matchs", "matches")} done` : "Asking Steam") : left ? `${left} still to get` : status.checkedAt ? "Everything is here" : "Ready for the first look";
   return [
-    h("p", { class: "note" }, `Signed in${status.account ? ` as ${status.account}` : ""}. `,
-      status.until && `Steam will ask you to sign in again around ${date(status.until)}. `,
-      h("button", { class: "link", onclick: () => act("logout") }, "Sign out")),
-    status.otherAccount && h("p", { class: "problem" }, "This is not the Steam account you last used on this computer. omarCS looks for that one in the demos, so it may not find you in these matches."),
-    status.login?.stage === "failed" && h("p", { class: "problem", role: "alert" }, `You are signed in, but the last step did not work yet: ${status.login.message}`),
-    h("div", { class: "fetch" },
-      h("button", { class: "button strong", disabled: status.busy, onclick: () => act("fetch") }, "Get new matches"),
-      h("span", { class: "soft", role: "status" }, status.busy ? `${status.step}…${left > 0 && demos.length ? ` ${left} to go.` : ""}` : status.checkedAt ? `Last checked ${time(status.checkedAt)}.` : "Not checked yet. The first time gets everything Steam still has, which can take a while.")),
-    status.error ? h("p", { class: "problem", role: "alert" }, left > 0 ? `Stopped before everything was done: ${status.error}. Press the button to carry on.` : status.error)
-      : status.problem && !status.busy && h("p", { class: "problem", role: "alert" }, status.problem),
-    demos.length > 0 ? table(demos)
-      : status.checkedAt && !status.busy && !status.problem && h("p", {}, "Steam lists no matches with a demo from the last few weeks. If you did play, check that ", h("a", { class: "link", href: "https://steamcommunity.com/my/gcpd/730", target: "_blank", rel: "noreferrer" }, "your match history on Steam"), " shows them."),
-    demos.length > 0 && h("p", { class: "note later" },
-      `${demos.length} ${demos.length === 1 ? "match" : "matches"} with a demo: ${[[count("ready"), "in your matches"], [left, "to go"], [count("skipped"), "skipped"]].filter(([number]) => number > 0).map((part) => part.join(" ")).join(", ")}. `,
-      "Steam deletes demos after a few weeks, so older matches are not listed."),
+    h("h1", {}, title),
+    status.busy
+      ? h("p", { class: "lead", role: "status" }, `${status.step}…`)
+      : h("p", { class: "lead", role: "status" }, status.checkedAt ? `Last checked ${time(status.checkedAt)}.` : "The first time gets everything Steam still has, which can take a while."),
+    status.busy && h("div", { class: "loader", role: "progressbar", "aria-label": "Matches done", "aria-valuenow": total - left, "aria-valuemax": total || 1 }, h("i", { style: { transform: `scaleX(${total ? (total - left) / total : 0})` } })),
+    status.error ? problem(left > 0 ? `Stopped before everything was done: ${status.error}. Press the button to carry on.` : status.error)
+      : status.problem && !status.busy && problem(status.problem),
+    status.login?.stage === "failed" && problem(`You are signed in, but the last step did not work yet: ${status.login.message}`),
+    status.otherAccount && problem("This is not the Steam account you last used on this computer. omarCS looks for that one in the demos, so it may not find you in these matches."),
+    h("div", { class: "actions" },
+      !status.busy && h("button", { class: "button main large", onclick: () => act("fetch") }, glyph("down"), "Get new matches"),
+      h("span", { class: "aside" }, `Signed in${status.account ? ` as ${status.account}` : ""}${status.until ? ` until ${date(status.until)}` : ""}. `,
+        h("button", { class: "link", onclick: () => act("logout") }, "Sign out"))),
+  ].filter(Boolean);
+}
+
+function list(status) {
+  const { demos } = status;
+  if (!demos.length) {
+    return [status.checkedAt && !status.busy && !status.problem && h("p", { class: "note band" }, "Steam lists no matches with a demo from the last few weeks. If you did play, check that ", h("a", { class: "link", href: "https://steamcommunity.com/my/gcpd/730", target: "_blank", rel: "noreferrer" }, "your match history on Steam"), " shows them.")];
+  }
+  const days = Map.groupBy(demos, (demo) => (demo.playedAt ? day(demo.playedAt) : "Day unknown"));
+  const { ready, skipped, left } = tally(demos);
+  const parts = [[ready, "in your matches"], [left, "to go"], [skipped, "skipped"]].filter(([number]) => number > 0).map((part) => part.join(" "));
+  return [
+    h("section", { class: "band" },
+      h("div", { class: "section-head" }, h("h2", {}, "On Steam"), h("span", { class: "soft" }, `${parts.join(", ")}.`)),
+      [...days].map(([name, played]) => h("div", { class: "steam-day" }, h("h3", {}, name), h("ol", {}, played.map(row)))),
+      h("p", { class: "note" }, "Steam deletes demos after a few weeks, so older matches are not listed.")),
   ];
 }
 
-function table(demos) {
-  const color = { ready: "won", working: "", waiting: "soft", skipped: "soft" };
-  return h("div", { class: "scroll" }, h("table", { class: "plain" },
-    h("thead", {}, h("tr", {}, ["Map", "Kind", "Played", "Demo"].map((label) => h("th", { class: "left" }, label)))),
-    h("tbody", {}, demos.map((demo) => {
-      const map = demo.map ?? "Unknown map";
-      return h("tr", {},
-        h("td", { class: "left" }, demo.match ? h("a", { href: `#/match/${demo.match}` }, map) : map),
-        h("td", { class: "left soft" }, demo.mode),
-        h("td", { class: "left soft" }, demo.playedAt ? time(demo.playedAt) : "Unknown"),
-        h("td", { class: `left ${color[demo.state]}` }, demo.state === "working" ? `${demo.detail}…` : demo.detail));
-    }))));
+function row(demo) {
+  const file = demo.map && fileOf(demo.map);
+  const inside = [
+    h("span", { class: "steam-map" }, file && art(file, { height: 360 }), file && badge(file)),
+    h("b", {}, demo.map ?? "Unknown map"),
+    h("span", { class: "soft" }, demo.mode),
+    h("span", { class: "soft" }, demo.playedAt ? clock(demo.playedAt) : ""),
+    h("span", { class: "steam-fate" }, demo.state === "ready" ? glyph("check") : demo.state === "working" ? h("i", { class: "spin" }) : null, demo.state === "working" ? `${demo.detail}…` : demo.detail),
+  ];
+  return h("li", { class: demo.state }, demo.match ? h("a", { href: `#/match/${demo.match}` }, inside) : h("div", {}, inside));
 }

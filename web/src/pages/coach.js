@@ -1,13 +1,13 @@
 import { deaths } from "../coach/deaths.js";
 import { fights } from "../coach/fights.js";
-import { focus } from "../coach/focus.js";
+import { focus, worst } from "../coach/focus.js";
 import { grenades } from "../coach/grenades.js";
 import { maps } from "../coach/maps.js";
 import { money } from "../coach/money.js";
 import { closeEvidence, count, leaveEvidence, returnEvidence } from "../coach/parts.js";
 import { trends } from "../coach/trends.js";
-import { loadInsights, pick } from "../insights.js";
-import { h, mapName, plural } from "../ui.js";
+import { group, loadInsights, pick } from "../insights.js";
+import { art, h, mapName, plural } from "../ui.js";
 
 const TABS = [["", "What to work on", focus], ["deaths", "Deaths", deaths], ["fights", "Fights", fights], ["grenades", "Grenades", grenades], ["money", "Money", money], ["maps", "Maps", maps], ["trends", "Over time", trends]];
 
@@ -26,22 +26,34 @@ export async function coachPage(tab = "", query = "") {
 
   let library = await loadInsights();
   let timer = 0;
-  const state = h("span", { class: "soft", "aria-live": "polite" });
+  const state = h("p", { class: "coach-state", "aria-live": "polite" });
   const content = h("div", { class: "coach" });
   const names = [...new Set(library.matches.map((match) => match.map))].sort();
   const options = (label, key, choices) => h("div", { class: "segments", role: "group", "aria-label": label }, choices.map(([value, text]) =>
     h("a", { href: address({ [key]: value }), "aria-current": String(filters[key] === value) }, text)));
 
-  const page = h("main", { class: "page" },
-    h("nav", { class: "crumbs" }, h("a", { href: "#/" }, "Matches"), h("span", {}, "Coach")),
-    h("div", { class: "top" }, h("h1", {}, "Coach"), state),
-    h("nav", { class: "tabs", "aria-label": "Parts of the coach" }, TABS.map(([name, text]) => h("a", { href: address({}, name), "aria-current": name === (tab ?? "") ? "page" : null }, text))),
-    h("div", { class: "choices" },
-      h("select", { "aria-label": "Map", onchange: (event) => (location.hash = address({ map: event.target.value })) },
-        h("option", { value: "" }, "All maps"), names.map((map) => h("option", { value: map, selected: map === filters.map }, mapName(map)))),
-      options("Side", "side", [[null, "Both sides"], ["T", "T"], ["CT", "CT"]]),
-      options("Matches", "last", [[null, "All matches"], [30, "Last 30"], [10, "Last 10"]])),
-    content);
+  const top = h("section", { class: "hero coach-top" });
+  const page = h("main", {},
+    top,
+    h("div", { class: "coach-bar" }, h("div", { class: "wrap" },
+      h("nav", { class: "tabs", "aria-label": "Parts of the coach" }, TABS.map(([name, text]) => h("a", { href: address({}, name), "aria-current": name === (tab ?? "") ? "page" : null }, text))),
+      h("div", { class: "choices" },
+        h("select", { "aria-label": "Map", onchange: (event) => (location.hash = address({ map: event.target.value })) },
+          h("option", { value: "" }, "All maps"), names.map((map) => h("option", { value: map, selected: map === filters.map }, mapName(map)))),
+        options("Side", "side", [[null, "Both sides"], ["T", "T"], ["CT", "CT"]]),
+        options("Matches", "last", [[null, "All matches"], [30, "Last 30"], [10, "Last 10"]])))),
+    h("div", { class: "wrap" }, content));
+
+  /** The first tab opens with what to work on; the others with what they are about. */
+  function header(picked) {
+    const found = draw === focus ? worst(picked, filters) : null;
+    const map = filters.map ?? found?.map ?? group(picked.matches, (match) => match.map)[0]?.name;
+    top.classList.toggle("short", !found);
+    top.replaceChildren(...[
+      map && art(map, { view: 1 + Math.max(0, TABS.findIndex(([name]) => name === (tab ?? ""))) % 4, eager: true }),
+      h("div", { class: "wrap" }, h("p", { class: "over" }, found?.over ?? "Coach"), h("h1", {}, found?.title ?? title), found?.more, state),
+    ].filter(Boolean));
+  }
 
   function render() {
     const { progress, matches } = library;
@@ -51,6 +63,7 @@ export async function coachPage(tab = "", query = "") {
     state.textContent = progress.working
       ? reading(progress)
       : [`${count(picked.rounds.length)} rounds in ${plural(picked.matches.length, "match").replace("matchs", "matches")}`, gone && `${gone} older demos are no longer on disk`, unreadable && `${unreadable} could not be read`].filter(Boolean).join(". ");
+    header(picked);
     content.replaceChildren(...(picked.rounds.length ? [draw(picked, filters, library)].flat(2).filter(Boolean) : [h("p", {}, progress.working ? "The first matches will show up here in a moment." : "No rounds with these filters.")]));
   }
   async function follow() {

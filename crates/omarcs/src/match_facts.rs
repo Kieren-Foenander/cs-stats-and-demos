@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::replay::Replay;
 use crate::ticks::TickObservations;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct PlayerId(pub u64);
 

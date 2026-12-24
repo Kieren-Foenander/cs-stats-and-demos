@@ -1,22 +1,20 @@
 // Everyone in the match, and the rounds behind each of their numbers.
 import { change, clock, count, counted, percent, reasonName, replayLink } from "../coach/parts.js";
 import { group, rate, sum } from "../insights.js";
-import { h, plural } from "../ui.js";
+import { gauge, h, plural, signed } from "../ui.js";
 import { weapon } from "../words.js";
 
-export const signed = (value, digits = 1) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(digits)}`;
-
-/** Label, what it is, whether more is better. */
+/** Label, what it is, class. */
 const COLUMNS = [
+  ["Rating", "The usual overall mark from kills, deaths and damage. The notch is 1.00, which is about average.", "wide"],
   ["K"], ["D", "Deaths to an enemy."], ["A"],
   ["Damage", "Damage done to enemies, per round (ADR)."],
   ["KAST", "Rounds with a kill or an assist, survived, or avenged by a teammate."],
   ["HS", "Kills that were headshots."],
   ["First fights", "The first kill of a round, won and lost."],
-  ["Grenade damage", "Damage done by HE grenades and fire."],
+  ["Grenades", "Damage done by HE grenades and fire."],
   ["Blinded", "Enemies blinded by their flashes for half a second or more."],
-  ["Rating", "The usual overall mark from kills, deaths and damage. About 1.00 is average."],
-  ["Rounds gained", "How much their kills and deaths moved the chance to win, added up. +1.0 is worth one whole round."],
+  ["Rounds gained", "How much their kills and deaths moved the chance to win, added up. +1.0 is worth one whole round.", "wide"],
 ];
 
 export function killRow(kill) {
@@ -52,30 +50,39 @@ function personRow(match, player, seat) {
       side: h("b", { class: "num" }, say(his[key])),
     })), "Pick a round to watch it.");
   const gained = whole("impact");
-  return h("tr", { class: you ? "you" : "" },
-    h("td", {}, you ? h("b", {}, player.name) : player.name),
-    [
-      listed(count(kills.length), "Kills", kills),
-      listed(count(deaths.length), "Deaths", deaths),
-      listed(count(assists.length), "Assists", assists),
-      rounds(player.adr.toFixed(0), "Damage", "damage", (value) => value),
-      rounds(percent(rate(parts, ({ his }) => his.kast)), "Rounds without any part in KAST", "kast", () => "", parts.filter(({ his }) => !his.kast)),
-      kills.length ? listed(percent(rate(kills, (kill) => kill.headshot)), "Headshot kills", kills.filter((kill) => kill.headshot)) : "–",
-      listed(`${firstWon.length}–${firstLost.length}`, "First fights", [...firstWon, ...firstLost]),
-      rounds(count(whole("grenadeDamage")), "Grenade damage", "grenadeDamage", (value) => value),
-      rounds(count(whole("flashed")), "Enemies blinded", "flashed", (value) => value),
-      player.rating.toFixed(2),
-      rounds(h("span", { class: gained > 0 ? "won" : "lost" }, signed(gained)), "Rounds gained", "impact", (value) => signed(value, 2), parts.filter(({ his }) => his.impact)),
-    ].map((cell) => h("td", { class: "num" }, cell)));
+  const cells = [
+    [player.rating, gauge(player.rating, you)],
+    [kills.length, listed(count(kills.length), "Kills", kills)],
+    [-deaths.length, listed(count(deaths.length), "Deaths", deaths)],
+    [assists.length, listed(count(assists.length), "Assists", assists)],
+    [player.adr, rounds(player.adr.toFixed(0), "Damage", "damage", (value) => value)],
+    [player.kast, rounds(percent(rate(parts, ({ his }) => his.kast)), "Rounds without any part in KAST", "kast", () => "", parts.filter(({ his }) => !his.kast))],
+    [kills.length ? rate(kills, (kill) => kill.headshot) : -1, kills.length ? listed(percent(rate(kills, (kill) => kill.headshot)), "Headshot kills", kills.filter((kill) => kill.headshot)) : "–"],
+    [firstWon.length - firstLost.length, listed(`${firstWon.length}–${firstLost.length}`, "First fights", [...firstWon, ...firstLost])],
+    [whole("grenadeDamage"), rounds(count(whole("grenadeDamage")), "Grenade damage", "grenadeDamage", (value) => value)],
+    [whole("flashed"), rounds(count(whole("flashed")), "Enemies blinded", "flashed", (value) => value)],
+    [gained, h("span", { class: "gained" }, balance(gained), rounds(h("span", { class: gained > 0 ? "won" : "lost" }, signed(gained, 1)), "Rounds gained", "impact", (value) => signed(value, 2), parts.filter(({ his }) => his.impact)))],
+  ];
+  return { you, name: player.name, cells };
+}
+
+/** Rounds given or taken as a bar to either side of nothing. */
+function balance(rounds) {
+  const size = Math.min(50, (Math.abs(rounds) / 4) * 50);
+  return h("i", { class: `balance ${rounds > 0 ? "won" : "lost"}`, "aria-hidden": "true" }, h("i", { style: { width: `${size}%`, left: `${rounds > 0 ? 50 : 50 - size}%` } }));
 }
 
 export function scoreboard(match) {
-  const seats = match.players.map((player, seat) => ({ player, seat, gained: sum(match.rounds.flatMap((round) => round.players.filter((each) => each.seat === seat)), (each) => each.impact) }));
-  const team = (title, friend) => h("table", { class: "scores" },
-    h("thead", {}, h("tr", {}, h("th", {}, title), COLUMNS.map(([label, about]) => h("th", { title: about ?? null }, label)))),
-    h("tbody", {}, seats.filter(({ player }) => player.friend === friend).sort((a, b) => b.gained - a.gained).map(({ player, seat }) => personRow(match, player, seat))));
+  const { stats } = match.report;
+  const people = match.players.map((player, seat) => ({ friend: player.friend, row: personRow(match, player, seat) }));
+  // The best of the ten in each column stands out.
+  const best = COLUMNS.map((_, column) => Math.max(...people.map(({ row }) => row.cells[column][0])));
+  const team = (title, score, friend) => h("tbody", {},
+    h("tr", { class: "team-name" }, h("th", { scope: "rowgroup" }, title, h("b", {}, score)), COLUMNS.map(([label, about, kind]) => h("th", { class: kind ?? "", title: about ?? null }, label))),
+    people.filter((person) => person.friend === friend).sort((a, b) => b.row.cells[0][0] - a.row.cells[0][0]).map(({ row }) =>
+      h("tr", { class: row.you ? "you" : "" }, h("td", {}, row.name, row.you && h("small", {}, "you")), row.cells.map(([value, cell], column) => h("td", { class: `${COLUMNS[column][2] ?? ""} ${value === best[column] ? "best" : ""}` }, cell)))));
   return [
-    h("div", { class: "scroll" }, team("Your team", true), team("Enemies", false)),
+    h("div", { class: "scroll" }, h("table", { class: "scores" }, team("Your team", stats.roundsFor, true), team("Enemies", stats.roundsAgainst, false))),
     h("details", { class: "how" }, h("summary", {}, "What the columns mean"),
       h("dl", {}, COLUMNS.filter(([, about]) => about).map(([label, about]) => [h("dt", {}, label), h("dd", {}, about)]).flat())),
   ];

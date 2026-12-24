@@ -13,5 +13,9 @@ if (!result.success) {
   process.exit(1);
 }
 await cp(`${root}src/index.html`, `${root}dist/index.html`);
-await cp(`${root}src/style.css`, `${root}dist/style.css`);
+// Later files build on earlier ones, so the order matters.
+const STYLES = ["base", "shell", "films", "home", "match", "coach", "steam", "viewer", "replay", "duel"];
+const sheets = await Promise.all(STYLES.map((name) => Bun.file(`${root}src/styles/${name}.css`).text()));
+await Bun.write(`${root}dist/style.css`, sheets.join("\n"));
+await cp(`${root}src/fonts`, `${root}dist/fonts`, { recursive: true });
 console.log("Built web/dist");

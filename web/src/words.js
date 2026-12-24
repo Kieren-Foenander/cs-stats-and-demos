@@ -16,6 +16,10 @@ export function verdictKey(shots, counts = false) {
   }));
 }
 
+/** Every bullet in order as a mark in the colour of what became of it; hits stand taller, and the one that killed tallest. */
+export const bullets = (shots) => h("span", { class: "bullets", role: "img", "aria-label": `${shots.filter((shot) => shot.hit).length} of ${shots.length} hit` },
+  shots.map((shot) => h("i", { class: shot.hit?.kill ? "kill" : shot.hit ? "hit" : "", style: { background: VERDICTS[shot.verdict].color } })));
+
 /** CS2 units are inches. */
 export const inches = (units) => (units * 2.54 >= 100 ? `${((units * 2.54) / 100).toFixed(1)} m` : `${(units * 2.54).toFixed(0)} cm`);
 

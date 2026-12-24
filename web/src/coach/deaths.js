@@ -2,7 +2,7 @@
 import { FEW, TRADE_REACH, group, habit, mean, rate, sum } from "../insights.js";
 import { REASONS } from "../reasons.js";
 import { figure, h } from "../ui.js";
-import { bar, count, counted, few, fightRow, openEvidence, percent, points, reasonName, section, table } from "./parts.js";
+import { bar, count, counted, few, half, fightRow, openEvidence, percent, points, reasonName, section, table } from "./parts.js";
 
 const rows = (fights, sign) => [...fights].sort((a, b) => b.cost - a.cost).map((fight) => fightRow(fight, sign));
 
@@ -36,13 +36,13 @@ export function deaths(picked) {
           open: () => openEvidence(reasonName(item.sign), rows(item.items, item.sign), `${REASONS[item.sign].about} You won ${item.wins} of these ${item.items.length}.`),
           cells: [reasonName(item.sign), percent(item.share), item.others == null ? "" : percent(item.others), bar(item.winRate, "bad"), bar(item.usual, "good"), few(item.items.length, FEW)],
         })))),
-    section("How far your nearest teammate was", "When you died, and how often someone then killed the enemy who got you within 5 seconds.",
+    half("How far your nearest teammate was", "When you died, and how often someone then killed the enemy who got you within 5 seconds.",
       table([["Nearest teammate", "left"], ["Deaths"], ["Traded", "left"], [""]],
         [["Less than 10 m", 0, 400], ["10 to 20 m", 400, TRADE_REACH], ["20 to 33 m", TRADE_REACH, 1300], ["Further away", 1300, Infinity]].map(([label, from, to]) => {
           const items = byEnemy.filter(({ me }) => me.nearestMate != null && me.nearestMate >= from && me.nearestMate < to);
           return { open: () => openEvidence(label, rows(items)), cells: [label, count(items.length), bar(rate(items, (death) => death.traded), "good"), few(items.length, FEW)] };
         }))),
-    section("Where your crosshair was", "Degrees between your crosshair and the enemy as they came into view, for fights that began right then. 5° is about the width of a player 9 metres away.",
+    half("Where your crosshair was", "Degrees between your crosshair and the enemy as they came into view, for fights that began right then. 5° is about the width of a player 9 metres away.",
       table([["Crosshair off by", "left"], ["Fights"], ["Won", "left"], [""]],
         [["Less than 3°", 0, 3], ["3 to 6°", 3, 6], ["6 to 10°", 6, 10], ["10 to 15°", 10, 15], ["15 to 25°", 15, 25], ["More than 25°", 25, 181]].map(([label, from, to]) => {
           const items = fights.filter((fight) => fight.sight != null && fight.fire - fight.sight <= 64 && fight.me.offAtSight != null && fight.me.offAtSight >= from && fight.me.offAtSight < to);

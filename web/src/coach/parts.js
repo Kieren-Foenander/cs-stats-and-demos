@@ -3,6 +3,8 @@ import { SECOND } from "../insights.js";
 import { REASONS, evidence, placeName } from "../reasons.js";
 import { h, mapName, plural } from "../ui.js";
 
+export { hint } from "../ui.js";
+
 export const percent = (share) => `${Math.round(share * 100)}%`;
 export const points = (chance) => `${Math.abs(chance * 100).toFixed(0)}`;
 export const count = (value) => Math.round(value).toLocaleString("en");
@@ -120,7 +122,10 @@ export function table(columns, rows, empty = "Nothing here with these filters.")
     }))));
 }
 
-export const section = (title, note, ...content) => h("section", { class: "part" }, h("h2", {}, title), note && h("p", { class: "note" }, note), ...content);
+export const section = (title, note, ...content) => sectionOf("", title, note, ...content);
+/** One that shares a row with the next where there is room. */
+export const half = (title, note, ...content) => sectionOf("half", title, note, ...content);
+const sectionOf = (kind, title, note, ...content) => h("section", { class: `part ${kind}` }, h("h2", {}, title), note && h("p", { class: "note" }, note), ...content);
 
 /** Where something happened most, as the end of a sentence. */
 export function placesOf(fights, map) {
@@ -134,21 +139,3 @@ export function placesOf(fights, map) {
 }
 
 export const reasonName = (sign) => REASONS[sign]?.short ?? sign;
-
-const tip = h("div", { class: "tip", hidden: true });
-/** Shows words beside a mark while the pointer or the keyboard is on it. */
-export function hint(node, words) {
-  const show = (event) => {
-    tip.textContent = typeof words === "function" ? words() : words;
-    document.body.append(tip);
-    tip.hidden = false;
-    const box = node.getBoundingClientRect();
-    const { width, height } = tip.getBoundingClientRect();
-    const x = event.clientX ?? box.x + box.width / 2;
-    tip.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, x - width / 2))}px`;
-    tip.style.top = `${box.top - height - 8 < 0 ? box.bottom + 8 : box.top - height - 8}px`;
-  };
-  const hide = () => tip.remove();
-  for (const [event, act] of [["pointerenter", show], ["focus", show], ["pointerleave", hide], ["blur", hide], ["click", hide]]) node.addEventListener(event, act);
-  return node;
-}

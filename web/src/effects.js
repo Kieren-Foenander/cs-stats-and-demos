@@ -1,6 +1,7 @@
 // What burns, flashes and flies in a round, played with the game's own particle systems. Everything follows from the
 // tick: going back plays an effect again from its start, and ends up with the same picture.
 import * as THREE from "three";
+import { clock } from "./clock.js";
 import { DISC, Fire } from "./cs2/effects/fire.js";
 import { RATE, System } from "./cs2/effects/system.js";
 import { angles, frame, spin } from "./cs2/effects/vectors.js";
@@ -41,7 +42,7 @@ class Show {
       this.plan.step?.(this.system, this.steps, now);
       this.system.advance(1 / RATE);
       this.steps++;
-      if (performance.now() > until && this.steps < wanted) break;
+      if (!clock.patient && performance.now() > until && this.steps < wanted) break;
     }
     this.share = this.steps === wanted ? age - Math.floor(age) : 1;
     return this.steps === wanted;
