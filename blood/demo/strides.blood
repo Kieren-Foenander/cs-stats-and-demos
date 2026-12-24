@@ -384,7 +384,7 @@ priv fn Strides.put(mut t: Strides, at: u64, stride: u32) {
 }
 
 /// How the quick loop can deal with a value somebody needs.
-priv fn way_of(act: u32, step: u32) -> u8 {
+fn way_of(act: u32, step: u32) -> u8 {
     let kind: u8 = step_kind(step)
     if act >= P_VEC_X.to_u32() && act <= P_VEC_Z.to_u32() && kind == FLOAT32 { return TO_PLACE + (act - P_VEC_X.to_u32()).to_u8() }
     if act == P_EYES.to_u32() && kind == ANGLES_PRECISE { return TO_EYES }

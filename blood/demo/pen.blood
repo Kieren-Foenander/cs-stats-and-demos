@@ -265,7 +265,7 @@ priv fn Pen.step_up(mut w: Pen, mut d: Dice, codes: [u32; 40], from: Path, to: P
 @overflow(wrap)
 fn Pen.value(mut w: Pen, mut d: Dice, s: Schema, entry: u64, step: u32) {
     match step_kind(step) {
-        UNSIGNED64 => w.varint(if d.once_in(8) { d.roll(1 << 30) << 25 } else { d.number() })
+        UNSIGNED64 => w.varint(if d.once_in(4) { d.roll(1 << 31) << d.roll(34) } else { d.number() })
         BOOL => w.write(d.roll(2), 1)
         FLOAT32 => w.float(mut d)
         VECTOR => { for _ in 0..3u64 { w.float(mut d) } }

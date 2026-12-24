@@ -11,7 +11,7 @@ fn make_up_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let seed: u64 = omarcs.demo.number_of(args[2])
     let ticks: u64 = omarcs.demo.number_of(args[3])
     try {
-        let demo: Vec<u8> = omarcs.demo.make_up(seed, ticks, 1 + seed % 3, 1 + seed % 5, seed % 2 == 1)?
+        let demo: Vec<u8> = omarcs.demo.make_up(seed, ticks, 1 + seed % 3, 1u64 << (seed % 5) * 2, seed % 2 == 1)?
         std.sys.Fs.write_atomic(args[1], demo.view_of())?
         0
     } catch {

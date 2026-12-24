@@ -30,7 +30,7 @@ priv const GUN: str = "CAK47"
 priv const SMOKE: str = "CSmokeGrenadeProjectile"
 priv const CHICKEN: str = "CChicken"
 
-priv const TOLD: [Told; 89] = [
+priv const TOLD: [Told; 90] = [
     Told { of: BODY, kind: "uint16", name: "m_cellX" },
     Told { of: BODY, kind: "uint16", name: "m_cellY" },
     Told { of: BODY, kind: "uint16", name: "m_cellZ" },
@@ -110,6 +110,11 @@ priv const TOLD: [Told; 89] = [
     Told { of: GUN, kind: "bool", name: "m_bInReload" },
     Told { of: GUN, kind: "char[161]", name: "m_szCustomName" },
     Told { of: GUN, kind: "CUtlVectorEmbeddedNetworkVar< CEconItemAttribute >", name: "m_Attributes", holds: "CEconItemAttribute" },
+    Told { of: CHICKEN, kind: "CBodyComponent", name: "m_CBodyComponent", holds: BODY },
+    Told { of: CHICKEN, kind: "CUtlBinaryBlock", name: "m_trail" },
+    // At the place where a smoke has its bounces.
+    Told { of: CHICKEN, kind: "float32", name: "m_flSimulationTime" },
+    Told { of: CHICKEN, kind: "QAngle", name: "m_angTarget", encoder: "qangle_precise" },
     Told { of: SMOKE, kind: "CBodyComponent", name: "m_CBodyComponent", holds: BODY },
     Told { of: SMOKE, kind: "CHandle< CBaseEntity >", name: "m_hThrower" },
     Told { of: SMOKE, kind: "int32", name: "m_nBounces" },
@@ -117,19 +122,20 @@ priv const TOLD: [Told; 89] = [
     Told { of: SMOKE, kind: "Vector", name: "m_vInitialVelocity" },
     Told { of: SMOKE, kind: "CUtlVector< uint8 >", name: "m_VoxelFrameData", encoder: "fixed8" },
     Told { of: SMOKE, kind: "int32", name: "m_nVoxelFrameDataSize" },
-    Told { of: CHICKEN, kind: "CBodyComponent", name: "m_CBodyComponent", holds: BODY },
-    Told { of: CHICKEN, kind: "float32", name: "m_flSimulationTime" },
-    Told { of: CHICKEN, kind: "CUtlBinaryBlock", name: "m_trail" },
 ]
 
 /// By class number. Entities are numbered in that order as well.
-priv const MADE_UP: [str; 6] = ["CCSGameRulesProxy", CONTROLLER_CLASS, PAWN_CLASS, GUN, SMOKE, CHICKEN]
+priv const MADE_UP: [str; 6] = ["CCSGameRulesProxy", CONTROLLER_CLASS, PAWN_CLASS, GUN, CHICKEN, SMOKE]
+priv const CONTROLLERS: u64 = 1
 /// The first entity of each class, and behind them the first of nobody.
-priv const FIRST_OF: [u64; 7] = [0, 1, 11, 21, 41, 45, 75]
-priv const MANY: u64 = 75
+priv const FIRST_OF: [u64; 7] = [0, 1, 11, 21, 41, 71, 75]
 /// How often each class of entity changes, once in so many packets.
-priv const CHANGES: [u64; 6] = [1_000_000, 40, 1, 12, 6, 2]
-priv const HABITS: u64 = 6
+priv const CHANGES: [u64; 6] = [1_000_000, 10, 1, 12, 2, 3]
+/// The fields of each class that often change alone, zero for the time.
+priv const ALONE: [[u8; 2]; 6] = [
+    [R_ROUNDS_PLAYED, R_ROUNDS_PLAYED], [TOUCH, C_MONEY], [0, P_EYES], [T_CLIP, T_VEC_X], [0, 0], [T_BOUNCES, T_VEC_X],
+]
+priv const HABITS: u64 = 10
 
 /// Who makes a Demo up.
 priv struct Maker {
@@ -148,6 +154,9 @@ priv struct Maker {
     here: [bool; 75] = [false; 75]
     serials: [u64; 75] = [0; 75]
     rounds: u64 = 0
+    /// The time, which everything that moves tells in the same way.
+    clock: u64 = 0
+    ticks: u64
 }
 
 /// Makes a Demo up. `apart` is how many ticks lie between its packets.
@@ -162,14 +171,14 @@ pub fn make_up(seed: u64, ticks: u64, apart: u64, wild: u64, vis_bits: bool) -> 
         push_field(mut classes, 1, class.view_of())
     }
     let schema: Schema = Schema.build(tables.view_of(), classes.view_of(), true)?
-    let m: Maker = Maker { d: Dice { state: seed }, schema: move schema, codes: path_codes(), wild, vis_bits }
+    let m: Maker = Maker { d: Dice { state: seed }, schema: move schema, codes: path_codes(), wild, vis_bits, ticks }
     for class in 0..MADE_UP.len() {
         let all: Vec<Path> = []
         m.schema.list(m.schema.classes[class].fields, Path { at: [0; 8] }, mut all)
         m.paths.push(move all)
-        for _ in 0..HABITS {
-            let some: Vec<Path> = m.some(class, 8 + class * 3)
-            m.habits.push(move some)
+        for i in 0..HABITS {
+            let habit: Vec<Path> = if i < 2 { m.alone(class, ALONE[class][i])? } else { m.some(class, [1u64, 4, 12][i % 3], i % 2 == 0)? }
+            m.habits.push(move habit)
         }
     }
     m.out.push_bytes(MAGIC)
@@ -264,16 +273,30 @@ priv fn Schema.list(s: Schema, fields: Below, path: Path, mut out: Vec<Path>) {
 }
 
 /// About `usual` fields of a class, and a stretch of a list if it has a long one.
-priv fn Maker.some(mut m: Maker, class: u64, usual: u64) -> Vec<Path> {
+/// The quick way can read all that is `easy`.
+priv fn Maker.some(mut m: Maker, class: u64, usual: u64, easy: bool) -> Vec<Path> fails { Broken } {
     let some: Vec<Path> = []
     let count: u64 = m.paths[class].len()
     let from: u64 = m.d.roll(count)
     let size: u64 = m.d.roll(40)
     for i in 0..count {
         let stretch: bool = i >= from && i < from + size
-        if stretch || m.d.roll(count) < usual { some.push(m.paths[class][i]) }
+        if !stretch && m.d.roll(count) >= usual { continue }
+        let step: u32 = m.schema.steps[m.schema.entry_at(m.schema.classes[class].fields, m.paths[class][i])?]
+        let act: u32 = step >> 16
+        if easy && act != 0 && act != TOUCH.to_u32() && way_of(act, step) == TOO_HARD { continue }
+        some.push(m.paths[class][i])
     }
     some
+}
+
+/// The first field of a class with something to do, or the time for nothing.
+priv fn Maker.alone(m: Maker, class: u64, act: u8) -> Vec<Path> fails { Broken } {
+    for p in m.paths[class] {
+        let step: u32 = m.schema.steps[m.schema.entry_at(m.schema.classes[class].fields, p)?]
+        if step >> 16 == act.to_u32() && (act != 0 || step_kind(step) == SIM_TIME) { return [p] }
+    }
+    fail Broken.Malformed
 }
 
 /// Notes which fields follow, and then what they are.
@@ -289,7 +312,9 @@ priv fn Maker.write(mut m: Maker, mut w: Pen, entity: u64, class: u64, paths: Ve
     for p in paths {
         let entry: u64 = m.schema.entry_at(fields, p)?
         let step: u32 = m.schema.steps[entry]
-        if step & (LENGTH_OF << 16) == 0 && m.sense(entity, (step >> 16) & 255) is .Some(value) {
+        if step_kind(step) == SIM_TIME {
+            w.varint(m.clock)
+        } else if step & (LENGTH_OF << 16) == 0 && m.sense(entity, (step >> 16) & 255) is .Some(value) {
             w.given(step, value)
         } else {
             w.value(mut m.d, m.schema, entry, step)
@@ -297,23 +322,26 @@ priv fn Maker.write(mut m: Maker, mut w: Pen, entity: u64, class: u64, paths: Ve
     }
 }
 
-/// The values that have to make some sense, or else there are no players.
+/// The values that have to make some sense, or else there are no players. Now
+/// and then two of those take the same body from each other, or one is nobody.
 @overflow(wrap)
 priv fn Maker.sense(mut m: Maker, entity: u64, act: u32) -> Option<u64> {
     let act: u8 = act.to_u8()
     match act {
-        P_TEAM => .Some(2 + entity % 2)
-        C_TEAM => .Some(2 + (entity + 10) % 2)
+        P_TEAM => .Some(if m.d.once_in(40) { 1 } else { 2 + entity % 2 })
+        C_TEAM => .Some(if m.d.once_in(40) { 1 } else { 2 + (entity + 10) % 2 })
         P_HEALTH => .Some(m.d.roll(101))
         P_CELL_X => .Some(20 + m.d.roll(24))
         P_CELL_Y => .Some(20 + m.d.roll(24))
         P_CELL_Z => .Some(30 + m.d.roll(4))
-        C_STEAM_ID => .Some(1000 + entity)
-        C_PAWN => .Some(m.handle(entity + 10))
+        C_STEAM_ID => .Some(if m.d.once_in(40) { 0 } else { 1000 + entity })
+        C_PAWN => .Some(m.handle(if m.d.once_in(8) { 11 + m.d.roll(10) } else { entity + 10 }))
         P_ACTIVE => .Some(m.handle(21 + m.d.roll(20)))
         P_WEAPONS => .Some(m.handle(21 + m.d.roll(20)))
         T_OWNER => .Some(m.handle(11 + m.d.roll(10)))
         T_THROWER => .Some(m.handle(11 + m.d.roll(10)))
+        // Bit by bit the same as the time.
+        T_BOUNCES => .Some(m.clock >> 1)
         T_ITEM => .Some([1u64, 7, 9, 16, 40, 60][m.d.roll(6)])
         R_ROUND_STARTS => .Some(m.rounds)
         R_ROUND_ENDS => .Some(m.rounds)
@@ -326,12 +354,16 @@ priv fn Maker.sense(mut m: Maker, entity: u64, act: u32) -> Option<u64> {
 /// What others call an entity.
 priv fn Maker.handle(m: Maker, entity: u64) -> u64 { entity | (m.serials[entity] << 14) }
 
-/// Writes everything about an entity that has just come.
+/// Writes everything about an entity that has just come, or some of it.
 @overflow(wrap)
 priv fn Maker.create(mut m: Maker, mut w: Pen, entity: u64, class: u64) fails { Broken } {
     w.write(class, m.schema.class_bits)
     w.write(m.serials[entity], 17)
     w.varint(m.d.number())
+    if m.d.once_in(8) {
+        let some: Vec<Path> = m.some(class, 30, false)?
+        return m.write(mut w, entity, class, some)?
+    }
     // The elements at the start of the long lists will do.
     let all: Vec<Path> = []
     for p in m.paths[class] { if p.at[p.last] < 20 || p.last == 0 { all.push(p) } }
@@ -346,7 +378,11 @@ priv fn Maker.entities(mut m: Maker, tick: u64) -> Vec<u8> fails { Broken } {
     let count: u64 = 0
     // A round ends every 640 ticks, and the next one starts a little later.
     if tick % 640 < 8 { m.rounds = tick / 640 }
+    m.clock = tick
+    // At the end hardly anything happens. So the last of it shows.
+    let calm: bool = tick + 400 > m.ticks
     for class in 0..MADE_UP.len() {
+        if calm && class != CONTROLLERS { continue }
         for entity in FIRST_OF[class]..FIRST_OF[class + 1] {
             let news: bool = class == 0 && tick % 640 < 40 || m.d.once_in(CHANGES[class])
             if !news && m.here[entity] { continue }
@@ -374,7 +410,18 @@ priv fn Maker.entities(mut m: Maker, tick: u64) -> Vec<u8> fails { Broken } {
                 w.write(if out_of_sight { 1 } else { 0 }, 2)
                 if out_of_sight { continue }
             }
-            let paths: Vec<Path> = if m.d.once_in(m.wild) { m.some(class, 12) } else { m.habits[class * HABITS + m.d.roll(HABITS)].clone() }
+            let paths: Vec<Path> = if m.d.once_in(30) {
+                // This happens, too.
+                []
+            } else if calm {
+                m.habits[class * HABITS].clone()
+            } else if m.d.once_in(m.wild) {
+                m.some(class, 12, false)?
+            } else {
+                // Those that change alone do so more often.
+                let which: u64 = m.d.roll(HABITS + 6)
+                m.habits[class * HABITS + (if which < HABITS { which } else { which % 2 })].clone()
+            }
             m.write(mut w, entity, class, paths)?
         }
     }
@@ -440,7 +487,7 @@ priv fn Maker.entry(mut m: Maker, is_baseline: bool, i: u64) -> Vec<u8> fails { 
         return user
     }
     let w: Pen = Pen {}
-    let some: Vec<Path> = m.some(i, 20)
+    let some: Vec<Path> = m.some(i, 20, false)?
     m.write(mut w, FIRST_OF[i], i, some)?
     (move w).done()
 }
