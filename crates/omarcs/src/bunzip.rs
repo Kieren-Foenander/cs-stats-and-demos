@@ -62,6 +62,41 @@ pub fn decompress(
     Ok(Some(written))
 }
 
+/// Decodes the blocks that start in the first `own` bytes of a piece out of a
+/// packed file, so that the workers of a browser can share one. The last of
+/// them ends after those, so the piece goes on for the length of a block, or to
+/// the end of the file.
+pub fn blocks(piece: &[u8], own: usize) -> Result<Vec<u8>> {
+    let markers = scan(piece, 0, piece.len());
+    let mut decoded = Vec::new();
+    let mut next = 0;
+    while let Some(&(start, magic)) = markers.get(next) {
+        if start >= own * 8 {
+            break;
+        }
+        next += 1;
+        if magic == END_MAGIC {
+            continue;
+        }
+        // What looks like the next marker may be part of the block by chance.
+        let found = (next..markers.len().min(next + 3)).find_map(|index| {
+            let block = Block {
+                start,
+                end: markers[index].0,
+                checksum: read_bits(piece, start + 48, 32) as u32,
+            };
+            // A block says itself whether it is damaged, and any level has room for it at 9.
+            Some((index, decode_block(piece, b'9', &block)?))
+        });
+        let Some((after, block)) = found else {
+            bail!("a part of the packed file is damaged");
+        };
+        decoded.extend(block);
+        next = after;
+    }
+    Ok(decoded)
+}
+
 struct Block {
     start: usize,
     end: usize,
@@ -283,5 +318,29 @@ mod tests {
         let last = damaged.len() - 3;
         damaged[last] ^= 0xff;
         assert!(run(&damaged, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn pieces_of_a_file_together_are_all_of_it() {
+        let contents = sample(3_500_000);
+        // Two files in one, as programs that pack on several cores leave them.
+        let mut packed = compress(&contents, 9);
+        packed.extend(compress(b"more", 1));
+        for own in [150_000, 1_000_000, packed.len()] {
+            let mut together = Vec::new();
+            for from in (0..packed.len()).step_by(own) {
+                let end = packed.len().min(from + own + 1_200_000);
+                let own = own.min(packed.len() - from);
+                together.extend(blocks(&packed[from..end], own).unwrap());
+            }
+            assert!(
+                together == [&contents[..], b"more"].concat(),
+                "in pieces of {own}"
+            );
+        }
+        assert!(blocks(&packed[..packed.len() / 2], packed.len()).is_err());
+        let middle = packed.len() / 2;
+        packed[middle] ^= 4;
+        assert!(blocks(&packed, packed.len()).is_err());
     }
 }

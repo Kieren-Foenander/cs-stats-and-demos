@@ -4,8 +4,9 @@ import { glyph } from "../glyphs.js";
 import { historyPage } from "../pages/history.js";
 import { api, h, mapName, plural } from "../ui.js";
 import { lineup } from "./manage.js";
-import { addDemo, canPick, connected, gameFromEntry, gameFromFiles, known, lastPlayer, onGame, pickGame, reconnect, seeAs } from "./site.js";
+import { addDemo, addShared, canPick, canShare, connected, gameFromEntry, gameFromFiles, known, lastPlayer, onGame, pickGame, reconnect, seeAs } from "./site.js";
 
+const CODE = /CSGO(-[A-Za-z2-9]{5}){5}/;
 const DEMO = /\.dem(\.bz2|\.zst|\.gz)?$/i;
 const megabytes = (size) => `${Math.round(size / 1e6)} MB`;
 /** Closing a chooser is not a problem worth telling. */
@@ -13,8 +14,8 @@ const told = ({ name, message }) => (name === "AbortError" ? "" : message);
 
 export async function homePage() {
   document.title = "omarCS: watch your CS2 demos in the browser";
-  const [{ matches }, samples] = await Promise.all([api("matches"), fetch("/sample/index.json").then((reply) => (reply.ok ? reply.json() : []), () => [])]);
-  const adder = makeAdder(samples[0]);
+  const [{ matches }, samples, shares] = await Promise.all([api("matches"), fetch("/sample/index.json").then((reply) => (reply.ok ? reply.json() : []), () => []), canShare()]);
+  const adder = makeAdder(samples[0], shares);
   const cs2 = gameCard();
   const page = matches.length
     ? await historyPage()
@@ -45,7 +46,11 @@ export async function homePage() {
       if (entry?.isDirectory) cs2.take(() => gameFromEntry(entry));
       else if (event.dataTransfer.files[0]) adder.add(event.dataTransfer.files[0]);
     };
-    const listeners = [["dragover", over], ["dragleave", out], ["drop", drop]];
+    const paste = ({ clipboardData }) => {
+      const code = clipboardData.getData("text").match(CODE)?.[0];
+      if (code && shares) adder.addShared(code);
+    };
+    const listeners = [["dragover", over], ["dragleave", out], ["drop", drop], ["paste", paste]];
     for (const [name, act] of listeners) addEventListener(name, act);
     const stop = onGame(cs2.show);
     return () => {
@@ -58,30 +63,48 @@ export async function homePage() {
 }
 
 /** Takes a demo, shows how far it is read and asks who the visitor is in it. */
-function makeAdder(sample) {
+function makeAdder(sample, shares) {
   const box = h("div", { class: "way", "aria-live": "polite" });
   const input = h("input", { type: "file", accept: ".dem,.bz2,.zst,.gz", hidden: true, onchange: () => input.files[0] && add(input.files[0]) });
   const show = (...parts) => box.replaceChildren(input, ...parts.filter(Boolean));
 
   function idle(problem = "") {
+    const code = h("input", { type: "text", name: "code", placeholder: "CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx", "aria-label": "Match share code", autocomplete: "off", spellcheck: "false" });
     show(
       h("h2", {}, "Add a match"),
-      h("p", { class: "soft" }, "Drop a demo file anywhere on this page. In CS2 you find them under Watch, Your matches, Download."),
+      h("p", { class: "soft" }, shares ? "Paste a match share code, or drop a demo file anywhere on this page. In CS2 both are under Watch, Your matches."
+        : "Drop a demo file anywhere on this page. In CS2 you find them under Watch, Your matches, Download."),
       problem && h("p", { class: "problem", role: "alert" }, problem),
+      shares && h("form", { class: "share", onsubmit: (event) => { event.preventDefault(); getShared(code.value); } }, code, h("button", { class: "button main" }, "Get the match")),
       h("div", { class: "actions" },
-        h("button", { class: "button main", onclick: () => input.click() }, glyph("down"), "Choose a demo"),
+        h("button", { class: shares ? "button" : "button main", onclick: () => input.click() }, glyph("down"), "Choose a demo"),
         sample && h("a", { class: "button", href: `#/match/${sample}` }, glyph("play"), "Try it with one of ours")));
   }
 
-  async function add(file) {
+  function add(file) {
     input.value = "";
     if (!DEMO.test(file.name)) return idle("That is not a CS2 demo. Their names end in .dem.");
+    return take((tell) => addDemo(file, tell), (size) => `Loading ${file.name}, ${size}`);
+  }
+
+  function getShared(pasted) {
+    const code = pasted.match(CODE)?.[0];
+    if (!code) return idle("That is not a match share code. They look like CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx.");
+    return take((tell) => addShared(code, tell), (size) => `Downloading ${size} from Valve`, "Asking Steam where the demo is");
+  }
+
+  let busy = false;
+  async function take(from, words, first = "Opening the file") {
+    if (busy) return;
+    busy = true;
     const bar = h("i", {});
     const loader = h("div", { class: "loader", role: "progressbar", "aria-label": "Reading the demo", "aria-valuemin": "0", "aria-valuemax": "100" }, bar);
-    const state = h("p", { class: "soft" }, `Loading ${file.name}, ${megabytes(file.size)}`);
+    const state = h("p", { class: "soft" }, first);
     show(h("h2", {}, "Reading your demo"), state, loader);
     try {
-      const found = await addDemo(file, ({ part }) => {
+      const found = await from(({ part, size }) => {
+        if (size) state.textContent = words(megabytes(size));
+        if (part === undefined) return;
         bar.style.transform = `scaleX(${part})`;
         loader.setAttribute("aria-valuenow", String(Math.round(part * 100)));
         if (part === 1) state.textContent = "Going through every tick. This takes a few seconds.";
@@ -91,6 +114,8 @@ function makeAdder(sample) {
       else ask(found);
     } catch (problem) {
       idle(problem.message);
+    } finally {
+      busy = false;
     }
   }
 
@@ -106,7 +131,7 @@ function makeAdder(sample) {
   }
 
   idle();
-  return { node: box, add };
+  return { node: box, add, addShared: getShared };
 }
 
 /** Where the visitor points the website at their own CS2. */

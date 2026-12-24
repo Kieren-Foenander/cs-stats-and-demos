@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::answers::{self, Answer};
+use crate::bunzip;
 use crate::game::world::World;
 use crate::game::{self, install::Install};
 use crate::insights::{self, MatchInsights, odds::Odds, view};
@@ -105,6 +106,12 @@ macro_rules! calls {
 calls! {
     /// Reads a Demo, packed or not, and says who played in it.
     read_demo => |file| read(file).map(Answer::Json);
+    /// Unpacks the bzip2 blocks that start in the first bytes of a piece; the
+    /// first four say how many bytes that is.
+    unpack => |given| {
+        let (own, piece) = given.split_first_chunk().context("nothing to unpack")?;
+        bunzip::blocks(piece, u32::from_le_bytes(*own) as usize).map(Answer::Bytes)
+    };
     /// `{steamId, playedAt, name}`: makes the Match Report for one of the players.
     see_as => |given| {
         let wish = serde_json::from_slice::<Wish>(&given)?;
@@ -189,7 +196,7 @@ struct Wish {
 fn read(file: Vec<u8>) -> Result<Value> {
     // The one before goes first: two Demos may not fit in a browser's memory.
     OPEN.set(None);
-    let demo = unpack(file)?;
+    let demo = whole(file)?;
     let checksum = format!("{:x}", Sha256::digest(&demo));
     let parsed = parser_adapter::parse_bytes(&demo, true)?;
     drop(demo);
@@ -226,7 +233,7 @@ fn read(file: Vec<u8>) -> Result<Value> {
 }
 
 /// Valve packs Demos with bzip2, FACEIT with gzip or Zstandard.
-fn unpack(file: Vec<u8>) -> Result<Vec<u8>> {
+fn whole(file: Vec<u8>) -> Result<Vec<u8>> {
     let mut demo = Vec::new();
     let read = match file[..] {
         [b'B', b'Z', b'h', ..] => {

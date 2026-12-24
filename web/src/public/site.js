@@ -133,6 +133,9 @@ function act(name, given, tell = () => {}) {
 }
 
 export const addDemo = (file, tell) => act("add", { file, playedAt: new Date(file.lastModified).toISOString() }, tell);
+export const addShared = (code, tell) => act("add", { code }, tell);
+/** Whether this copy of the website can fetch the demo of a match share code. */
+export const canShare = () => fetch("/demo/ready").then((reply) => reply.json()).then(({ ready }) => ready === true, () => false);
 export async function seeAs(id, player) {
   const seen = await act("see", { id, player });
   forget();

@@ -5,6 +5,7 @@ pub mod answers;
 pub mod ballistics;
 #[cfg(target_family = "wasm")]
 mod browser;
+pub mod bunzip;
 pub mod coaching;
 pub mod duels;
 pub mod game;
@@ -26,8 +27,6 @@ pub mod ticks;
 pub mod application;
 #[cfg(not(target_family = "wasm"))]
 pub mod autofetch;
-#[cfg(not(target_family = "wasm"))]
-pub mod bunzip;
 #[cfg(not(target_family = "wasm"))]
 pub mod config;
 #[cfg(not(target_family = "wasm"))]

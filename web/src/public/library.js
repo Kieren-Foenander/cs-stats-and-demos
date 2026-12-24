@@ -1,6 +1,7 @@
 // The visitor's matches: reads demos with the engine, keeps what comes of it and
 // answers for them the way the desktop app's server does.
 import { demos, kept, matches } from "./shelf.js";
+import { piecesOf, unpack } from "./unpack.js";
 
 /** Ticks in one file of the match that comes with the website, see tools/sample.mjs. */
 const CHUNK = 4096;
@@ -43,9 +44,19 @@ class Sample {
   chunks = {};
 }
 
+/** The demo of a match share code, which the website's server passes on from Valve. */
+async function fromValve(code) {
+  const reply = await fetch(`/demo/${encodeURIComponent(code)}`);
+  if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error ?? "The demo could not be fetched.");
+  const { headers, body } = reply;
+  return { stream: body, size: Number(headers.get("content-length")), name: headers.get("x-name"), played: headers.get("x-played-at") };
+}
+
 export class Library {
-  constructor(engine) {
+  /** `engine` gives the running engine, `module` is a promise of what more of them can be started from. */
+  constructor(engine, module) {
     this.engine = engine;
+    this.module = module;
     /** Whether CS2 is there, which knows what was behind a wall. */
     this.walls = false;
     /** The id and player of the demo the engine has open. */
@@ -61,17 +72,21 @@ export class Library {
     return turn;
   }
 
-  /** Reads a new demo. Gives its id, map and who played in it. */
-  add({ file, stream, size = file?.size, name = file?.name, playedAt }, tell) {
+  /** Reads a new demo, a file or the one of a match share code. Gives its id, map and who played in it. */
+  add({ file, code, playedAt }, tell) {
     return this.inTurn(async () => {
+      const { stream, size, name, played = playedAt } = code ? await fromValve(code) : { stream: file.stream(), size: file.size, name: file.name };
+      tell({ size });
       const engine = await this.engine();
       this.open = null;
       const [key, state] = [crypto.randomUUID(), {}];
-      const about = await engine.read(demos.keep(key, stream ?? file.stream(), state), size, (part) => tell({ part }));
+      const pieces = demos.keep(key, piecesOf(stream, size, (part) => tell({ part })), state);
+      const demo = await unpack(pieces, size, await this.module);
+      const about = await engine.read(demo.pieces, demo.size);
       const before = await matches.get(about.id);
       if (before?.file) await demos.delete(before.file);
       this.open = { id: about.id, player: null };
-      this.found = { id: about.id, map: about.map, players: about.players, file: state.kept ? key : null, name, size, playedAt };
+      this.found = { id: about.id, map: about.map, players: about.players, file: state.kept ? key : null, name, size, playedAt: played };
       return this.found;
     });
   }
@@ -99,7 +114,8 @@ export class Library {
     const engine = await this.engine();
     this.open = null;
     const file = await demos.get(match.file).catch(() => { throw new Error("The browser has cleaned up this demo. Add it again to watch it."); });
-    await engine.read(file.stream(), file.size);
+    const demo = await unpack(piecesOf(file.stream(), file.size), file.size, await this.module);
+    await engine.read(demo.pieces, demo.size);
     this.open = { id: match.id, player: null };
   }
 

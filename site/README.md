@@ -1,0 +1,45 @@
+# The public website
+
+The website anybody can open, on Cloudflare. Demos are read in the visitor's own browser, and maps, players and sounds
+come out of the visitor's own CS2, so almost all of it is plain files. The only thing that runs on a server is `/demo`,
+which finds the demo of a match share code and passes it on from Valve.
+
+| | |
+| --- | --- |
+| `alchemy.run.ts` | everything there is on Cloudflare: one Worker with its files, one Durable Object |
+| `src/worker.ts` | `/demo/ready` and `/demo/<share code>`, a few a minute for each visitor |
+| `src/match-finder.ts` | the Durable Object: asks Steam, remembers what it found, stops at a number a day |
+| `src/steam/` | the little of Steam's protocol that takes |
+| `../web/src/public/` | the website itself, `../crates/omarcs/src/browser.rs` is what it runs |
+
+## Building
+
+From the top of the repository:
+
+```bash
+cargo build --release -p omarcs --lib --target wasm32-wasip1
+cd web
+bun tools/hosted.mjs pictures                              # small pictures out of your CS2
+bun tools/hosted.mjs sample <demo> <steam id> <played at>  # the match to try it with
+bun tools/build.mjs public
+```
+
+## Trying it here
+
+```bash
+cd site
+bun install
+bun test/serve-fake-steam.ts <a .dem.bz2 file>  # plays Steam and Valve, and prints the command for the next line
+ALCHEMY_LOCAL_STATE=1 … bun run dev             # http://localhost:1337
+bun run check                                   # lint, types and tests
+```
+
+## Share codes
+
+Steam only tells signed-in accounts where a demo is, so the website needs a spare one that owns CS2 and never plays:
+Steam signs it out wherever else it is used. `bun run steam` shows a code to scan with that account's Steam app and
+keeps the sign-in in `.env`. Without one, the website works the same but does not offer share codes.
+
+## Putting it online
+
+`bun run deploy` does, with the Cloudflare account Alchemy is signed in to. `bun run destroy` takes it down again.

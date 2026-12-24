@@ -23,7 +23,7 @@ const sheets = await Promise.all(STYLES.map((name) => Bun.file(`${root}src/style
 await Bun.write(`${dist}/style.css`, sheets.join("\n"));
 await cp(`${root}src/fonts`, `${dist}/fonts`, { recursive: true });
 if (forAll) {
-  await bundle("public/main.js", "public/worker.js", "public/sw.js");
+  await bundle("public/main.js", "public/worker.js", "public/unpacker.js", "public/sw.js");
   await cp(`${root}src/public/index.html`, `${dist}/index.html`);
   await cp(process.env.OMARCS_WASM ?? `${root}../target/wasm32-wasip1/release/omarcs.wasm`, `${dist}/omarcs.wasm`);
   await cp(`${root}hosted`, dist, { recursive: true });

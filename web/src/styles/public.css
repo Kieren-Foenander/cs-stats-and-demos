@@ -6,6 +6,11 @@
 .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 3px; margin-top: 3rem; }
 .way { display: grid; align-content: start; gap: .9rem; padding: 1.75rem 2rem 2rem; background: var(--panel); }
 .way .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
+.way .share { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
+.way .share input { flex: 1 1 19rem; min-width: 0; height: 2.5rem; padding: 0 .9rem; border: 0; border-radius: 0; background: #ffffff12; color: var(--ink); font: inherit; }
+.way .share input::placeholder { color: var(--soft); opacity: .7; }
+.way .share input:focus-visible { outline: 2px solid var(--you); outline-offset: 0; }
+.way .share + .actions { margin-top: 0; }
 .way > .soft { max-width: 52ch; text-wrap: pretty; }
 .way code { font: inherit; color: var(--ink); overflow-wrap: anywhere; }
 .way .loader { width: 100%; }

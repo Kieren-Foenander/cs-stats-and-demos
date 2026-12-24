@@ -22,7 +22,7 @@ const compiled = WebAssembly.compileStreaming(fetch("/omarcs.wasm"));
 compiled.catch(() => {});
 let engine = null;
 const ready = () => (engine ??= compiled.then((module) => start(module, game)));
-const library = new Library(ready);
+const library = new Library(ready, compiled);
 
 const json = (value) => ({ status: 200, type: "application/json", body: JSON.stringify(value) });
 const bytes = (body) => ({ status: 200, type: "application/octet-stream", body });

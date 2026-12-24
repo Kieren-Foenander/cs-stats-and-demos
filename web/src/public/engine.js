@@ -89,13 +89,13 @@ export async function start(source, game) {
   return {
     call,
     /** Copies a file in piece by piece, so it is never in memory twice. */
-    async read(file, size, along = () => {}) {
+    async read(pieces, size) {
       const at = exports.room(size);
       let had = 0;
-      for await (const piece of file) {
+      for await (const piece of pieces) {
         if (had + piece.length > size) throw new Error("the file changed while it was read");
         new Uint8Array(exports.memory.buffer, at + had, piece.length).set(piece);
-        along((had += piece.length) / size);
+        had += piece.length;
       }
       if (had < size) throw new Error("the file ended early");
       return take(exports.read_demo(at, size));
