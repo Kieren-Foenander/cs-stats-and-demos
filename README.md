@@ -144,7 +144,8 @@ presented as reliable coaching.
 Steam do not need to be running.
 
 - **Replay**: any round of a match in 3D, through anyone's eyes, from behind them or
-  flying freely, with the radar, kill feed, money and equipment. Smokes have the shape
+  flying freely, with the radar, kill feed, money and equipment. You hear the
+  round too, with CS2's own sounds: from the eyes you look through, or from the camera. Smokes have the shape
   the Demo recorded; fires, explosions, muzzle flashes, bullet holes and blood play the
   game's own effects.
 - **Duels**: click any bullet you fired to zoom in on where it went and read why: your
