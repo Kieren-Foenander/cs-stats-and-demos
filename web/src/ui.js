@@ -83,10 +83,9 @@ let tip = null;
 /** Shows words beside a mark while the pointer or the keyboard is on it. */
 export function hint(node, words) {
   const show = (event) => {
-    tip ??= h("div", { class: "tip", hidden: true });
+    tip ??= h("div", { class: "tip", role: "tooltip" });
     tip.textContent = typeof words === "function" ? words() : words;
     document.body.append(tip);
-    tip.hidden = false;
     const box = node.getBoundingClientRect();
     const { width, height } = tip.getBoundingClientRect();
     const x = event.clientX ?? box.x + box.width / 2;

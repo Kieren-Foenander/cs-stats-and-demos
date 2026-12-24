@@ -1,0 +1,66 @@
+/* A duel: the fight as a film on the left, every bullet of it on the right. */
+.duel-page { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) clamp(21rem, 24vw, 30rem); }
+.duel-page > .stage { position: relative; grid-area: 1 / 1; }
+.duel-head { grid-area: 1 / 1; z-index: 2; align-self: start; justify-self: start; margin: 4.4rem 0 0 1.3rem; pointer-events: none; text-shadow: 0 0 1.5rem #0b1315b8, 0 1px 3px #0b1315b0; }
+.duel-page .stage::after { content: ""; position: absolute; inset: 0 0 auto; height: 14rem; background: linear-gradient(#0b1315a8, #0b131500); pointer-events: none; }
+.duel-head h1 { font-size: clamp(2.2rem, 3.6vw, 3.9rem); line-height: 1; }
+.duel-head h1.won, .duel-head h1.lost { color: var(--ink); }
+.duel-head h1::before { content: ""; display: inline-block; width: .16em; height: .7em; margin-right: .22em; background: var(--faint); }
+.duel-head h1.won::before { background: var(--won); }
+.duel-head h1.lost::before { background: var(--lost); }
+.duel-head p { margin-top: .5rem; font-size: 1.12rem; font-weight: 550; }
+.duel-head .icon { height: 1.25rem; margin-inline: .1rem; vertical-align: -.25rem; filter: drop-shadow(0 0 3px #0b1315); }
+.pair { grid-area: 1 / 1; z-index: 2; align-self: start; justify-self: end; display: flex; gap: .4rem; margin: 1rem 1.1rem 0 0; }
+.pair .button { min-height: 2.4rem; padding-inline: .8rem; background: var(--glass); }
+.pair .button:hover { background: #22343a; }
+.pair .button .glyph { width: 1.05em; height: 1.05em; }
+.caption { grid-area: 1 / 1; z-index: 2; align-self: end; justify-self: center; margin: 0 1rem 1.1rem; max-width: 62ch; display: flex; gap: .8rem; align-items: baseline; padding: .7rem 1.1rem; font-size: 1.08rem; line-height: 1.4; background: #0b1315e6; border-radius: 3px; text-wrap: pretty; }
+.caption i { flex: none; width: .7rem; height: .7rem; border-radius: 50%; }
+.duel-page .bar { grid-area: 2 / 1; z-index: 2; padding: .8rem 1.1rem .75rem; display: grid; gap: .5rem; }
+.lanes-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr); align-items: center; }
+.names { font-size: .93rem; line-height: 1.5rem; color: var(--soft); }
+.names span { display: block; }
+.track.lanes { height: 3rem; }
+.lane { position: relative; height: 1.35rem; background: #ffffff12; }
+.lane + .lane { margin-top: .3rem; }
+.lane button { position: absolute; bottom: 0; width: .4rem; height: .7rem; margin-left: -.2rem; transition: transform var(--quick); transform-origin: bottom; }
+.lane button::before { content: ""; position: absolute; inset: -.6rem -.2rem 0; }
+.lane .hit { height: 1.05rem; }
+.lane .kill { height: 1.35rem; width: .55rem; margin-left: -.275rem; }
+.lane button:hover { transform: scale(1.4, 1.12); }
+.lanes > b::before { height: calc(100% + .3rem); bottom: -.15rem; width: 3px; }
+
+.duel-page .side { grid-area: 1 / 2 / 3 / 3; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 0 0 1.5rem; background: var(--panel); }
+.side > * { margin-inline: 1.2rem; }
+.whose { display: grid; grid-template-columns: 1fr 1fr; margin: 0; }
+.whose button { min-width: 0; display: grid; align-content: start; gap: .3rem; padding: 1.15rem 1.2rem 1rem; background: var(--ground); box-shadow: inset 0 3px #0000; transition: background var(--quick), box-shadow var(--quick); }
+.whose button:hover { background: #0f191c; }
+.whose button[aria-pressed="true"] { background: var(--panel); box-shadow: inset 0 3px var(--ink); }
+.whose-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.whose-hits { color: var(--soft); white-space: nowrap; }
+.whose-hits b { font-size: 2.7rem; line-height: 1; font-weight: 800; font-stretch: 74%; color: var(--ink); }
+.whose .bullets { height: auto; min-height: 1.1rem; align-items: end; }
+.board { width: calc(100% - 2.4rem); height: auto; aspect-ratio: 1 / .92; max-height: 50vh; display: block; margin-top: .6rem; }
+.side .note { margin-top: .6rem; font-size: .93rem; }
+.side .key { flex-direction: column; gap: .15rem; margin-top: 1rem; }
+.shots { margin: 1.1rem 0 0 !important; padding: 0; list-style: none; }
+.shots li { border-top: 1px solid var(--line); }
+.shots button { width: 100%; display: grid; grid-template-columns: 1.7rem minmax(0, 1fr) auto; align-items: center; gap: .9rem; padding: .6rem 1.2rem; transition: background var(--quick), opacity var(--quick); }
+.shots button:hover { background: var(--raised); }
+.shots button[aria-pressed="true"] { background: var(--raised); box-shadow: inset 3px 0 var(--ink); }
+.shots button > i { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: grid; place-items: center; color: var(--ground); font: 750 .87rem/1 var(--sans); }
+.shots .waiting { opacity: .3; }
+.shot-damage { display: flex; align-items: center; gap: .5rem; }
+.shot-damage b { font-size: 1.25rem; font-weight: 750; font-stretch: 80%; }
+
+@media (max-width: 760px) {
+  .duel-page { height: auto; min-height: 100svh; overflow: visible; overflow-x: clip; grid-template: 62vw auto auto / minmax(0, 1fr); }
+  .duel-page .cover { height: 100svh; }
+  .duel-head { grid-area: 2 / 1; margin: 1rem; }
+  .duel-page > .bar { grid-area: 3 / 1; }
+  .duel-page .side { grid-area: 5 / 1; }
+  .caption { grid-area: 4 / 1; margin: .5rem 1rem 1.2rem; justify-self: stretch; }
+  .pair { margin: .5rem .5rem 0 0; }
+  .pair .button { padding-inline: .6rem; font-size: 0; gap: 0; }
+  .pair .button .glyph { width: 1.4rem; height: 1.4rem; }
+}

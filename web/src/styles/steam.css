@@ -15,7 +15,7 @@
 .scan li { counter-increment: step; display: flex; gap: .9rem; }
 .scan li::before { content: counter(step); font-weight: 800; font-stretch: 78%; color: var(--you); }
 .code { display: block; width: clamp(16rem, 25vw, 24rem); height: auto; aspect-ratio: 1; background: #fff; border-radius: 3px; }
-.code.empty { background: #ffffff1a; }
+.code.blank { background: #ffffff1a; }
 .loader { height: .42rem; background: #ffffff2b; overflow: hidden; }
 .loader i { display: block; height: 100%; background: var(--you); transform-origin: left; transition: transform var(--calm); }
 

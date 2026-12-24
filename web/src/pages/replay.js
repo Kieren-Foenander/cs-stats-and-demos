@@ -1,19 +1,19 @@
-// A whole match, round by round, in 3D.
+// A whole match, round by round, in 3D. The picture fills the window; what lies
+// over it is in ../replay: the game-like HUD, the player bar and the key card.
 import { crosshair, fromCode } from "../crosshair.js";
-import { icon, iconOf } from "../items.js";
-import { COLORS, Minimap } from "../minimap.js";
+import { glyph } from "../glyphs.js";
+import { Minimap } from "../minimap.js";
 import { loadRadar } from "../radar.js";
+import { makeBar } from "../replay/bar.js";
+import { makeHud } from "../replay/hud.js";
+import { keyCard } from "../replay/keys.js";
 import { ReplayStage } from "../replay3d.js";
-import { SECOND, loadMatch, loadRound, scoreBefore, tally } from "../round.js";
-import { api, h, mapName, prepare } from "../ui.js";
+import { SECOND, loadMatch, loadRound } from "../round.js";
+import { api, curtain, h, mapName, prepare } from "../ui.js";
 
-const REASONS = {
-  bomb_exploded: ["bomb_c4", "The bomb exploded"], bomb_defused: ["defuser", "The bomb was defused"],
-  t_killed: ["elimination", "All Terrorists died"], ct_killed: ["elimination", "All Counter-Terrorists died"], time_ran_out: ["timer", "Time ran out"],
-};
-const SPEEDS = [[0.25, "¼×"], [0.5, "½×"], [1, "1×"], [2, "2×"], [4, "4×"]];
-const FEED = 8 * SECOND;
-const clockText = (seconds) => `${Math.floor(Math.ceil(seconds) / 60)}:${String(Math.ceil(seconds) % 60).padStart(2, "0")}`;
+/** The bar leaves the picture alone after this long without a move, in milliseconds. */
+const REST = 2800;
+const CAMERAS = ["eyes", "behind", "free"];
 
 export async function replayPage(id, number, startTick, startPlayer) {
   const [report, match] = await Promise.all([api(`matches/${id}`), loadMatch(id)]);
@@ -41,156 +41,56 @@ export async function replayPage(id, number, startTick, startPlayer) {
   let last = 0;
   document.title = `${mapName(match.map)} replay · omarCS`;
 
-  // The picture and what lies over it.
-  const cover = h("div", { class: "cover" }, h("p", {}, `Loading ${mapName(match.map)}…`));
+  // The picture, and what belongs to the eye it is seen with.
+  const cover = curtain(match.map);
   const cross = h("div", { class: "cross" });
   const scope = h("div", { class: "scope", hidden: true }, h("i"), h("i"));
   const white = h("div", { class: "white" });
+  const stage = h("div", { class: "stage" }, scope, cross, white);
+
   const map = h("canvas", { class: "minimap", role: "img", "aria-label": "Radar", title: "Click for a bigger map (M)", onclick: pickOnMap });
-  const score = h("div", { class: "scoreline" });
-  const feed = h("ol", { class: "feed", "aria-label": "Kills" });
-  const teams = { 3: h("ol", { class: "team ct" }), 2: h("ol", { class: "team t" }) };
-  const watching = h("div", { class: "watching" });
-  const stage = h("div", { class: "stage replay-stage" }, scope, cross, white, map, score, feed, teams[3], teams[2], watching, cover);
+  const hud = makeHud({ match, me, choose });
+  // The volume button goes in here; it is hidden while empty.
+  const sound = h("div", { class: "sound" });
+  const bar = makeBar({ match, me, sound, act: { togglePlay, setSpeed, setCamera, nextNames, openRound, jump, seek, hold, toggleMap: () => setBig(!state.big), toggleFull, toggleKeys: () => keys.toggle() } });
+  const keys = keyCard();
+  const back = h("a", { class: "back", href: `#/match/${id}`, title: "Back to the match (Esc)" }, glyph("back"), h("b", {}, mapName(match.map)), h("span", {}, `${report.stats?.roundsFor ?? ""}–${report.stats?.roundsAgainst ?? ""}`));
+  const page = h("main", { class: "viewer replay", onpointermove: (event) => !event.buttons && !document.pointerLockElement && wake(), onpointerdown: wake, onfocusin: (event) => event.target.matches(":focus-visible") && wake() },
+    h("h1", { class: "unseen" }, `${mapName(match.map)} replay`),
+    stage, h("div", { class: "hud" }, map, hud.nodes), bar.node, cover, back, keys);
 
-  // The bar under it.
-  const strip = h("div", { class: "rounds", role: "group", "aria-label": "Rounds" });
-  const play = h("button", { class: "primary", onclick: togglePlay }, "Play");
-  const cams = h("div", { class: "segments", role: "group", "aria-label": "Camera" });
-  const speeds = h("div", { class: "segments", role: "group", "aria-label": "Speed" });
-  const events = h("div", { class: "events" });
-  const head = h("b", {});
-  const track = h("div", { class: "track moments", role: "slider", tabindex: "0", "aria-label": "Time in the round", "aria-valuemin": "0", onpointerdown: scrub }, events, head);
-  const title = h("h1", {});
-  const page = h("div", { class: "viewer whole" },
-    h("header", { class: "head" },
-      h("nav", { class: "crumbs" }, h("a", { href: "#/" }, "Matches"), h("a", { href: `#/match/${id}` }, `${mapName(match.map)} ${report.stats?.roundsFor ?? ""}:${report.stats?.roundsAgainst ?? ""}`)),
-      title,
-      h("p", { class: "hint soft" }, "Drag the picture to look around, WASD to fly")),
-    stage,
-    h("div", { class: "bar" },
-      strip,
-      h("div", { class: "row" }, track),
-      h("div", { class: "row" }, play,
-        h("button", { onclick: () => jump(-1) }, "Previous kill"),
-        h("button", { onclick: () => jump(1) }, "Next kill"),
-        h("span", { class: "gap" }),
-        h("span", { class: "soft hide" }, "Speed"), speeds,
-        h("span", { class: "soft hide" }, "Camera"), cams)));
-
-  const segment = (options, current, choose) => options.map(([value, label]) =>
-    h("button", { "aria-pressed": String(value === current), onclick: () => choose(value) }, label));
-  const share = (tick) => (tick - state.round.from) / (state.round.to - state.round.from);
+  /** Shows the bar again, until nothing has moved for a while. */
+  function wake() {
+    page.classList.remove("resting");
+    clearTimeout(wake.timer);
+    wake.timer = setTimeout(rest, REST);
+  }
+  function rest() {
+    const wanted = !state.playing || keys.open || bar.node.matches(":hover") || bar.node.querySelector(":focus-visible");
+    if (wanted) wake.timer = setTimeout(rest, REST);
+    else page.classList.add("resting");
+  }
 
   /** Everything that only changes with a click or a new round. */
   function render() {
-    const { round } = state;
-    cams.replaceChildren(...segment([["eyes", "Through their eyes"], ["behind", "Behind them"], ["free", "Free"]], state.mode, setCamera));
-    speeds.replaceChildren(...segment(SPEEDS, state.speed, (speed) => { state.speed = speed; render(); }));
-    play.textContent = state.playing ? "Pause" : "Play";
-    const [, told] = REASONS[round.about.reason] ?? [];
-    title.textContent = `Round ${round.number}: ${told ?? "Unfinished"}`;
-    strip.replaceChildren(...match.rounds.map(({ number: which, winner, reason }) => {
-      const [picture, words] = REASONS[reason] ?? ["timer", "Unfinished"];
-      return h("button", {
-        class: winner === "T" ? "t" : winner === "CT" ? "ct" : "", "aria-pressed": String(which === round.number), "aria-label": `Round ${which}`,
-        title: `Round ${which}: ${words}`, onclick: () => openRound(which),
-      }, icon(picture, "", "ui"), h("span", {}, String(which)));
-    }));
-    const mark = (tick, kind, label, content, color) => h("button", {
-      class: kind, tabindex: "-1", title: label, style: { left: `${share(tick) * 100}%`, color: color ?? "" },
-      onpointerdown: (event) => { event.stopPropagation(); seek(Math.max(round.from, tick - 2 * SECOND)); },
-    }, content);
-    const name = (steamId) => match.players.find((player) => player.steamId === steamId)?.name ?? "someone";
-    const nades = round.detail.grenades.filter(({ popped }) => popped).map(({ kind, popped, thrower }) => mark(popped, `nade ${kind}`, `${name(thrower)}: ${kind}`));
-    const kills = round.about.kills.map((kill) => mark(kill.tick, "kill", kill.attacker ? `${name(kill.attacker)} killed ${name(kill.victim)}` : `${name(kill.victim)} died`, icon("kill", "", "ui"), COLORS[kill.attackerSide === "T" ? 2 : 3]));
-    const plant = round.about.plant && mark(round.about.plant.tick, "plant", `Bomb planted on ${round.about.plant.site}`, icon("bomb_c4", "", "ui"));
-    events.replaceChildren(h("i", { class: "frozen", style: { width: `${Math.max(0, share(round.about.live)) * 100}%` } }), h("i", { class: "after", style: { left: `${share(round.about.end) * 100}%` } }), ...nades, ...kills, ...(plant ? [plant] : []));
-    track.setAttribute("aria-valuemax", String(Math.round((round.to - round.from) / SECOND)));
-    for (const side of [2, 3]) teams[side].replaceChildren(...round.sides.map((own, seat) => own === side && row(seat)).filter(Boolean));
-    hud.last = "";
+    if (render.round !== state.round) {
+      render.round = state.round;
+      hud.setRound(state.round);
+    }
+    bar.render(state, { names: viewer?.names ?? true });
+    if (!state.playing) wake();
     follow();
-  }
-
-  /** One player's line at the side of the picture; `hud` keeps it current. */
-  function row(seat) {
-    const key = state.round.sides.slice(0, seat + 1).filter(Boolean).length % 10;
-    const line = h("li", {}, h("button", { "data-seat": seat, onclick: () => choose(seat), title: `Watch ${match.players[seat].name} (${key})` },
-      h("i", { class: "health" }), h("b", {}, match.players[seat].name), h("span", { class: "kit" }), h("span", { class: "hp num" }), h("span", { class: "kda num" }), h("span", { class: "gear" })));
-    return line;
-  }
-
-  /** Things that change now and then while playing. */
-  function hud() {
-    const { round, tick } = state;
-    const watched = viewer && state.mode !== "free" ? viewer.watching() : null;
-    const { left, phase } = round.clock(tick);
-    const before = scoreBefore(match, round.number);
-    if (phase === "over" && round.about.winner) before[round.about.winner]++;
-    const text = phase === "over" ? (round.about.winner === "T" ? "Terrorists win" : round.about.winner ? "Counter-Terrorists win" : "Over") : clockText(left);
-    const people = round.sides.map((side, seat) => side && round.player(seat, tick));
-    const alive = (side) => people.filter((person) => person?.side === side && person.alive).length;
-    const now = `${before.CT}|${text}|${before.T}|${phase}|${alive(2)}${alive(3)}`;
-    if (hud.last !== now) {
-      hud.last = now;
-      const pips = (side) => h("span", { class: "pips", "aria-label": `${alive(side)} alive` }, Array.from({ length: people.filter((person) => person?.side === side).length }, (_, place) => h("i", { class: place < alive(side) ? "" : "dead" })));
-      score.replaceChildren(h("span", { class: "ct" }, pips(3), h("b", {}, String(before.CT))), h("time", { class: phase }, phase === "bomb" && icon("bomb_c4", "Bomb planted", "ui"), text), h("span", { class: "t" }, h("b", {}, String(before.T)), pips(2)));
-    }
-    for (const button of [...teams[2].querySelectorAll("button"), ...teams[3].querySelectorAll("button")]) {
-      const seat = Number(button.dataset.seat);
-      const person = people[seat];
-      if (!person) continue;
-      const count = tally(match, match.players[seat].steamId, tick);
-      const look = [person.health, person.armor, person.helmet, person.kit, person.money, person.gun?.definition, person.held?.definition, person.grenades.map(({ definition }) => definition), person.bomb, count.kills, count.deaths, seat === watched, seat === me].join();
-      if (button.dataset.look === look) continue;
-      button.dataset.look = look;
-      button.classList.toggle("dead", !person.alive);
-      button.setAttribute("aria-pressed", String(seat === watched));
-      const [health, , kit, hp, kda, gear] = button.children;
-      health.style.transform = `scaleX(${person.health / 100})`;
-      hp.textContent = person.alive ? String(person.health) : "";
-      kit.replaceChildren(...[person.alive && person.armor > 0 && icon(person.helmet ? "armor_helmet" : "armor", `${person.armor} armor`), person.alive && person.kit && icon("defuser", "Defuse kit"), person.alive && person.bomb && icon("c4", "Bomb")].filter(Boolean));
-      gear.replaceChildren(...(person.alive ? [...person.grenades.map((item) => h("i", { class: person.held === item ? "held" : "" }, icon(iconOf(item), item.name))), person.gun && h("i", { class: `gun ${person.held === person.gun ? "held" : ""}` }, icon(iconOf(person.gun), person.gun.name))].filter(Boolean) : []));
-      kda.replaceChildren(h("span", { title: "Kills and deaths" }, `${count.kills}/${count.deaths}`), h("span", { title: "Money" }, `$${person.money}`));
-    }
-    drawFeed();
-    const shown = watched === null ? "Free camera" : `${match.players[watched].name}${watched === me ? " (you)" : ""}`;
-    if (watching.dataset.look !== `${shown}${watched}${state.chosen}`) {
-      watching.dataset.look = `${shown}${watched}${state.chosen}`;
-      watching.replaceChildren(h("b", { class: round.sides[watched] === 2 ? "t" : round.sides[watched] === 3 ? "ct" : "" }, shown), watched !== null && watched !== state.chosen ? h("span", { class: "soft" }, `${match.players[state.chosen].name} is dead`) : "");
-    }
-  }
-
-  function drawFeed() {
-    const { round, tick } = state;
-    const recent = round.about.kills.filter((kill) => kill.tick <= tick && kill.tick > tick - FEED);
-    const key = recent.map(({ tick }) => tick).join();
-    if (feed.dataset.look === key) return;
-    feed.dataset.look = key;
-    const who = (steamId, side) => h("b", { class: side === "T" ? "t" : "ct" }, match.players.find((player) => player.steamId === steamId)?.name ?? "");
-    feed.replaceChildren(...recent.map((kill) => h("li", { class: [kill.attacker, kill.victim].includes(match.player) ? "mine" : "" },
-      kill.attackerBlind && icon("blind_kill", "While blind", "kill"),
-      kill.attacker && kill.attacker !== kill.victim && who(kill.attacker, kill.attackerSide),
-      kill.assister && h("span", { class: "soft" }, "+"),
-      kill.assister && (kill.flashAssist ? [icon("flashbang_assist", "Flash assist"), who(kill.assister, kill.attackerSide)] : who(kill.assister, kill.attackerSide)),
-      icon(kill.weapon === "world" ? "customplayer" : kill.weapon, kill.weapon),
-      kill.noScope && icon("noscope", "No scope", "kill"),
-      kill.throughSmoke && icon("smoke_kill", "Through smoke", "kill"),
-      kill.throughWall && icon("penetrate", "Through a wall", "kill"),
-      kill.headshot && icon("icon_headshot", "Headshot", "kill"),
-      who(kill.victim, kill.victimSide))));
   }
 
   /** What changes on every frame. */
   function follow(now = 0) {
     const { round, tick } = state;
-    head.style.transform = `translateX(${share(tick) * 100}%)`;
+    if (!page.classList.contains("resting")) bar.follow();
     const watched = viewer && state.mode !== "free" ? viewer.watching() : null;
-    if (!state.playing || now - (follow.hud ?? 0) > 100) {
-      follow.hud = now;
-      hud();
-      const second = String(Math.round((tick - round.from) / SECOND));
-      if (track.getAttribute("aria-valuenow") !== second) track.setAttribute("aria-valuenow", second);
+    if (!state.playing || now - (follow.told ?? 0) > 100) {
+      follow.told = now;
+      hud.update({ round, tick, watched: viewer ? watched : state.chosen, chosen: state.chosen });
+      bar.tell();
     }
     minimap?.draw(round, tick, { watched, me, big: state.big });
     const eyes = viewer?.viewpoint() ?? null;
@@ -203,8 +103,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       follow.cross = look;
       cross.replaceChildren(crosshair((eyes !== me && fromCode(match.players[eyes].look.crosshair)) || (eyes === me ? own : {}), stage.clientHeight));
     }
-    const blind = eyes === null ? 0 : round.blind(eyes, tick);
-    white.style.opacity = blind;
+    white.style.opacity = eyes === null ? 0 : round.blind(eyes, tick);
   }
 
   function choose(seat) {
@@ -223,6 +122,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
   function seek(tick) {
     state.tick = Math.min(state.round.to, Math.max(state.round.from, tick));
     if (viewer) viewer.tick = state.tick;
+    wake();
     follow();
   }
 
@@ -254,7 +154,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       state.playing ||= playing;
       render();
     } catch (problem) {
-      if (!gone) watching.replaceChildren(h("b", {}, problem.message));
+      if (!gone) hud.say(problem.message);
     } finally {
       if (openRound.asked === asked) {
         openRound.asked = null;
@@ -270,21 +170,30 @@ export async function replayPage(id, number, startTick, startPlayer) {
     render();
   }
 
-  function scrub(event) {
-    const move = ({ clientX }) => {
-      const box = track.getBoundingClientRect();
-      seek(state.round.from + ((clientX - box.left) / box.width) * (state.round.to - state.round.from));
-    };
+  /** Keeps the replay where it is until what it returns is called. */
+  function hold() {
     const was = state.playing;
     state.playing = false;
-    track.setPointerCapture(event.pointerId);
-    move(event);
-    track.addEventListener("pointermove", move);
-    track.addEventListener("pointerup", () => {
-      track.removeEventListener("pointermove", move);
+    return () => {
       state.playing = was;
       render();
-    }, { once: true });
+    };
+  }
+
+  function setSpeed(speed) {
+    state.speed = speed;
+    render();
+  }
+
+  function nextNames() {
+    if (viewer) viewer.names = { true: "all", all: false, false: true }[viewer.names];
+    render();
+  }
+
+  function toggleFull() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    // The whole document, so what is hung on the page itself stays visible.
+    else document.documentElement.requestFullscreen().catch(() => {});
   }
 
   function pickOnMap(event) {
@@ -296,12 +205,13 @@ export async function replayPage(id, number, startTick, startPlayer) {
 
   function setBig(big) {
     state.big = big;
-    stage.classList.toggle("mapped", big);
-    follow();
+    page.classList.toggle("mapped", big);
+    render();
   }
 
   function onKey(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // The card of keys has keys of its own: Esc and Tab.
+    if (event.ctrlKey || event.metaKey || event.altKey || (keys.open && event.key !== "?")) return;
     const { round } = state;
     const seated = round.sides.map((side, seat) => (side ? seat : null)).filter((seat) => seat !== null);
     const digit = /^\d$/.test(event.key) ? (Number(event.key) + 9) % 10 : -1;
@@ -311,8 +221,8 @@ export async function replayPage(id, number, startTick, startPlayer) {
       ArrowUp: () => jump(-1), ArrowDown: () => jump(1),
       ".": () => seek(state.tick + 1), ",": () => seek(state.tick - 1),
       "]": () => openRound(round.number + 1), "[": () => openRound(round.number - 1),
-      f: () => setCamera(state.mode === "free" ? "eyes" : "free"), v: () => setCamera(state.mode === "behind" ? "eyes" : "behind"),
-      m: () => setBig(!state.big), n: () => viewer && (viewer.names = { true: "all", all: false, false: true }[viewer.names]),
+      f: toggleFull, c: () => setCamera(CAMERAS[(CAMERAS.indexOf(state.mode) + 1) % CAMERAS.length]), v: () => setCamera(state.mode === "behind" ? "eyes" : "behind"),
+      m: () => setBig(!state.big), n: nextNames, h: () => page.classList.toggle("bare"), "?": () => keys.toggle(),
       Escape: () => (state.big ? setBig(false) : (location.hash = `#/match/${id}`)),
     }[event.key];
     if (action) {
@@ -331,7 +241,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
     const [fov, x, y, z] = match.players[state.chosen].look.viewmodel ?? [];
     viewer = new ReplayStage(stage, {
       map: match.map, round: state.round, player: state.chosen, weapons: match.weapons, viewmodel: { fov, x, y, z },
-      progress: (part) => cover.replaceChildren(h("p", {}, `Loading ${mapName(match.map)}… ${Math.round(part * 100)}%`)),
+      progress: (part) => cover.say(mapName(match.map), `Round ${state.round.number}`, part),
     });
     viewer.onTakeOff = () => setCamera("free");
     viewer.tick = state.tick;
@@ -361,15 +271,19 @@ export async function replayPage(id, number, startTick, startPlayer) {
 
   page.mounted = () => {
     addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", render);
     render();
     start().catch((problem) => {
       if (gone) return;
-      stage.append(cover);
-      cover.replaceChildren(h("p", {}, "The 3D view could not start."), h("p", { class: "soft" }, problem.message));
+      page.append(cover);
+      cover.say("The 3D view could not start", problem.message);
     });
     return () => {
       gone = true;
       removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", render);
+      clearTimeout(wake.timer);
+      if (document.fullscreenElement) document.exitFullscreen();
       viewer?.dispose();
     };
   };

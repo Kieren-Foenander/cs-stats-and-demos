@@ -1,0 +1,67 @@
+/* What the replay and the duel share: a 3D picture to every edge, and a bar of tools under it. */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.viewer { --glass: #0b1315c7; position: relative; height: 100svh; min-height: 24rem; padding: 0; overflow: hidden; background: var(--ground); }
+.stage { position: absolute; inset: 0; overflow: hidden; background: #05090a; user-select: none; }
+.stage canvas:first-child { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; transition: opacity var(--quick); }
+.stage canvas:first-child:active { cursor: grabbing; }
+.stage.waiting > canvas:first-child { opacity: .45; }
+.cross { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.cross svg { display: block; }
+.back { position: absolute; z-index: 6; left: 1.1rem; top: 1rem; display: inline-flex; align-items: center; gap: .55rem; height: 2.4rem; padding: 0 .9rem 0 .45rem; background: var(--glass); border-radius: 3px; transition: background var(--quick); }
+.back:hover { background: #22343a; }
+.back b { font-size: 1.1rem; font-weight: 750; font-stretch: 80%; }
+.back span { color: var(--soft); }
+
+/* These move on every frame: on a layer of their own, nothing is painted again. */
+.tag, .track > b { will-change: transform; pointer-events: none; }
+.tag { position: absolute; left: 0; top: 0; font-size: .87rem; font-weight: 650; font-stretch: 88%; white-space: nowrap; }
+.tag.me, .tag.enemy { width: 0; display: flex; justify-content: center; color: #fff; text-shadow: 0 0 3px #000, 0 1px 2px #000, 0 0 8px #000; }
+.tag.enemy { color: #ffb3a8; }
+.tag.bullet, .tag.aim { color: #fff; text-shadow: 0 0 3px #000, 0 1px 2px #000, 0 0 8px #000; text-indent: 14px; line-height: 0; }
+.tag.aim::before { content: ""; position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #000a, inset 0 0 0 1px #000a; }
+.tag.left { width: 0; display: flex; justify-content: flex-end; text-indent: 0; padding: 0; }
+.tag.bullet.left, .tag.aim.left { margin-left: -14px; }
+.tag.aim.left::before { left: 8px; }
+.tag.player { width: 0; display: flex; justify-content: center; color: var(--ct); }
+.tag.player.t { color: var(--t); }
+.tag.player span { padding: .05rem .45rem .2rem; background: linear-gradient(90deg, currentColor var(--health), #0000 0) left bottom / 100% 2px no-repeat, #0b1315b8; border-radius: 2px; }
+
+/* In front of the picture until it is there */
+.cover { position: absolute; inset: 0; z-index: 5; display: grid; align-items: end; overflow: hidden; background: var(--ground); }
+.cover > .art { position: absolute; inset: 0; }
+.cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#0b131500 35%, #0b1315e0); }
+.curtain { position: relative; z-index: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 1.2rem 1.4rem; padding: 0 var(--gutter) 3rem; }
+.curtain .badge { width: 5rem; height: 5rem; }
+.curtain .loader { grid-column: 1 / -1; }
+.curtain-title { font-size: clamp(2.4rem, 5vw, 4.5rem); line-height: 1; font-weight: 800; font-stretch: 72%; }
+.curtain .soft { max-width: 60ch; margin-top: .4rem; color: #dbe2df; }
+.loader { height: .42rem; background: #ffffff2b; overflow: hidden; }
+.loader i { display: block; height: 100%; background: var(--you); transform-origin: left; transition: transform var(--calm); }
+
+/* The bar of tools */
+.tools { display: flex; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; }
+.tools > div { display: flex; align-items: center; gap: .2rem; }
+.tools .segments { margin-inline: .35rem; }
+.tools .segments button { min-width: 2.4rem; height: 2.2rem; padding: 0 .55rem; display: grid; place-items: center; }
+.tools .segments .tool[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
+.tool { flex: none; width: 2.5rem; height: 2.5rem; display: grid; place-items: center; border-radius: 3px; color: #e6ebe8; transition: background var(--quick), color var(--quick), opacity var(--quick); }
+.tool .glyph { width: 1.45rem; height: 1.45rem; }
+.tool:hover { background: #ffffff26; color: #fff; }
+.tool[aria-pressed="true"] { color: var(--you); }
+.tool.off { opacity: .5; }
+.tool:disabled { opacity: .3; pointer-events: none; }
+.tool.play { width: 3rem; }
+.tool.play .glyph { width: 1.9rem; height: 1.9rem; }
+.track { position: relative; height: 2.4rem; cursor: pointer; touch-action: none; }
+.track > b { position: absolute; z-index: 3; left: 0; bottom: 0; width: 100%; height: 100%; }
+.track > b::before { content: ""; position: absolute; left: -2px; bottom: .1rem; width: 4px; height: 1.15rem; background: var(--ink); border-radius: 1px; box-shadow: 0 0 0 2px #0b1315; }
+
+.tool-gap { width: 1px; height: 1.4rem; margin-inline: .5rem; background: #ffffff33; }
+
+.tools-word { display: grid; place-items: center; min-width: 1.3rem; }
+
+.tools-word .icon { height: 1.05rem; }
+
+@media (max-width: 760px) {
+  .tools { flex-wrap: wrap; }
+}

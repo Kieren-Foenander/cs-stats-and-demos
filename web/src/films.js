@@ -15,6 +15,7 @@
 //   emptyState({ title, text, map, view, action })   A place with nothing in it yet,
 //     over a map picture. `action` is a link or button. Class: .empty
 //   reel(cards, label)   Cards in one row that scrolls sideways. Class: .reel
+//   strip(cards, label)   A few cards sharing the whole width; a reel when there are more. Class: .strip
 //   grid(cards)   Cards that wrap. Class: .film-grid
 //   momentName(moment)   "Ace", "4K", "AWP double" and so on
 //
@@ -91,6 +92,7 @@ export function videoCard({ href, title, detail = "", seconds = null, thumbnail 
 }
 
 export const reel = (cards, label) => h("div", { class: "reel", role: "group", "aria-label": label, tabindex: "0" }, cards);
+export const strip = (cards, label) => (cards.length > 4 ? reel(cards, label) : h("div", { class: "strip" }, cards));
 export const grid = (cards) => h("div", { class: "film-grid" }, cards);
 
 export function emptyState({ title, text = "", map = null, view = 0, action = null }) {

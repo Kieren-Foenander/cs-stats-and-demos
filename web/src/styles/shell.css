@@ -30,5 +30,7 @@ body.loading::before { opacity: 1; transform: scaleX(.85); transition: transform
   .nav { gap: 1.1rem; }
   .brand { font-size: 0; gap: 0; }
   .nav nav { flex: 1; justify-content: space-between; }
-  .hero { min-height: 0; padding-top: calc(var(--nav) + 6rem); }
+  .hero { min-height: 0; padding-top: calc(var(--nav) + 9rem); }
+  /* Words cover most of the picture here, and skies are bright. */
+  .hero:not(.short)::after { background: linear-gradient(#0b131500 5rem, #0b1315b8 13rem, #0b1315e0 60%, var(--ground)); }
 }

@@ -13,7 +13,7 @@
 .worst-words .soft { color: #c3cfcd; }
 
 .versus-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
-.versus-bars > div { display: grid; }
+.versus-bars > div { display: grid; align-content: start; }
 .versus-bars b { font-size: 2.9rem; line-height: .95; font-weight: 800; font-stretch: 72%; }
 .versus-bars .bad b { color: var(--lost); }
 .versus-bars > div > i { height: .42rem; margin: .7rem 0 .55rem; background: #ffffff2b; }
@@ -83,8 +83,7 @@ a:hover > .example-play { background: var(--you); color: var(--you-ink); }
 .now-value { display: flex; align-items: baseline; gap: .8rem; }
 .now-value b { font-size: 2.1rem; line-height: 1.1; font-weight: 750; font-stretch: 78%; }
 .plot.small { height: 8rem; }
-.plot.small .marks, .plot.small svg { right: 2.6rem; width: auto; }
-.plot.small svg { width: calc(100% - 2.6rem); }
+.plot.small .marks { right: 2.9rem; }
 .plot.small .mark-dot { width: .5rem; height: .5rem; margin: 0 0 -.25rem -.25rem; opacity: .85; }
 .plot.small .rule:nth-child(2) span { top: auto; bottom: .1rem; }
 @media (max-width: 1200px) {
