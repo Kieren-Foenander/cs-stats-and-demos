@@ -3,6 +3,7 @@
 //! made per Demo and kept on disk; pages put many of them together.
 
 pub mod fights;
+#[cfg(not(target_family = "wasm"))]
 pub mod library;
 pub mod odds;
 pub mod rounds;

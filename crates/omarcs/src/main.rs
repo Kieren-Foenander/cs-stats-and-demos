@@ -1,34 +1,12 @@
-mod application;
-mod autofetch;
-mod ballistics;
-mod bunzip;
-mod coaching;
-mod config;
-mod duels;
-mod game_files;
-mod geometry;
-mod highlights;
-mod hitbox;
-mod insights;
-mod loaded;
-mod match_facts;
-mod mechanics;
-mod metrics;
-mod movie;
-mod parser_adapter;
-mod replay;
-mod report;
-mod serve;
-mod spray;
-mod steam;
-mod storage;
-mod ticks;
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use omarcs::{
+    application, autofetch, coaching, duels, geometry, insights, match_facts, mechanics, metrics,
+    movie, parser_adapter, report, serve, spray, steam, storage,
+};
 use serde::Serialize;
 
 #[derive(Parser)]

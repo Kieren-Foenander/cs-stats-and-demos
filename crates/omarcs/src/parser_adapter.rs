@@ -86,6 +86,11 @@ fn parse_with(path: &Path, compact_player_ticks: bool) -> Result<ParsedDemo> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mmap = unsafe { MmapOptions::new().map(&file) }
         .with_context(|| format!("mapping {}", path.display()))?;
+    parse_bytes(&mmap, compact_player_ticks).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// The same for a Demo that is already in memory.
+pub fn parse_bytes(demo: &[u8], compact_player_ticks: bool) -> Result<ParsedDemo> {
     let huffman = create_huffman_lookup_table();
     let (properties, real_name_to_og_name) = player_properties()?;
     let settings = ParserInputs {
@@ -111,11 +116,11 @@ fn parse_with(path: &Path, compact_player_ticks: bool) -> Result<ParsedDemo> {
     let started = Instant::now();
     let mut parser = Parser::new(settings, ParsingMode::Normal);
     let output = parser
-        .parse_demo(&mmap)
-        .map_err(|error| anyhow::anyhow!("parsing {}: {error}", path.display()))?;
+        .parse_demo(demo)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
     Ok(ParsedDemo {
         output,
-        demo_bytes: mmap.len(),
+        demo_bytes: demo.len(),
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
     })
 }

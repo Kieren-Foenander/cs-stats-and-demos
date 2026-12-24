@@ -18,16 +18,14 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
-use base64::Engine;
-use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
-use crate::duels::{self, Timeline};
+use crate::answers::{self, Answer};
 use crate::game_files::{self, Archive};
 use crate::geometry;
 use crate::insights::library::Library;
 use crate::insights::odds::Odds;
-use crate::insights::{MatchInsights, view};
+use crate::insights::view;
 use crate::loaded::{LoadedMatch, report};
 use crate::movie::render::Studio;
 use crate::movie::web as movies;
@@ -259,13 +257,17 @@ impl Site {
         let result = match segments.as_slice() {
             ["api", "matches"] => self.matches().map(json_reply),
             ["api", "matches", id] => self.match_page(id).map(json_reply),
-            ["api", "matches", id, "duels"] => self.duels(id).map(json_reply),
-            ["api", "matches", id, "ticks"] => self.ticks(id, query),
-            ["api", "matches", id, "walls", between] => self.walls(id, between),
-            ["api", "matches", id, "replay"] => self.load(id).map(|loaded| {
-                json_reply(loaded.facts.replay.overview(&loaded.facts, loaded.player))
-            }),
-            ["api", "matches", id, "replay", round] => self.replay_round(id, round),
+            ["api", "matches", id, what @ ..] => self
+                .load(id)
+                .and_then(|loaded| answers::about(&loaded, what, query))
+                .map(|answer| match answer {
+                    Answer::Json(value) => json_reply(value),
+                    Answer::Bytes(bytes) => Reply {
+                        status: "200 OK",
+                        kind: "application/octet-stream",
+                        body: Body::Bytes(bytes),
+                    },
+                }),
             ["api", "insights"] => Ok(json_reply(self.insights())),
             ["api", "insights", "progress"] => Ok(json_reply(json!(self.insights.progress()))),
             ["api", "insights", id] => self.match_insights(id).map(json_reply),
@@ -333,20 +335,9 @@ impl Site {
         let matches = store
             .matches(1000)?
             .into_iter()
-            .map(|mut report| {
+            .map(|report| {
                 let known = report["id"].as_str().and_then(|id| insights.get(id));
-                let highlights = highlights(&report, known.map(Arc::as_ref));
-                // The list only needs the headline numbers.
-                if let Some(report) = report.as_object_mut() {
-                    for heavy in ["sprays", "path"] {
-                        report.remove(heavy);
-                    }
-                    report.insert("highlights".into(), highlights);
-                    if let Some(known) = known {
-                        report.insert("rank".into(), json!(known.rank));
-                    }
-                }
-                report
+                answers::headline(report, known.map(Arc::as_ref))
             })
             .collect::<Vec<_>>();
         Ok(json!({ "matches": matches }))
@@ -356,7 +347,7 @@ impl Site {
     fn match_page(&self, id: &str) -> Result<Value> {
         let mut report = report(id)?;
         let insights = self.insights.all();
-        report["highlights"] = highlights(&report, insights.get(id).map(Arc::as_ref));
+        report["highlights"] = answers::highlights(&report, insights.get(id).map(Arc::as_ref));
         Ok(report)
     }
 
@@ -373,25 +364,6 @@ impl Site {
         cache.push_front((id.to_owned(), Arc::clone(&loaded)));
         cache.truncate(CACHED_MATCHES);
         Ok(loaded)
-    }
-
-    fn duels(&self, id: &str) -> Result<Value> {
-        let loaded = self.load(id)?;
-        let facts = &loaded.facts;
-        let timeline = Timeline::new(&facts.ticks);
-        let duels = duels::calculate(facts, &timeline, loaded.player, loaded.mesh.as_ref());
-        Ok(json!({
-            "map": facts.map,
-            "player": loaded.player.0.to_string(),
-            "geometry": loaded.mesh.is_some(),
-            "players": facts.players.iter().map(|player| json!({
-                "steamId": player.steam_id.0.to_string(),
-                "name": player.name,
-            })).collect::<Vec<_>>(),
-            "weapons": facts.ticks.weapon_names(),
-            "rounds": facts.rounds,
-            "duels": duels,
-        }))
     }
 
     /// What every match says about the player, as far as it is known yet.
@@ -412,100 +384,6 @@ impl Site {
         }
         let progress = self.insights.progress();
         Ok(json!({ "missing": progress.missing.get(id), "progress": progress }))
-    }
-
-    fn replay_round(&self, id: &str, round: &str) -> Result<Reply> {
-        let loaded = self.load(id)?;
-        let round = round
-            .parse::<usize>()
-            .ok()
-            .and_then(|number| loaded.facts.rounds.get(number.checked_sub(1)?))
-            .with_context(|| format!("no round {round}"))?;
-        Ok(json_reply(loaded.facts.replay.round(
-            &loaded.facts,
-            round,
-            loaded.mesh.as_ref(),
-        )))
-    }
-
-    /// How much walls muffle sounds, one byte each. `between` is base64 of where every
-    /// sound is and who hears it: six whole numbers of two bytes.
-    fn walls(&self, id: &str, between: &str) -> Result<Reply> {
-        let places = BASE64_URL_SAFE_NO_PAD
-            .decode(between)
-            .context("cannot read the places")?;
-        let loaded = self.load(id)?;
-        let muffled = places
-            .chunks_exact(12)
-            .map(|place| {
-                let value = |index: usize| {
-                    f32::from(i16::from_le_bytes([place[index * 2], place[index * 2 + 1]]))
-                };
-                let [source, ear] = [0, 3].map(|first| [0, 1, 2].map(|axis| value(first + axis)));
-                loaded
-                    .mesh
-                    .as_ref()
-                    .map_or(0.0, |mesh| mesh.muffled(source, ear))
-            })
-            .map(|share| (share * 255.0) as u8)
-            .collect();
-        Ok(Reply {
-            status: "200 OK",
-            kind: "application/octet-stream",
-            body: Body::Bytes(muffled),
-        })
-    }
-
-    /// Player state for a tick range: per tick, per player in `players` order,
-    /// x y z pitch yaw duck (f32), health and side (u8), index in `weapons` (u16).
-    fn ticks(&self, id: &str, query: &str) -> Result<Reply> {
-        const MAX_RANGE: i32 = 64 * 240;
-        let number = |name: &str| {
-            query
-                .split('&')
-                .filter_map(|pair| pair.split_once('='))
-                .find(|(key, _)| *key == name)
-                .and_then(|(_, value)| value.parse::<i32>().ok())
-                .ok_or_else(|| anyhow!("missing {name}"))
-        };
-        let (from, to) = (number("from")?, number("to")?);
-        if to < from || to.saturating_sub(from) > MAX_RANGE {
-            return Err(anyhow!("tick range is empty or too long"));
-        }
-        let loaded = self.load(id)?;
-        let facts = &loaded.facts;
-        let timeline = Timeline::new(&facts.ticks);
-        let mut bytes = Vec::with_capacity((to - from + 1) as usize * facts.players.len() * 28);
-        for tick in from..=to {
-            for player in &facts.players {
-                let Some(row) = timeline.row(player.steam_id, tick) else {
-                    bytes.extend([0; 28]);
-                    continue;
-                };
-                let ticks = &facts.ticks;
-                let origin = ticks.origin(row);
-                for value in [
-                    origin[0],
-                    origin[1],
-                    origin[2],
-                    ticks.pitch(row),
-                    ticks.yaw(row),
-                    ticks.duck_amount(row),
-                ] {
-                    bytes.extend(value.to_le_bytes());
-                }
-                bytes.extend([
-                    ticks.health(row).clamp(0, 255) as u8,
-                    duels::side_number(ticks.side(row)),
-                ]);
-                bytes.extend((ticks.weapon_index(row) as u16).to_le_bytes());
-            }
-        }
-        Ok(Reply {
-            status: "200 OK",
-            kind: "application/octet-stream",
-            body: Body::Bytes(bytes),
-        })
     }
 
     /// A texture as the game stores it, no wider or taller than `largest`.
@@ -751,55 +629,6 @@ pub fn music_tool(web_root: &Path, assets: &Path, wanted: &[&str]) -> Result<()>
     Ok(())
 }
 
-/// The best moments of a match as a list shows them: when, how many kills and
-/// with what. Guns are only known for a Demo that has been analysed.
-fn highlights(report: &Value, insights: Option<&MatchInsights>) -> Value {
-    let light = |found: &Value| {
-        let ticks = found["killTicks"].as_array().cloned().unwrap_or_default();
-        let kills = insights.map(|insights| {
-            ticks
-                .iter()
-                .map(|tick| {
-                    insights
-                        .kills
-                        .iter()
-                        .find(|kill| {
-                            json!(kill.tick) == *tick
-                                && kill
-                                    .killer
-                                    .as_ref()
-                                    .is_some_and(|killer| killer.seat == insights.owner)
-                        })
-                        .map(|kill| json!({ "weapon": kill.weapon, "headshot": kill.headshot }))
-                })
-                .collect::<Vec<_>>()
-        });
-        let round = insights.and_then(|insights| {
-            let number = found["round"].as_u64()? as usize;
-            insights.rounds.iter().find(|round| round.number == number)
-        });
-        json!({
-            "id": found["id"],
-            "round": found["round"],
-            "labels": found["labels"],
-            "kills": found["kills"],
-            "score": found["score"],
-            "startTick": found["startTick"],
-            "endTick": found["endTick"],
-            "killTicks": ticks,
-            "with": kills,
-            "side": round.map(|round| round.side),
-            "won": round.map(|round| round.winner == round.side),
-        })
-    };
-    report["highlights"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(light)
-        .collect()
-}
-
 /// The first thing a tool said went wrong.
 fn complaint(output: &Output) -> anyhow::Error {
     let said = [output.stderr.as_slice(), &output.stdout].concat();
@@ -960,19 +789,6 @@ mod tests {
         for bad in ["prefabs~..~x", "prefabs~~x", "prefabs~a/b", "other~de_nuke"] {
             assert_eq!(map_path(bad), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn a_list_gets_highlights_without_their_weight() {
-        let report = json!({ "highlights": [{
-            "id": "7-1-9", "round": 7, "kills": 2, "score": 40, "labels": ["Quick double kill"],
-            "startTick": 1, "endTick": 9, "killTicks": [3, 5], "tickRate": 64,
-        }] });
-        let light = highlights(&report, None);
-        assert_eq!(light[0]["killTicks"], json!([3, 5]));
-        assert_eq!(light[0]["with"], Value::Null);
-        assert_eq!(light[0].get("tickRate"), None);
-        assert_eq!(highlights(&json!({}), None), json!([]));
     }
 
     #[test]
