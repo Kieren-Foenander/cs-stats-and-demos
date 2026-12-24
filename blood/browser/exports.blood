@@ -1,0 +1,34 @@
+namespace omarcs.browser
+
+// What a page calls. Everything it hands over or gets back is bytes.
+
+/// Reads a whole Demo on one thread. Gives a number for its facts, or zero if
+/// it is broken.
+@export("omarcs_read")
+pub fn read(demo: [u8]) -> u64 {
+    let facts: Option<omarcs.facts.MatchFacts> = provide { std.tasks.PoolTasks } { read_all(demo) }
+    if move facts is .Some(f) {
+        let c: omarcs.facts.Columns = omarcs.facts.Columns.of(f)
+        return std.hot.box_new(move c.out)
+    }
+    0
+}
+
+priv fn read_all(demo: [u8]) -> Option<omarcs.facts.MatchFacts> needs { std.tasks.Tasks } {
+    try {
+        let o: omarcs.demo.Outline = omarcs.demo.Outline.read(demo)?
+        let parts: Vec<omarcs.demo.Segment> = o.read_parts(demo)?
+        .Some(omarcs.facts.MatchFacts.join(o.map.clone(), move parts, o.known.schema))
+    } catch { _ => .None }
+}
+
+/// How many bytes the answer behind a number has.
+@export("omarcs_size")
+pub fn size(answer: u64) -> u32 { std.hot.with_box<Vec<u8>, u32>(answer) { v => v.len().to_u32() } }
+
+/// Copies an answer out and forgets it.
+@export("omarcs_take")
+pub fn take(answer: u64, mut out: [u8]) {
+    let v: Vec<u8> = std.hot.box_into_inner<Vec<u8>>(answer)
+    let _ = std.slice.copy_from(mut out, v.view_of())
+}
