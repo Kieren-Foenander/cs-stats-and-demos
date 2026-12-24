@@ -39,6 +39,21 @@ impl Kv {
         }
     }
 
+    /// The first value of that name anywhere below.
+    pub fn find(&self, name: &str) -> Option<&Self> {
+        match self {
+            Self::Table(entries) => entries.iter().find_map(|(key, value)| {
+                if **key == *name {
+                    Some(value)
+                } else {
+                    value.find(name)
+                }
+            }),
+            Self::List(items) => items.iter().find_map(|item| item.find(name)),
+            _ => None,
+        }
+    }
+
     pub fn has(&self, name: &str) -> bool {
         matches!(self, Self::Table(entries) if entries.iter().any(|(key, _)| **key == *name))
     }

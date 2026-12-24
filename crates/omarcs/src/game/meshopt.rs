@@ -66,7 +66,7 @@ pub fn vertices(count: usize, size: usize, data: &[u8]) -> Result<Vec<u8>> {
     ensure!(data.len() >= tail, "a vertex list is cut short");
     let mut last = data[data.len() - tail..][..size].to_vec();
     let channels = &data[data.len() - tail + size..];
-    let at_once = (BLOCK_BYTES / size & !(GROUP - 1)).min(BLOCK);
+    let at_once = ((BLOCK_BYTES / size) & !(GROUP - 1)).min(BLOCK);
     let mut out = vec![0; count.checked_mul(size).context("too many vertices")?];
     let mut bytes = [0_u8; BLOCK * 4];
     for block in out.chunks_mut(at_once * size) {

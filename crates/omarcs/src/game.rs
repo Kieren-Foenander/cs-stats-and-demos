@@ -3,11 +3,15 @@
 pub mod archive;
 mod bytes;
 mod disk;
+mod files;
 pub mod kv3;
 mod lz4;
+mod material;
 mod meshopt;
+mod model;
 pub mod pictures;
 pub mod resource;
+pub mod world;
 
 pub use archive::Archive;
 
@@ -121,6 +125,35 @@ mod tests {
                 }
             }
             _ => println!("{pad}{value:?}"),
+        }
+    }
+
+    /// Writes the maps of `OMARCS_MAPS` to `OMARCS_OUT`, to compare with others.
+    #[test]
+    #[ignore = "needs CS2, and maps to read"]
+    fn writes_maps() {
+        let game = PathBuf::from(std::env::var_os("OMARCS_CS2").expect("OMARCS_CS2"));
+        let game = game.parent().expect("the folder above csgo");
+        let out = PathBuf::from(std::env::var_os("OMARCS_OUT").expect("OMARCS_OUT"));
+        for map in std::env::var("OMARCS_MAPS")
+            .expect("OMARCS_MAPS")
+            .split(',')
+        {
+            let started = std::time::Instant::now();
+            let (world, scenery) = super::world::read(game, map).expect("a map");
+            println!(
+                "{map}: {:?}, {} vertices",
+                started.elapsed(),
+                world.description.vertices
+            );
+            let worlds = [(String::new(), Some(world)), ("-sky".to_owned(), scenery)];
+            for (end, world) in worlds {
+                let Some(world) = world else { continue };
+                let name = out.join(format!("{map}{end}"));
+                let text = serde_json::to_vec(&world.description).expect("json");
+                std::fs::write(name.with_extension("json"), text).expect("written");
+                std::fs::write(name.with_extension("bin"), world.lists.concat()).expect("written");
+            }
         }
     }
 
