@@ -112,7 +112,7 @@ pub fn status(id: &str) -> Status {
 }
 
 /// Whether a program is still there and still this one.
-fn running(process: u32) -> bool {
+pub fn running(process: u32) -> bool {
     fs::read(format!("/proc/{process}/cmdline"))
         .is_ok_and(|line| line.windows(6).any(|word| word == b"omarcs"))
 }
@@ -224,6 +224,14 @@ fn key(file: &Path) -> Result<String> {
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect())
+}
+
+/// The piece for a movie nobody chose music for.
+pub fn favourite() -> Option<String> {
+    let track = music().ok()?["recommended"][0]["track"]
+        .as_str()?
+        .to_owned();
+    tune(&track).is_ok().then_some(track)
 }
 
 pub fn music() -> Result<Value> {

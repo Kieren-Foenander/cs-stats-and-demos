@@ -43,7 +43,7 @@ pub enum Action {
         highlights: Vec<String>,
         #[arg(long)]
         title: Option<String>,
-        /// `kit/piece` from the game, or an audio file.
+        /// `kit/piece` from the game, an audio file, or `none`.
         #[arg(long)]
         music: Option<String>,
     },
@@ -89,12 +89,7 @@ pub fn run(action: Action) -> Result<u8> {
                 match_id,
                 highlights,
                 title,
-                music: music.map(|track| Music {
-                    track,
-                    start: None,
-                    volume: 1.0,
-                    sync: true,
-                }),
+                music: music.map(Music::of),
                 look: Look::default(),
             })?;
             print(&json!({ "id": made.script.id, "movie": cut::describe(&made) }))?;
@@ -153,6 +148,11 @@ pub fn write_script(order: &Order, loaded: &LoadedMatch) -> Result<cut::Cut> {
         bail!("there are no highlights in that match");
     }
     chosen.sort_by_key(|highlight| highlight.start_tick);
+    let music = match &order.music {
+        Some(music) if music.track == "none" => None,
+        Some(music) => Some(music.clone()),
+        None => library::favourite().map(Music::of),
+    };
     let set = set::Set::new(&loaded.facts, loaded.player, loaded.mesh.as_ref());
     let script = direct::direct(
         &set,
@@ -160,7 +160,7 @@ pub fn write_script(order: &Order, loaded: &LoadedMatch) -> Result<cut::Cut> {
         &chosen,
         direct::Wish {
             title: order.title.clone(),
-            music: order.music.clone(),
+            music,
             look: order.look.clone(),
         },
     )?;

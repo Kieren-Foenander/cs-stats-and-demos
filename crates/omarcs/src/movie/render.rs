@@ -215,6 +215,7 @@ impl Drop for Scratch {
 }
 
 fn draw(reel: &Reel, job: &Job, home: &Path, report: &mut dyn FnMut(&str, f32)) -> Result<PathBuf> {
+    tidy(home);
     let scratch = Scratch(home.join(format!("work-{}", std::process::id())));
     fs::create_dir_all(&scratch.0)?;
     let silent = scratch.0.join("silent.mp4");
@@ -332,7 +333,9 @@ fn browse(address: &str, scratch: &Path, [width, height]: [u32; 2]) -> Result<Ch
         .or_else(|| find(&BROWSERS))
         .context("making movies needs Chromium or Chrome")?;
     let log = fs::File::create(scratch.join("browser.log"))?;
-    Command::new(browser)
+    let mut command = Command::new(browser);
+    ends_with_us(&mut command);
+    command
         .args([
             "--headless=new",
             "--no-first-run",
@@ -358,6 +361,43 @@ fn browse(address: &str, scratch: &Path, [width, height]: [u32; 2]) -> Result<Ch
         .stderr(log)
         .spawn()
         .context("could not start the browser that draws the movie")
+}
+
+/// Has a program end when this one does, however that happens. A browser left
+/// behind would go on holding the graphics card's memory.
+#[cfg(target_os = "linux")]
+fn ends_with_us(command: &mut Command) {
+    use std::ffi::{c_int, c_ulong};
+    use std::os::unix::process::CommandExt;
+    const PR_SET_PDEATHSIG: c_int = 1;
+    const SIGTERM: c_ulong = 15;
+    unsafe extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    // SAFETY: a single system call, which is allowed between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            prctl(PR_SET_PDEATHSIG, SIGTERM);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ends_with_us(_: &mut Command) {}
+
+/// Removes what was left behind by programs that did not get to tidy up.
+fn tidy(home: &Path) {
+    for entry in fs::read_dir(home).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let process = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("work-"))
+            .and_then(|process| process.parse().ok());
+        if process.is_some_and(|process| !library::running(process)) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn ffmpeg() -> Command {

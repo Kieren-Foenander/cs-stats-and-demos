@@ -1,5 +1,6 @@
 // The soundtrack of a movie: what the game sounded like where the camera is,
 // and the whooshes and hits an editor puts over cuts and titles.
+import { decode, loudness, mixdown, mixMusic } from "../cs2/music.js";
 import { mixSegments, SoundBank } from "../cs2/sound.js";
 import { eyeOf } from "../stage.js";
 
@@ -8,6 +9,8 @@ const RATE = 48000;
 const RISE = 0.2;
 const WHOOSH = 0.5;
 const HIT = 1.5;
+/** How loud music is brought to before it goes under the shots, in LUFS. */
+const UNDER = -17;
 
 /** All of a movie as one AudioBuffer. */
 export async function soundtrack(stage, reel, rounds) {
@@ -26,7 +29,17 @@ export async function soundtrack(stage, reel, rounds) {
   });
   const mix = await mixSegments(bank, segments, { sampleRate: RATE });
   await dress(mix, reel);
-  return mix;
+  return mixdown(mix, reel.music ? await music(reel) : null);
+}
+
+/** The music of a movie, which steps back for kills and big words. */
+async function music({ music: { start, volume }, seconds, shots }) {
+  const reply = await fetch("/api/studio/music");
+  if (!reply.ok) throw new Error("The music of this movie could not be read.");
+  const piece = await decode(await reply.arrayBuffer(), RATE);
+  const loud = loudness([0, 1].map((side) => piece.getChannelData(Math.min(side, piece.numberOfChannels - 1))), RATE);
+  const duckAt = shots.flatMap((shot) => [...shot.kills.map(([second]) => shot.start + second), ...(shot.caption?.text && shot.caption.style === "punch" ? [shot.start + 0.06] : [])]);
+  return mixMusic({ music: piece, start, seconds, duckAt, gain: volume * 10 ** ((UNDER - loud) / 20), fadeIn: 0.4, fadeOut: 1.6 });
 }
 
 /** Someone at a tick, or as they were when they died. */
