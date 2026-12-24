@@ -27,7 +27,8 @@ tools/blood.sh wasm /tmp/omarcs.wasm
 
 `omarcs facts DEMO` reads a Demo and says how long that took, `omarcs facts DEMO
 OUT` also writes the facts. `BLOOD_THREADS=1` keeps it to one thread. `stat`,
-`probe`, `parts`, `read` and `trace` show what a Demo is made of.
+`probe`, `parts`, `read` and `trace` show what a Demo is made of. `omarcs make-up
+OUT SEED TICKS` writes a Demo that nobody played.
 
 ## Try it in the browser
 
@@ -42,6 +43,7 @@ python3 -m http.server --directory /tmp/page 8000 --bind 127.0.0.1
 
 Open <http://127.0.0.1:8000> and drop a `.dem` file. `?workers=1` picks how many
 Workers read it, up to 8 if nothing is said. The page needs no special headers.
+Before the first file it warms up with a made-up Demo; `?cold` leaves that out.
 
 To use the reader elsewhere:
 
@@ -55,14 +57,19 @@ const facts = columns(pieces);                // facts["kills.tick"], …
 reader.stop();
 ```
 
+`pieces` behind each other are a file of facts. `load.rs` in `blood-compare` makes
+the Match Facts of the Rust code out of them.
+
 ## Test
 
 ```bash
 tools/blood.sh test
 ```
 
-That needs no Demo. Whether the facts are right is shown by comparing them with
-those of the Rust parser, value by value and without any tolerance:
+That needs no Demo: `demo/made_up.blood` makes some up, and one of the tests
+compares the fast ways through them with the plain one. Whether the facts are right
+is shown by comparing them with those of the Rust parser, value by value and without
+any tolerance:
 
 ```bash
 (cd ../blood-compare && cargo build --release)
