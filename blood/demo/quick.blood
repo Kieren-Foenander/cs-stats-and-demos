@@ -41,7 +41,7 @@ fn look(d: [u8], at: u64) -> u64 { std.bytes.load_u64_le(d, at >> 3) >> (at & 7)
 @overflow(wrap)
 fn quick(
     mut c: Cursor, slots: [Slot], pool: [Stride], items: [Item], found: [u32], runs: [u16; 4096],
-    mut guesses: [u32; 4096], mut trail: Trail, mut lanes: Lanes, schema: Schema, d: [u8], vis_bits: bool,
+    mut guesses: [u32; 4096], mut near: [u32; 8192], mut trail: Trail, mut lanes: Lanes, schema: Schema, d: [u8], vis_bits: bool,
 ) {
     let at: u64 = c.at
     let entity: u64 = c.entity
@@ -93,17 +93,22 @@ fn quick(
             let w: u64 = look(d, p)
             let last: u32 = guesses[guess & 4095]
             let i: u64 = (last & 0xffff).to_u64()
-            if pool[i].from != from || w & pool[i].mask != pool[i].bits {
+            if !pool[i].fits(from, w) {
                 if w & 3 == STOP {
                     p += 2
                     break
                 }
                 i = (last >> 16).to_u64()
-                if pool[i].from != from || w & pool[i].mask != pool[i].bits {
-                    i = seek(found, pool, w, from)
-                    if i == NO_STRIDE {
-                        lost = true
-                        break
+                if !pool[i].fits(from, w) {
+                    let last_like_it: u64 = near_at(from, w) & 8191
+                    i = near[last_like_it].to_u64()
+                    if !pool[i].fits(from, w) {
+                        i = seek(found, pool, w, from)
+                        if i == NO_STRIDE {
+                            lost = true
+                            break
+                        }
+                        near[last_like_it] = i.to_u32()
                     }
                 }
                 guesses[guess & 4095] = (last << 16) | i.to_u32()
