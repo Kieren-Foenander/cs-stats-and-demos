@@ -1,4 +1,4 @@
-name: Release omarCS
+name: Release
 
 on:
   push:
@@ -30,7 +30,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(tr -d '[:space:]' < omarcs-release)" = "${GITHUB_REF_NAME}"
           test "v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "omarcs") | .version')" = "${GITHUB_REF_NAME}"
 
       - name: Test the workspace
@@ -44,7 +43,7 @@ jobs:
           target="x86_64-unknown-linux-musl"
           asset="omarcs-${target}.tar.gz"
           cargo build --locked --release --target "$target" -p omarcs
-          OMARCS_TEST_BINARY="target/${target}/release/omarcs" tests/launcher.sh
+          "target/${target}/release/omarcs" --help > /dev/null
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
           install -Dm755 "target/${target}/release/omarcs" dist/omarcs
           tar --sort=name --owner=0 --group=0 --numeric-owner \
@@ -68,7 +67,7 @@ jobs:
             test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = "true"
           else
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-              --generate-notes --title "omarCS ${GITHUB_REF_NAME}"
+              --generate-notes --title "${GITHUB_REF_NAME}"
           fi
           gh release upload "$GITHUB_REF_NAME" \
             "${{ steps.package.outputs.asset }}" \

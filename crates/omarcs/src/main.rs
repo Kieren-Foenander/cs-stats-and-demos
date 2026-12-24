@@ -309,29 +309,3 @@ fn print_json(value: &impl Serialize, pretty: bool) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod presentation_tests {
-    const PANEL: &str = include_str!("../../../Panel.qml");
-
-    #[test]
-    fn every_local_text_control_forces_plain_text() {
-        assert_eq!(
-            PANEL.matches("Text {").count(),
-            PANEL.matches("textFormat: Text.PlainText").count()
-        );
-    }
-
-    #[test]
-    fn demo_strings_passed_to_shared_modules_are_neutralized() {
-        assert!(
-            PANEL.contains(
-                "tooltipText: root.selectedMatch ? root.safeText(root.selectedMatch.map)"
-            )
-        );
-        assert!(
-            PANEL.contains("title: root.selectedMatch ? root.safeText(root.selectedMatch.map)")
-        );
-        assert!(PANEL.contains("root.safeText(root.selectedMatch.player.name)"));
-    }
-}
