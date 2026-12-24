@@ -156,48 +156,99 @@ priv fn is_needed(message: u32) -> bool {
         || message == NET_RANKS || message == NET_CREATE_TABLE || message == NET_UPDATE_TABLE || message == NET_CLEAR_TABLES
 }
 
-/// Reads the part of a Demo that starts at `from` and ends at `to`, where the
-/// next one starts. `demo` may be a piece of a longer file, whose end is `last`
-/// when counted from the start of the piece. What comes before the first packet
-/// is known already.
-pub fn Segment.read(demo: [u8], last: u64, k: Known, mut t: Strides, from: u64, to: u64, first: bool) -> Segment fails { Broken } {
-    let s: Segment = Segment {}
-    let own: Tables = Tables {}
-    let b: Buffers = Buffers {}
-    let u: Unpacker = Unpacker {}
-    if first { for t in k.kinds { b.kinds.push(t) } }
-    let begun: bool = !first
-    let at: u64 = from
-    while at < to && at + 3 <= last {
-        let f: Frame = frame_at(demo, at)?
+/// The head of a frame takes at most this much.
+priv const HEAD_ROOM: u64 = 16
+
+/// The way through a part of a Demo, whose bytes may come in pieces.
+pub struct Reader {
+    s: Segment = Segment {}
+    own: Tables = Tables {}
+    b: Buffers = Buffers {}
+    u: Unpacker = Unpacker {}
+    /// Where the next frame starts.
+    pub at: u64
+    /// Where the part starts, where it ends, as the next one starts there, and
+    /// where the Demo ends.
+    from: u64
+    to: u64
+    last: u64
+    first: bool
+    /// Whether the frames at the start are over that tell how the rest is written.
+    begun: bool = false
+    /// Whether there is nothing more to read.
+    stopped: bool = false
+}
+
+/// Starts to read the part between `from` and `to` of a Demo that ends at `last`.
+/// What comes before the first packet is known already.
+pub fn Reader.start(k: Known, from: u64, to: u64, last: u64, first: bool) -> Reader {
+    let r: Reader = Reader { at: from, from, to, last, first, begun: !first }
+    if first { for t in k.kinds { r.b.kinds.push(t) } }
+    r
+}
+
+/// Reads all frames that are whole in a piece of the Demo, which starts at `base`.
+/// The next piece has to start where these end. It takes `ROOM` more bytes than
+/// the part has to read all of it, unless the Demo ends before that.
+pub fn Reader.go(mut r: Reader, k: Known, mut t: Strides, piece: [u8], base: u64) fails { Broken } {
+    let end: u64 = base + piece.len()
+    while !r.stopped && r.at < r.to && r.at + 3 <= r.last {
+        if r.at + HEAD_ROOM > end && end < r.last { return }
+        let f: Frame = frame_at(piece, r.at - base)?
+        let to: u64 = base + f.end()
         if f.kind() == DEM_STOP {
-            s.odd = to != last
-            break
+            r.s.odd = r.to != r.last
+            r.stopped = true
+            return
         }
-        if f.kind() == DEM_PACKET { begun = true } else if is_outlined(f.kind(), begun) && (f.kind() != DEM_FULL_PACKET || at != from || first) { s.odd = true }
-        at = f.end()
-        s.tick = f.tick
+        // It cannot be where the next part starts, or else that is none.
+        if to > r.to && r.to != r.last {
+            r.s.odd = true
+            r.stopped = true
+            return
+        }
+        if to < r.last && to + ROOM > end && end < r.last { return }
+        if f.kind() == DEM_PACKET { r.begun = true } else if is_outlined(f.kind(), r.begun) && (f.kind() != DEM_FULL_PACKET || r.at != r.from || r.first) { r.s.odd = true }
+        r.at = to
+        r.s.tick = f.tick
         // The Rust parser leaves out a frame that reaches the end of the file.
-        if f.end() >= last { continue }
-        if f.kind() == DEM_FULL_PACKET {
-            let whole: Range = u.unpack(demo, f)?
-            let d: [u8] = u.buffer.view_of()
-            b.kinds.clear()
-            own.read_full(d, range_of(d, whole, 1)?)?
-            let packet: Range = range_of(d, range_of(d, whole, 2)?, 3)?
-            t.tidy()
-            s.read_packet(k, mut t, mut own, mut b, d, Bits { at: packet.from * 8, end: packet.to * 8 }, LISTED)?
-        } else if f.kind() == DEM_PACKET || f.kind() == DEM_SIGNON_PACKET {
-            let r: Rest = u.open(demo, f)?
-            if r.in_place {
-                s.read_packet(k, mut t, mut own, mut b, demo[f.at..], r.bits, LIVE)?
-            } else {
-                s.read_packet(k, mut t, mut own, mut b, u.buffer.view_of(), r.bits, LIVE)?
-            }
+        if to < r.last { read_frame(mut r.s, mut r.own, mut r.b, mut r.u, k, mut t, piece, f)? }
+    }
+}
+
+/// The part, once all of it has been read.
+pub fn Reader.done(move r: Reader) -> Segment {
+    let s: Segment = move r.s
+    s.end = r.at
+    s
+}
+
+priv fn read_frame(
+    mut s: Segment, mut own: Tables, mut b: Buffers, mut u: Unpacker, k: Known, mut t: Strides, piece: [u8], f: Frame,
+) fails { Broken } {
+    if f.kind() == DEM_FULL_PACKET {
+        let whole: Range = u.unpack(piece, f)?
+        let d: [u8] = u.buffer.view_of()
+        b.kinds.clear()
+        own.read_full(d, range_of(d, whole, 1)?)?
+        let packet: Range = range_of(d, range_of(d, whole, 2)?, 3)?
+        t.tidy()
+        s.read_packet(k, mut t, mut own, mut b, d, Bits { at: packet.from * 8, end: packet.to * 8 }, LISTED)?
+    } else if f.kind() == DEM_PACKET || f.kind() == DEM_SIGNON_PACKET {
+        let r: Rest = u.open(piece, f)?
+        if r.in_place {
+            s.read_packet(k, mut t, mut own, mut b, piece[f.at..], r.bits, LIVE)?
+        } else {
+            s.read_packet(k, mut t, mut own, mut b, u.buffer.view_of(), r.bits, LIVE)?
         }
     }
-    s.end = at
-    s
+}
+
+/// Reads a part of a Demo that is all there.
+pub fn Segment.read(demo: [u8], k: Known, mut t: Strides, from: u64, to: u64, first: bool) -> Segment fails { Broken } {
+    let r: Reader = Reader.start(k, from, to, demo.len(), first)
+    r.go(k, mut t, demo, 0)?
+    r.done()
 }
 
 /// Whether all parts of a Demo depend on this kind of frame. Those at its start

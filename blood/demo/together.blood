@@ -64,5 +64,5 @@ pub fn Outline.read_parts(o: Outline, demo: [u8]) -> Vec<Segment> needs { std.ta
 }
 
 priv fn read_part(demo: [u8], o: Outline, mut t: Strides, i: u64) -> Result<Segment, Broken> {
-    try { .Ok(Segment.read(demo, demo.len(), o.known, mut t, o.parts[i], o.parts[i + 1], i == 0)?) } catch { e => .Err(e) }
+    try { .Ok(Segment.read(demo, o.known, mut t, o.parts[i], o.parts[i + 1], i == 0)?) } catch { e => .Err(e) }
 }

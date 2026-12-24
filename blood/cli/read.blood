@@ -17,7 +17,7 @@ fn read_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.T
         let sounds: u64 = 0
         let changes: u64 = 0
         for i in 0..o.parts.len() - 1 {
-            let s: omarcs.demo.Segment = omarcs.demo.Segment.read(d, d.len(), o.known, mut t, o.parts[i], o.parts[i + 1], i == 0)?
+            let s: omarcs.demo.Segment = omarcs.demo.Segment.read(d, o.known, mut t, o.parts[i], o.parts[i + 1], i == 0)?
             rows += s.rows.len
             if std.os.args().len() > 2 {
                 std.sys.Stdio.write_out("part $i: ${s.tick_rows} rows, ${s.rows.len} kept, ${s.rows.ticks.len()} ticks, ${s.rows.stretches.len()} stretches\n")?

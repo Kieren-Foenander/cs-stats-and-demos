@@ -3,7 +3,8 @@ import { Program } from "./program.js";
 
 /** The program looks a little further than a part goes. */
 const BEHIND = 80;
-const PIECE = 1 << 20;
+/** Small enough that more arrives from the file while a piece is read. */
+const PIECE = 1 << 18;
 
 export class Work {
   static async start(module) {
@@ -16,15 +17,15 @@ export class Work {
     this.rows = new Map();
   }
 
-  /** Copies a part of a file to where `at` is in the program's memory. */
-  async copy(file, from, to, at) {
+  /** Gives the bytes of a part of a file to `act`, piece by piece. */
+  async pieces(file, from, to, act) {
     const part = file.slice(from, to);
     const stream = part.stream();
     // Chromium (159) loses a stream that only its reader knows: then this never ends.
     this.reading = { part, stream };
     let had = 0;
     const put = (value) => {
-      this.program.bytes(at + had, value.length).set(value);
+      act(value);
       had += value.length;
     };
     let reader;
@@ -57,10 +58,15 @@ export class Work {
 
   /** Reads a part. Gives its lists, or nothing if this is no part. The rows stay here. */
   async read(file, { index, from, to, sure }) {
-    const until = Math.min(to + BEHIND, file.size);
-    const at = this.program.roomFor(until - from);
-    await this.copy(file, from, until, at);
-    const part = this.program.read({ length: until - from, to: to - from, last: file.size - from, first: !index, sure });
+    const { program } = this;
+    const begun = program.begin({ to: to - from, last: file.size - from, first: !index, sure });
+    try {
+      await this.pieces(file, from, Math.min(to + BEHIND, file.size), (bytes) => program.goOn(begun, bytes));
+    } catch (problem) {
+      program.giveUp(begun);
+      throw problem;
+    }
+    const part = program.end(begun);
     if (part) this.rows.set(index, part.rows);
     return part?.lists ?? null;
   }

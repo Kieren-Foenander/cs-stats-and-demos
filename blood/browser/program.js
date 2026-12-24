@@ -23,7 +23,8 @@ export class Program {
 
   constructor(exports) {
     this.exports = exports;
-    this.window = { at: 0, size: 0 };
+    /** What has arrived of a part and was not read yet. */
+    this.window = { at: 0, size: 0, used: 0 };
   }
 
   get memory() {
@@ -161,21 +162,43 @@ export class Program {
     if (!this.learned || !this.lend(tables, (at, length) => this.exports.omarcs_learn_tables(this.learned, at, length))) throw new Error(DAMAGED);
   }
 
-  /** Room for a piece of a demo, which stays the same until somebody needs more. */
-  roomFor(size) {
-    if (this.window.size < size) {
-      if (this.window.at) this.free(this.window.at, this.window.size);
-      this.window = { at: 0, size: 0 };
-      this.window = { at: this.alloc(size), size };
-    }
-    return this.window.at;
+  /** Starts to read the part that goes on for `to` bytes, in a demo that goes on for `last`. */
+  begin({ to, last, first, sure }) {
+    if (!this.learned) throw new Error(DAMAGED);
+    this.window.used = 0;
+    return this.exports.omarcs_begin(this.learned, to, last, (first ? FIRST : 0) | (sure ? SURE : 0));
   }
 
-  /** Reads the part whose bytes were put into the room above. Nothing if it is no part. */
-  read({ length, to, last, first, sure }) {
-    if (!this.learned) throw new Error(DAMAGED);
+  /** Reads on with the next bytes of a part. */
+  goOn(begun, bytes) {
+    const length = this.window.used + bytes.length;
+    if (length > this.window.size) this.widen(2 * length);
+    const { at, used } = this.window;
+    this.bytes(at + used, bytes.length).set(bytes);
+    const read = this.exports.omarcs_go_on(this.learned, begun, at, length) >>> 0;
+    // The rest is the start of a frame that goes on in the next bytes.
+    this.bytes(at, length).copyWithin(0, read);
+    this.window.used = length - read;
+  }
+
+  /** Makes room for more bytes of a part at once. */
+  widen(size) {
+    const { at, size: had, used } = this.window;
+    this.window = { at: this.alloc(size), size, used };
+    if (!had) return;
+    this.bytes(this.window.at, used).set(this.bytes(at, used));
+    this.free(at, had);
+  }
+
+  /** Forgets a part before its end. */
+  giveUp(begun) {
+    this.exports.omarcs_give_up(begun);
+  }
+
+  /** Ends a part. Gives its lists and its rows, or nothing if it is no part. */
+  end(begun) {
     return this.among([8], ([rows]) => {
-      const lists = this.exports.omarcs_read(this.learned, this.window.at, length, to, last, (first ? FIRST : 0) | (sure ? SURE : 0), rows, 1);
+      const lists = this.exports.omarcs_end(begun, rows, 1);
       return lists ? { lists, rows: new BigUint64Array(this.memory, rows, 1)[0] } : null;
     });
   }

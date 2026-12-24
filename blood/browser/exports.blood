@@ -145,20 +145,57 @@ priv const FIRST: u32 = 1
 /// Somebody went through the whole Demo, so this is a part for certain.
 priv const SURE: u32 = 2
 
-/// Reads the part at the start of `piece`, which goes up to `to`. The Demo ends
-/// at `last`. Gives the lists of the part, and in `rows` those with a value for
-/// each row.
-@export("omarcs_read")
-pub fn read(learned: u64, piece: [u8], to: u32, last: u32, flags: u32, mut rows: [u64]) -> u64 {
-    let l: Learned = std.hot.box_take<Learned>(learned)
+/// A part that is being read.
+priv struct Begun {
+    reader: omarcs.demo.Reader
+    /// Where the next piece starts, where the part ends, and where the Demo does.
+    base: u64 = 0
+    to: u64
+    last: u64
+    sure: bool
+    broken: bool = false
+}
+
+/// Starts to read the part that goes up to `to`, in a Demo that ends at `last`.
+/// Both count from where the part starts.
+@export("omarcs_begin")
+pub fn begin(learned: u64, to: u32, last: u32, flags: u32) -> u64 {
     let first: bool = flags & FIRST != 0
     let from: u64 = if first { omarcs.demo.HEADER_LEN } else { 0 }
-    let part: Option<omarcs.demo.Segment> = try {
-        .Some(omarcs.demo.Segment.read(piece, last.to_u64(), l.outline.known, mut l.strides, from, to.to_u64(), first)?)
-    } catch { _ => .None }
+    let l: Learned = std.hot.box_take<Learned>(learned)
+    let reader: omarcs.demo.Reader = omarcs.demo.Reader.start(l.outline.known, from, to.to_u64(), last.to_u64(), first)
     std.hot.box_put(learned, move l)
-    let .Some(s) = move part else { return 0 }
-    if flags & SURE == 0 && (s.odd || (s.end != to.to_u64() && to != last)) { return 0 }
+    std.hot.box_new(Begun { reader: move reader, to: to.to_u64(), last: last.to_u64(), sure: flags & SURE != 0 })
+}
+
+/// Reads on in a part. Gives how many bytes of `piece` that took: the next one has
+/// to start with the others.
+@export("omarcs_go_on")
+pub fn go_on(learned: u64, begun: u64, piece: [u8]) -> u32 {
+    let l: Learned = std.hot.box_take<Learned>(learned)
+    let b: Begun = std.hot.box_take<Begun>(begun)
+    if !b.broken { b.broken = try { b.reader.go(l.outline.known, mut l.strides, piece, b.base)?; false } catch { _ => true } }
+    let used: u64 = piece.len()
+    if !b.broken && b.reader.at < b.base + used { used = b.reader.at - b.base }
+    b.base += used
+    std.hot.box_put(begun, move b)
+    std.hot.box_put(learned, move l)
+    used.to_u32()
+}
+
+/// Forgets a part before all of it has been read.
+@export("omarcs_give_up")
+pub fn give_up(begun: u64) { std.hot.box_drop<Begun>(begun) }
+
+/// Ends the reading of a part. Gives its lists, and in `rows` those with a value
+/// for each row. Zero if this is no part.
+@export("omarcs_end")
+pub fn end(begun: u64, mut rows: [u64]) -> u64 {
+    let b: Begun = std.hot.box_into_inner<Begun>(begun)
+    let Begun { reader, to, last, sure, broken, .. } = move b
+    if broken { return 0 }
+    let s: omarcs.demo.Segment = reader.done()
+    if !sure && (s.odd || (s.end != to && to != last)) { return 0 }
     let all: omarcs.demo.Rows = move s.rows
     s.rows = omarcs.demo.Rows { len: all.len, ticks: all.ticks.clone(), stretches: all.stretches.clone(), lanes: all.lanes.clone() }
     rows[0] = std.hot.box_new(move all)
