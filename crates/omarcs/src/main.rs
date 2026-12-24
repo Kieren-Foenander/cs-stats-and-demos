@@ -10,9 +10,11 @@ mod geometry;
 mod highlights;
 mod hitbox;
 mod insights;
+mod loaded;
 mod match_facts;
 mod mechanics;
 mod metrics;
+mod movie;
 mod parser_adapter;
 mod replay;
 mod report;
@@ -132,6 +134,14 @@ enum Command {
         #[arg(long)]
         web_root: Option<PathBuf>,
     },
+    /// Find highlights and make frag movies of them.
+    Movie {
+        #[command(subcommand)]
+        action: movie::Action,
+    },
+    /// Let an AI agent find highlights and make movies, over MCP on standard
+    /// input and output.
+    Mcp,
     #[command(hide = true)]
     Bunzip { archive: PathBuf, output: PathBuf },
     /// Print what the coach pages know about one Demo.
@@ -263,11 +273,11 @@ fn run() -> Result<u8> {
         Command::Serve { port, web_root } => {
             return serve::run(serve::Options {
                 port,
-                web_root: web_root.unwrap_or_else(|| {
-                    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist"))
-                }),
+                web_root: web_root.unwrap_or_else(serve::web_root),
             });
         }
+        Command::Movie { action } => return movie::run(action),
+        Command::Mcp => return movie::mcp::run(),
         Command::Bunzip { archive, output } => {
             autofetch::unpack(&archive, &output)?;
         }

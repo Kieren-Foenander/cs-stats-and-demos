@@ -9,11 +9,11 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -22,19 +22,24 @@ use serde_json::{Value, json};
 
 use crate::duels::{self, Timeline};
 use crate::game_files::{self, Archive};
-use crate::geometry::{self, Mesh};
+use crate::geometry;
 use crate::insights::library::Library;
 use crate::insights::odds::Odds;
 use crate::insights::view;
-use crate::match_facts::{MatchFacts, PlayerId};
+use crate::loaded::{LoadedMatch, report};
+use crate::movie::render::Studio;
+use crate::movie::web as movies;
 use crate::storage::Store;
-use crate::{autofetch, config, metrics, parser_adapter, steam};
+use crate::{autofetch, config, steam};
 
 /// Parsed Demos kept in memory. One is roughly 100 MB.
 const CACHED_MATCHES: usize = 3;
 const MAX_HEADER_BYTES: u64 = 32 * 1024;
 /// Exported models live in a folder of this name, so a new format starts afresh.
 const SCENE_FORMAT: &str = "v2";
+
+/// The largest thing a page may send: one uncompressed 4K picture and a bit.
+const MAX_BODY_BYTES: u64 = 40 * 1024 * 1024;
 
 pub struct Options {
     pub port: u16,
@@ -49,19 +54,16 @@ struct Site {
     /// Exports share the player and gun models, so they run one at a time.
     exporting: Mutex<()>,
     archives: Mutex<HashMap<PathBuf, (SystemTime, Arc<Archive>)>>,
-    insights: Arc<Library>,
+    /// Reads Demos in the background, which a movie in the making can do without.
+    insights: LazyLock<Arc<Library>>,
     steam: Arc<steam::Desk>,
+    /// Where the pictures of a movie go while one is being made.
+    studio: Option<Arc<Studio>>,
 }
 
 enum Export {
     Running,
     Failed(String),
-}
-
-struct LoadedMatch {
-    facts: MatchFacts,
-    player: PlayerId,
-    mesh: Option<Mesh>,
 }
 
 struct Reply {
@@ -73,6 +75,14 @@ struct Reply {
 enum Body {
     Bytes(Vec<u8>),
     File(File, u64),
+}
+
+/// The built website, next to the program's source.
+pub fn web_root() -> PathBuf {
+    std::env::var_os("OMARCS_WEB_ROOT").map_or_else(
+        || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist")),
+        PathBuf::from,
+    )
 }
 
 pub fn asset_root() -> PathBuf {
@@ -110,23 +120,33 @@ pub fn run(options: Options) -> Result<u8> {
         eprintln!("Warning: map exporter is unavailable: {problem:#}");
     }
     println!("omarCS is at http://localhost:{}", options.port);
+    listen(&listener, options.web_root, None);
+    Ok(0)
+}
+
+/// Answers requests for as long as the program runs.
+pub fn listen(listener: &TcpListener, web_root: PathBuf, studio: Option<Arc<Studio>>) {
+    let working = studio.is_none();
     let site = Arc::new(Site {
-        web_root: options.web_root,
+        web_root,
         asset_root: asset_root(),
         matches: Mutex::default(),
         exports: Mutex::default(),
         exporting: Mutex::default(),
         archives: Mutex::default(),
-        insights: Library::open(),
+        insights: LazyLock::new(Library::open),
         steam: Arc::default(),
+        studio,
     });
+    if working {
+        LazyLock::force(&site.insights);
+    }
     for stream in listener.incoming().flatten() {
         let site = Arc::clone(&site);
         thread::spawn(move || {
             let _ = site.handle(stream);
         });
     }
-    Ok(0)
 }
 
 impl Site {
@@ -139,6 +159,8 @@ impl Site {
         let mut origin = String::new();
         let mut same_origin = false;
         let mut cross_site = false;
+        let mut sent = 0;
+        let mut wanted = String::new();
         loop {
             let mut line = String::new();
             if reader.read_line(&mut line)? == 0 || line == "\r\n" {
@@ -147,6 +169,10 @@ impl Site {
             if let Some((name, value)) = line.split_once(':') {
                 if name.eq_ignore_ascii_case("host") {
                     host = value.trim().to_owned();
+                } else if name.eq_ignore_ascii_case("content-length") {
+                    sent = value.trim().parse::<u64>().unwrap_or(0);
+                } else if name.eq_ignore_ascii_case("range") {
+                    wanted = value.trim().to_owned();
                 } else if name.eq_ignore_ascii_case("origin") {
                     origin = value.trim().to_owned();
                 } else if name.eq_ignore_ascii_case("sec-fetch-site") {
@@ -163,10 +189,15 @@ impl Site {
             }
             (Some("GET"), Some(target)) => self.route(target),
             (Some("POST"), Some(target)) if target.starts_with("/api/") => {
-                if own_page(&host, &origin, same_origin) {
-                    self.act(target)
-                } else {
+                if !own_page(&host, &origin, same_origin) {
                     error("403 Forbidden", "only this website may ask for that")
+                } else if sent > MAX_BODY_BYTES {
+                    error("413 Content Too Large", "that is too much at once")
+                } else {
+                    let mut body = Vec::with_capacity(sent as usize);
+                    reader.set_limit(sent);
+                    reader.read_to_end(&mut body)?;
+                    self.act(target, &body)
                 }
             }
             _ => error("405 Method Not Allowed", "this address can only be read"),
@@ -175,15 +206,34 @@ impl Site {
             Body::Bytes(bytes) => bytes.len() as u64,
             Body::File(_, length) => *length,
         };
+        // Browsers only let people skip through a video that comes in pieces.
+        let piece = match &reply.body {
+            Body::File(..) => byte_range(&wanted, length),
+            Body::Bytes(_) => None,
+        };
+        let (status, extra) = match &piece {
+            Some(range) => (
+                "206 Partial Content",
+                format!(
+                    "Content-Range: bytes {}-{}/{length}\r\n",
+                    range.start,
+                    range.end - 1
+                ),
+            ),
+            None => (reply.status, String::new()),
+        };
+        let piece = piece.unwrap_or(0..length);
         write!(
             stream,
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {length}\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-            reply.status, reply.kind
+            "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{extra}Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            reply.kind,
+            piece.end - piece.start
         )?;
         match reply.body {
             Body::Bytes(bytes) => stream.write_all(&bytes)?,
             Body::File(mut file, _) => {
-                std::io::copy(&mut file, &mut stream)?;
+                file.seek(SeekFrom::Start(piece.start))?;
+                std::io::copy(&mut file.take(piece.end - piece.start), &mut stream)?;
             }
         }
         Ok(())
@@ -194,7 +244,7 @@ impl Site {
         let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
         let result = match segments.as_slice() {
             ["api", "matches"] => self.matches().map(json_reply),
-            ["api", "matches", id] => self.report(id).map(json_reply),
+            ["api", "matches", id] => report(id).map(json_reply),
             ["api", "matches", id, "duels"] => self.duels(id).map(json_reply),
             ["api", "matches", id, "ticks"] => self.ticks(id, query),
             ["api", "matches", id, "replay"] => self.load(id).map(|loaded| {
@@ -204,6 +254,24 @@ impl Site {
             ["api", "insights"] => Ok(json_reply(self.insights())),
             ["api", "insights", "progress"] => Ok(json_reply(json!(self.insights.progress()))),
             ["api", "insights", id] => self.match_insights(id).map(json_reply),
+            ["api", "movies"] => movies::list().map(json_reply),
+            ["api", "movies", id] => movies::one(id).map(json_reply),
+            ["api", "movies", id, file @ ("movie.mp4" | "poster.jpg")] => {
+                match movies::folder(id) {
+                    Ok(folder) => return static_file(&folder, file),
+                    Err(problem) => Err(problem),
+                }
+            }
+            ["api", "highlights"] => movies::highlights(query).map(json_reply),
+            ["api", "studio", "reel"] => self
+                .studio
+                .as_ref()
+                .map(|studio| json_reply(studio.reel()))
+                .context("no movie is being made here"),
+            ["api", "studio", "music"] => match self.studio.as_ref().and_then(|it| it.music()) {
+                Some(path) => return whole_file(path),
+                None => Err(anyhow!("the movie has no music")),
+            },
             ["api", "steam"] => Ok(json_reply(self.steam.status())),
             ["api", "settings"] => Ok(json_reply(game_look())),
             ["api", "scene", map] => self.scene(map).map(json_reply),
@@ -219,17 +287,24 @@ impl Site {
         result.unwrap_or_else(|problem| error("404 Not Found", &format!("{problem:#}")))
     }
 
-    /// Requests that change something. They carry no body and only reach this
-    /// point from a page of this very website.
-    fn act(&self, target: &str) -> Reply {
-        match target.strip_prefix("/api/steam/") {
-            Some(action) => self
-                .steam
-                .act(action)
-                .map(json_reply)
-                .unwrap_or_else(|problem| error("400 Bad Request", &format!("{problem:#}"))),
-            None => error("404 Not Found", "there is no such action"),
-        }
+    /// Requests that change something. They only reach this point from a page of
+    /// this very website.
+    fn act(&self, target: &str, body: &[u8]) -> Reply {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
+        let result = match segments.as_slice() {
+            ["api", "steam", action @ ..] => self.steam.act(&action.join("/")),
+            ["api", "studio", what @ ..] => self
+                .studio
+                .as_ref()
+                .context("no movie is being made here")
+                .and_then(|studio| studio.take(what, body)),
+            ["api", "movies", what @ ..] => movies::act(what, query, body),
+            _ => return error("404 Not Found", "there is no such action"),
+        };
+        result
+            .map(json_reply)
+            .unwrap_or_else(|problem| error("400 Bad Request", &format!("{problem:#}")))
     }
 
     fn matches(&self) -> Result<Value> {
@@ -250,14 +325,6 @@ impl Site {
         Ok(json!({ "matches": matches }))
     }
 
-    fn report(&self, id: &str) -> Result<Value> {
-        Store::open(None)?
-            .matches(1000)?
-            .into_iter()
-            .find(|report| report["id"] == id)
-            .ok_or_else(|| anyhow!("no match {id}"))
-    }
-
     fn load(&self, id: &str) -> Result<Arc<LoadedMatch>> {
         // Held while parsing, so two requests for one match parse it once.
         let mut cache = self.matches.lock().unwrap_or_else(|lock| lock.into_inner());
@@ -267,22 +334,7 @@ impl Site {
             cache.push_front(entry);
             return Ok(found);
         }
-        let report = self.report(id)?;
-        let path = report["path"].as_str().unwrap_or_default();
-        let demo = Path::new(path);
-        if !demo.is_file() {
-            return Err(anyhow!("the Demo for this match is no longer on disk"));
-        }
-        let parsed = parser_adapter::parse(demo)?;
-        let facts = MatchFacts::from_output(parsed.output);
-        let selector = report["player"]["steamId"].as_str().unwrap_or_default();
-        let player = metrics::resolve_player(&facts, selector)?;
-        let mesh = geometry::load_map_mesh(&facts.map);
-        let loaded = Arc::new(LoadedMatch {
-            facts,
-            player,
-            mesh,
-        });
+        let loaded = Arc::new(LoadedMatch::open(id)?);
         cache.push_front((id.to_owned(), Arc::clone(&loaded)));
         cache.truncate(CACHED_MATCHES);
         Ok(loaded)
@@ -629,6 +681,29 @@ fn own_page(host: &str, origin: &str, same_origin: bool) -> bool {
     same_origin && loopback_host(host) && origin.strip_prefix("http://") == Some(host)
 }
 
+/// A file from anywhere, for paths that no page has a say in.
+fn whole_file(path: &Path) -> Reply {
+    match (
+        path.parent(),
+        path.file_name().and_then(|name| name.to_str()),
+    ) {
+        (Some(folder), Some(name)) => static_file(folder, name),
+        _ => error("404 Not Found", "not found"),
+    }
+}
+
+/// The part of a file asked for with `bytes=from-to`, if that makes sense.
+fn byte_range(wanted: &str, length: u64) -> Option<std::ops::Range<u64>> {
+    let (from, to) = wanted.strip_prefix("bytes=")?.split_once('-')?;
+    let range = if from.is_empty() {
+        length.saturating_sub(to.parse().ok()?)..length
+    } else {
+        let last = to.parse::<u64>().unwrap_or(u64::MAX);
+        from.parse().ok()?..last.saturating_add(1).min(length)
+    };
+    (range.start < range.end).then_some(range)
+}
+
 fn static_file(root: &Path, relative: &str) -> Reply {
     let relative = Path::new(relative);
     let plain = relative
@@ -653,6 +728,8 @@ fn static_file(root: &Path, relative: &str) -> Reply {
         Some("json") => "application/json",
         Some("svg") => "image/svg+xml",
         Some("glb") => "model/gltf-binary",
+        Some("mp4") => "video/mp4",
+        Some("jpg") => "image/jpeg",
         _ => "application/octet-stream",
     };
     Reply {
@@ -666,6 +743,16 @@ fn static_file(root: &Path, relative: &str) -> Reply {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn videos_come_in_pieces() {
+        assert_eq!(byte_range("bytes=0-", 10), Some(0..10));
+        assert_eq!(byte_range("bytes=2-4", 10), Some(2..5));
+        assert_eq!(byte_range("bytes=-3", 10), Some(7..10));
+        for nonsense in ["", "bytes=10-", "bytes=5-2", "bytes=a-b", "lines=1-2"] {
+            assert_eq!(byte_range(nonsense, 10), None);
+        }
+    }
 
     #[test]
     fn distant_scenery_stays_inside_the_maps_folder() {

@@ -177,16 +177,26 @@ export class ReplayStage extends Stage {
     }
   }
 
+  /** Puts the camera where it has to be. */
+  aim(viewpoint, watched, now) {
+    if (this.mode === "eyes") this.eye(viewpoint, this.fovOf(viewpoint), this.round.dead(viewpoint, this.tick) ? [] : this.round.punch(viewpoint, this.tick));
+    else if (this.mode === "behind") this.behind(watched);
+    else this.fly.move(now);
+  }
+
+  /** The middle of what matters, which gets the players' shadows. */
+  centre(watched) {
+    const middle = watched === null ? null : this.ticks.at(watched, this.tick)?.origin;
+    return middle ? place(middle) : this.camera.position;
+  }
+
   draw(now) {
     if (this.still) return;
     const viewpoint = this.viewpoint();
     const watched = this.mode === "free" ? null : this.watching();
-    if (this.mode === "eyes") this.eye(viewpoint, this.fovOf(viewpoint), this.round.dead(viewpoint, this.tick) ? [] : this.round.punch(viewpoint, this.tick));
-    else if (this.mode === "behind") this.behind(watched);
-    else this.fly.move(now);
+    this.aim(viewpoint, watched, now);
     this.camera.updateMatrixWorld();
-    const middle = watched === null ? null : this.ticks.at(watched, this.tick)?.origin;
-    const centre = middle ? place(middle) : this.camera.position;
+    const centre = this.centre(watched);
     this.pose(viewpoint, centre);
     this.drawTags(viewpoint);
     if (this.props) {

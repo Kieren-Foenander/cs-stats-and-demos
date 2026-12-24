@@ -2,6 +2,7 @@
 // exposure, the map's tone curve and its colour grading.
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { clock } from "../clock.js";
 import { Detail } from "./detail.js";
 import { INCH, surfaceMaterial, toLinear } from "./surface.js";
 import { Smokes } from "./smoke.js";
@@ -433,12 +434,12 @@ export class GameScene extends Place {
     this.group.visible = true;
     toGame(camera.position, this.uniforms.uEye.value);
     this.hide(this.uniforms.uEye.value.toArray());
-    this.uniforms.uTime.value = performance.now() / 1000;
+    this.uniforms.uTime.value = clock.now() / 1000;
     // Eyes adjust while walking, not when jumping to another place or player.
     this.finish.settled = this.stood.distanceTo(camera.position) < 1.5;
     this.stood.copy(camera.position);
     this.finish.render([{ scene: this.behind, camera: this.lookBehind(camera) }, { scene, camera }], this.smokes, overlay, this.cards);
-    this.sharpen(camera);
+    this.sharpening = this.sharpen(camera);
   }
 
   dispose() {
@@ -550,7 +551,7 @@ class Exposure {
   /** The exposure for this picture, as a single pixel. */
   update(scene, settled) {
     const { renderer, states, measure, adapt } = this;
-    const now = performance.now() / 1000;
+    const now = clock.now() / 1000;
     measure.material.uniforms.tScene.value = scene;
     renderer.setRenderTarget(this.meter);
     measure.render(renderer);

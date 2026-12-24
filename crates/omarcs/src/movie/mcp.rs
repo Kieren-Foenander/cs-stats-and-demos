@@ -1,0 +1,765 @@
+//! Lets an AI agent look for highlights and make movies of them: the Model
+//! Context Protocol over standard input and output, one message a line.
+
+use std::collections::HashSet;
+use std::io::{self, BufRead, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use super::script::{Look, Music, Script};
+use super::{Order, cut, highlights, keep, library, render, web, write_script};
+use crate::loaded::LoadedMatch;
+use crate::match_facts::{PlayerId, Side};
+use crate::replay::BombMoment;
+use crate::storage::Store;
+
+/// Versions of the protocol in which everything used here is the same.
+const VERSIONS: [&str; 4] = ["2025-06-18", "2025-03-26", "2024-11-05", "2025-11-25"];
+/// Agents give up on a call that takes too long, so waiting is done in turns.
+const LONGEST_WAIT: u64 = 50;
+
+const GUIDE: &str = "\
+omarCS keeps the user's CS2 matches and films movies of them from the Demo files, on this computer. \
+The user is the hero of their matches.
+
+To make a frag movie:
+1. find_highlights lists the best rounds. Take the `match` and `highlight` ids from there.
+2. make_movie writes a complete movie about one or more highlights of a match: a list of shots with \
+several points of view, slow motion and titles. It does not film yet.
+3. look_at_movie shows stills of the shots. Always look, and judge like a film editor: is the person or the \
+kill in the picture, is it varied, does anything block the view?
+4. edit_movie changes what is not good yet. get_round has the ticks of everything that happened.
+5. render_movie films it in the background; movie_status with `wait` tells when it is ready and where the \
+video is. Rendering takes minutes, so look at stills first, and tell the user the path of the video.
+
+Times: a Demo has 64 ticks a second. A shot shows `from` to `to` of a round at `speed` (0.3 is slow motion); \
+`ramps` change the speed inside a shot. Shots of 1.5 to 4 seconds of film work best. Show each kill out of the \
+hero's eyes, and the best ones once more from outside.
+
+Cameras (`camera.kind`):
+- eyes {who}: what someone saw. `who` is \"hero\", a name or a SteamID64; the enemy's eyes work too.
+- follow {who, angle, distance, height, drift, fov}: moves with someone. Angle 0 is in front of them, 90 to \
+their left, 180 behind; metres; drift is how many degrees it goes round them.
+- tripod {who, angle, distance, height, aim, fov}: stands still and turns after them; aim is how many metres above the ground it points.
+- duel {near, far}: past one person onto another.
+- bullet {tick}: rides along with the bullet of the kill at that tick.
+- descend {who, height}: from high above the map down to someone; needs open sky.
+- path {points:[{tick, at:[x,y,z], pitch, yaw, roll, fov}]}: exact, in game units.
+Whatever is left out is chosen by trying what is free at that place on the map, so leave numbers out unless a \
+still showed that they need changing. To let a camera be chosen again, set it with only its kind and who.
+
+enter: cut, whip, flash or fade. caption: {text, small, style: title|punch|corner}. \
+look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed}. \
+music: {track: \"kit/piece\" from list_music or the absolute path of an audio file, start, volume, sync}.";
+
+type Loaded = Arc<LoadedMatch>;
+
+struct Server {
+    /// The match last worked on; reading one takes seconds.
+    loaded: Mutex<Option<(String, Loaded)>>,
+}
+
+/// What a tool answers with.
+enum Answer {
+    Facts(Value),
+    /// A JPEG and words about it.
+    Picture(Vec<u8>, String),
+}
+
+pub fn run() -> Result<u8> {
+    let server = Arc::new(Server {
+        loaded: Mutex::new(None),
+    });
+    let mut working = Vec::new();
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let message = match serde_json::from_str::<Value>(&line) {
+            Ok(message) => message,
+            Err(problem) => {
+                say(&failure(
+                    &Value::Null,
+                    -32700,
+                    &format!("not JSON: {problem}"),
+                ))?;
+                continue;
+            }
+        };
+        // Something without an id is news that wants no answer.
+        let Some(id) = message.get("id").filter(|id| !id.is_null()).cloned() else {
+            continue;
+        };
+        if message["method"] == "tools/call" {
+            // Pictures take a while; other questions get their answers meanwhile.
+            let server = Arc::clone(&server);
+            working.retain(|work: &thread::JoinHandle<()>| !work.is_finished());
+            working.push(thread::spawn(move || {
+                let _ = say(&server.answer(&id, &message));
+            }));
+        } else {
+            say(&server.answer(&id, &message))?;
+        }
+    }
+    for work in working {
+        let _ = work.join();
+    }
+    Ok(0)
+}
+
+fn say(message: &Value) -> Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{message}")?;
+    Ok(out.flush()?)
+}
+
+fn success(id: &Value, result: &Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn failure(id: &Value, code: i32, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+impl Server {
+    fn answer(&self, id: &Value, message: &Value) -> Value {
+        let params = &message["params"];
+        match message["method"].as_str().unwrap_or_default() {
+            "initialize" => {
+                let version = params["protocolVersion"]
+                    .as_str()
+                    .filter(|version| VERSIONS.contains(version))
+                    .unwrap_or(VERSIONS[0]);
+                success(
+                    id,
+                    &json!({
+                        "protocolVersion": version,
+                        "capabilities": { "tools": {} },
+                        "serverInfo": { "name": "omarcs", "title": "omarCS", "version": env!("CARGO_PKG_VERSION") },
+                        "instructions": GUIDE,
+                    }),
+                )
+            }
+            "ping" => success(id, &json!({})),
+            "tools/list" => success(id, &json!({ "tools": tools() })),
+            "tools/call" => {
+                let name = params["name"].as_str().unwrap_or_default();
+                let given = params
+                    .get("arguments")
+                    .cloned()
+                    .filter(|given| !given.is_null())
+                    .unwrap_or_else(|| json!({}));
+                let result = match self.call(name, given) {
+                    Ok(Answer::Facts(facts)) => {
+                        json!({ "content": [{ "type": "text", "text": facts.to_string() }] })
+                    }
+                    Ok(Answer::Picture(picture, words)) => json!({ "content": [
+                        { "type": "image", "data": STANDARD.encode(picture), "mimeType": "image/jpeg" },
+                        { "type": "text", "text": words },
+                    ] }),
+                    // The agent reads these and tries something else.
+                    Err(problem) => {
+                        json!({ "content": [{ "type": "text", "text": format!("{problem:#}") }], "isError": true })
+                    }
+                };
+                success(id, &result)
+            }
+            other => failure(id, -32601, &format!("there is no method {other:?}")),
+        }
+    }
+
+    fn load(&self, id: &str) -> Result<Loaded> {
+        let mut kept = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((known, loaded)) = kept.as_ref()
+            && known == id
+        {
+            return Ok(Arc::clone(loaded));
+        }
+        let loaded = Arc::new(LoadedMatch::open(id)?);
+        *kept = Some((id.to_owned(), Arc::clone(&loaded)));
+        Ok(loaded)
+    }
+
+    fn call(&self, name: &str, given: Value) -> Result<Answer> {
+        Ok(Answer::Facts(match name {
+            "list_matches" => list_matches(&read(given)?)?,
+            "find_highlights" => {
+                let wish: FindHighlights = read(given)?;
+                let found = highlights(
+                    wish.map.as_deref(),
+                    wish.match_id.as_deref(),
+                    wish.min_kills.unwrap_or(3),
+                    wish.limit.unwrap_or(15).min(100),
+                )?;
+                json!({ "highlights": found })
+            }
+            "get_round" => {
+                let wish: GetRound = read(given)?;
+                round(&*self.load(&wish.match_id)?, wish.round)?
+            }
+            "make_movie" => {
+                let wish: MakeMovie = read(given)?;
+                let loaded = self.load(&wish.match_id)?;
+                let made = write_script(
+                    &Order {
+                        match_id: wish.match_id,
+                        highlights: wish.highlights,
+                        title: wish.title,
+                        music: wish.music,
+                        look: wish.look.unwrap_or_default(),
+                    },
+                    &loaded,
+                )?;
+                about(&made)
+            }
+            "get_movie" => {
+                let script = library::open(&read::<Named>(given)?.id)?;
+                about(&render::plan(&script, &*self.load(&script.match_id)?)?)
+            }
+            "edit_movie" => {
+                let edit: EditMovie = read(given)?;
+                let script = edited(&library::open(&edit.id)?, edit)?;
+                let loaded = self.load(&script.match_id)?;
+                about(&keep(script, &loaded)?)
+            }
+            "look_at_movie" => return self.look(&read(given)?),
+            "render_movie" => {
+                let wish: Render = read(given)?;
+                render::start(&wish.id, wish.draft)?;
+                status(&wish.id, 0)?
+            }
+            "movie_status" => {
+                let wish: Wait = read(given)?;
+                status(&wish.id, wish.wait.min(LONGEST_WAIT))?
+            }
+            "list_movies" => web::list()?["movies"].take(),
+            "list_music" => library::music()?,
+            _ => bail!("there is no tool {name:?}"),
+        }))
+    }
+
+    fn look(&self, wish: &LookAt) -> Result<Answer> {
+        let script = library::open(&wish.id)?;
+        let count = script.shots.len();
+        if let Some(shot) = wish.shots.iter().find(|shot| !(1..=count).contains(*shot)) {
+            bail!("there is no shot {shot}; the movie has {count}");
+        }
+        let each = wish.each.unwrap_or(2).clamp(1, 6);
+        let sheet = render::make(
+            &wish.id,
+            render::Job::Stills {
+                shots: wish.shots.clone(),
+                each,
+            },
+            Some(&*self.load(&script.match_id)?),
+        )?;
+        Ok(Answer::Picture(
+            std::fs::read(&sheet)?,
+            "Each picture is marked with the number of its shot and its time in the movie. \
+             The last picture of a shot with a kill is just after the kill."
+                .into(),
+        ))
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned>(given: Value) -> Result<T> {
+    serde_json::from_value(given).context("that is not how this tool is used")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ListMatches {
+    map: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FindHighlights {
+    map: Option<String>,
+    #[serde(rename = "match")]
+    match_id: Option<String>,
+    min_kills: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetRound {
+    #[serde(rename = "match")]
+    match_id: String,
+    round: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MakeMovie {
+    #[serde(rename = "match")]
+    match_id: String,
+    #[serde(default)]
+    highlights: Vec<String>,
+    title: Option<String>,
+    music: Option<Music>,
+    look: Option<Look>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Named {
+    id: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct EditMovie {
+    id: String,
+    /// Fields of the script to replace.
+    set: Map<String, Value>,
+    changes: Vec<Change>,
+}
+
+/// A change to the list of shots. Numbers are those of before any change.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum Change {
+    Change {
+        shot: usize,
+        set: Map<String, Value>,
+    },
+    Add {
+        after: usize,
+        shot: Value,
+    },
+    Remove {
+        shot: usize,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LookAt {
+    id: String,
+    #[serde(default)]
+    shots: Vec<usize>,
+    each: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Render {
+    id: String,
+    #[serde(default)]
+    draft: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wait {
+    id: String,
+    #[serde(default)]
+    wait: u64,
+}
+
+fn list_matches(wish: &ListMatches) -> Result<Value> {
+    let matches = Store::open(None)?.matches(1000)?;
+    let found = matches
+        .iter()
+        .filter(|report| {
+            wish.map.as_deref().is_none_or(|map| {
+                report["map"]
+                    .as_str()
+                    .is_some_and(|name| name.contains(map))
+            })
+        })
+        .take(wish.limit.unwrap_or(20).min(200))
+        .map(|report| {
+            let stats = &report["stats"];
+            let rounds = report["highlights"].as_array().map_or(0, Vec::len);
+            json!({
+                "match": report["id"],
+                "map": report["map"],
+                "playedAt": report["playedAt"],
+                "score": format!("{}:{}", stats["roundsFor"], stats["roundsAgainst"]),
+                "kills": stats["kills"],
+                "deaths": stats["deaths"],
+                "highlights": rounds,
+                "demoOnDisk": report["path"].as_str().is_some_and(|path| std::path::Path::new(path).is_file()),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({ "matches": found }))
+}
+
+/// What happened in a round, in order, for writing shots about it.
+fn round(loaded: &LoadedMatch, number: usize) -> Result<Value> {
+    let facts = &loaded.facts;
+    let fact = number
+        .checked_sub(1)
+        .and_then(|index| facts.rounds.get(index))
+        .with_context(|| format!("the match has rounds 1 to {}", facts.rounds.len()))?;
+    let name = |player: Option<PlayerId>| {
+        facts
+            .players
+            .iter()
+            .find(|fact| Some(fact.steam_id) == player)
+            .map(|fact| fact.name.as_str())
+    };
+    let within = |tick: i32| (fact.start_tick..=fact.official_end_tick).contains(&tick);
+    let mut events = Vec::new();
+    for kill in facts.kills.iter().filter(|kill| within(kill.tick)) {
+        events.push((
+            kill.tick,
+            json!({
+                "tick": kill.tick, "what": "kill", "by": name(kill.attacker), "bySide": kill.attacker_side,
+                "victim": name(kill.victim), "weapon": kill.weapon, "headshot": kill.headshot,
+                "throughSmoke": kill.through_smoke, "throughWall": kill.through_wall, "noScope": kill.no_scope,
+                "byHero": kill.attacker == Some(loaded.player), "ofHero": kill.victim == Some(loaded.player),
+            }),
+        ));
+    }
+    for event in facts
+        .replay
+        .bomb_events
+        .iter()
+        .filter(|event| within(event.tick))
+    {
+        let what = match event.moment {
+            BombMoment::PlantStarted => "starts to plant",
+            BombMoment::Planted => "planted the bomb",
+            BombMoment::DefuseStarted => "starts to defuse",
+            BombMoment::DefuseStopped => "stops defusing",
+            BombMoment::Defused => "defused the bomb",
+            BombMoment::Exploded => "the bomb exploded",
+            BombMoment::PickedUp | BombMoment::Dropped => continue,
+        };
+        events.push((
+            event.tick,
+            json!({ "tick": event.tick, "what": what, "by": name(event.player) }),
+        ));
+    }
+    events.sort_by_key(|(tick, _)| *tick);
+    let start = fact.freeze_end_tick.unwrap_or(fact.start_tick);
+    let side = facts
+        .kills
+        .iter()
+        .filter(|kill| within(kill.tick))
+        .find_map(|kill| {
+            if kill.attacker == Some(loaded.player) {
+                Some(kill.attacker_side)
+            } else if kill.victim == Some(loaded.player) {
+                Some(kill.victim_side)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(Side::Unknown);
+    Ok(json!({
+        "round": number, "map": facts.map, "from": start, "to": fact.official_end_tick, "ticksPerSecond": 64,
+        "hero": name(Some(loaded.player)), "heroSide": side, "winner": fact.winner, "endedBy": fact.reason,
+        "events": events.into_iter().map(|(_, event)| event).collect::<Vec<_>>(),
+    }))
+}
+
+fn about(made: &cut::Cut) -> Value {
+    json!({ "id": made.script.id, "script": made.script, "film": cut::describe(made) })
+}
+
+/// Lays new fields over old ones; null takes one away.
+fn lay_over(old: &mut Value, new: Map<String, Value>) -> Result<()> {
+    let fields = old.as_object_mut().context("that cannot be changed")?;
+    for (name, value) in new {
+        if value.is_null() {
+            fields.remove(&name);
+        } else {
+            fields.insert(name, value);
+        }
+    }
+    Ok(())
+}
+
+fn edited(script: &Script, edit: EditMovie) -> Result<Script> {
+    let mut whole = serde_json::to_value(script)?;
+    if edit.set.contains_key("id") || edit.set.contains_key("matchId") {
+        bail!("the id and the match of a movie stay the same; make another movie instead");
+    }
+    lay_over(&mut whole, edit.set)?;
+    if !edit.changes.is_empty() {
+        let shots = whole["shots"].as_array().context("shots must be a list")?;
+        whole["shots"] = Value::Array(changed(shots, edit.changes)?);
+    }
+    let script: Script = serde_json::from_value(whole).context("the movie would not make sense")?;
+    if script.shots.is_empty() {
+        bail!("a movie needs at least one shot");
+    }
+    Ok(script)
+}
+
+fn changed(shots: &[Value], changes: Vec<Change>) -> Result<Vec<Value>> {
+    let there = |number: usize, least: usize| {
+        if number < least || number > shots.len() {
+            bail!("there is no shot {number}; the movie has {}", shots.len());
+        }
+        Ok(())
+    };
+    let mut old = shots.to_vec();
+    let mut added: Vec<Vec<Value>> = vec![Vec::new(); shots.len() + 1];
+    let mut removed = HashSet::new();
+    for change in changes {
+        match change {
+            Change::Change { shot, set } => {
+                there(shot, 1)?;
+                lay_over(&mut old[shot - 1], set)?;
+            }
+            Change::Add { after, shot } => {
+                there(after, 0)?;
+                added[after].push(shot);
+            }
+            Change::Remove { shot } => {
+                there(shot, 1)?;
+                removed.insert(shot);
+            }
+        }
+    }
+    let mut new = std::mem::take(&mut added[0]);
+    for (index, shot) in old.into_iter().enumerate() {
+        if !removed.contains(&(index + 1)) {
+            new.push(shot);
+        }
+        new.append(&mut added[index + 1]);
+    }
+    Ok(new)
+}
+
+/// How far a movie is, after waiting for it to be finished for a while.
+fn status(id: &str, wait: u64) -> Result<Value> {
+    library::folder(id)?;
+    let until = Instant::now() + Duration::from_secs(wait);
+    loop {
+        let status = library::status(id);
+        if status.state != "making" || Instant::now() >= until {
+            return Ok(json!({ "id": id, "status": status }));
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn tools() -> Value {
+    let id =
+        json!({ "type": "string", "description": "Id of a movie, from make_movie or list_movies" });
+    let match_id = json!({ "type": "string", "description": "Id of a match, from list_matches or find_highlights" });
+    let map =
+        json!({ "type": "string", "description": "Only this map, such as cache or de_mirage" });
+    let look = json!({ "type": "object", "description": "{grade: game|warm|cold|noir, blur: 0-1, bars: 0 or 2.39, crosshair: bool, killFeed: bool}" });
+    let music = json!({
+        "type": "object",
+        "description": "Music that cuts and kills are timed to",
+        "properties": {
+            "track": { "type": "string", "description": "kit/piece from list_music, or the absolute path of an audio file" },
+            "start": { "type": "number", "description": "Seconds into the track where the movie starts; left out, the drop lands on a kill" },
+            "volume": { "type": "number", "description": "1 is normal" },
+            "sync": { "type": "boolean", "description": "Move cuts and kills onto the beat" },
+        },
+        "required": ["track"],
+    });
+    let tool = |name: &str,
+                title: &str,
+                about: &str,
+                reads: bool,
+                properties: Value,
+                required: &[&str]| {
+        json!({
+            "name": name, "title": title, "description": about,
+            "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
+            "annotations": { "readOnlyHint": reads, "destructiveHint": false, "openWorldHint": false },
+        })
+    };
+    json!([
+        tool(
+            "list_matches",
+            "List matches",
+            "The user's CS2 matches, newest first.",
+            true,
+            json!({ "map": map, "limit": { "type": "integer", "description": "20 if left out" } }),
+            &[]
+        ),
+        tool(
+            "find_highlights",
+            "Find highlights",
+            "The user's best rounds over all matches, best first: aces, clutches, multi-kills, wallbangs and so on. Highlights whose Demo is not on disk cannot be filmed.",
+            true,
+            json!({ "map": map, "match": match_id, "minKills": { "type": "integer", "description": "3 if left out" }, "limit": { "type": "integer", "description": "15 if left out" } }),
+            &[]
+        ),
+        tool(
+            "get_round",
+            "Read a round",
+            "Every kill and what happened to the bomb in a round, with ticks, for writing shots about it.",
+            true,
+            json!({ "match": match_id, "round": { "type": "integer", "minimum": 1 } }),
+            &["match", "round"]
+        ),
+        tool(
+            "make_movie",
+            "Write a movie",
+            "Writes a movie about highlights of one match, as a list of shots. Does not film it yet: look_at_movie shows stills, render_movie makes the video.",
+            false,
+            json!({
+                "match": match_id,
+                "highlights": { "type": "array", "items": { "type": "string" }, "description": "Ids of highlights; the best of the match if left out" },
+                "title": { "type": "string", "description": "The user's name if left out" }, "music": music, "look": look,
+            }),
+            &["match"]
+        ),
+        tool(
+            "get_movie",
+            "Read a movie",
+            "The script of a movie, and when each shot and kill happens in the film.",
+            true,
+            json!({ "id": id }),
+            &["id"]
+        ),
+        tool(
+            "edit_movie",
+            "Change a movie",
+            "Changes the script of a movie. Answers with the new one, or says what is wrong with it.",
+            false,
+            json!({
+                "id": id,
+                "set": { "type": "object", "description": "Fields of the whole movie to replace: title, subtitle, size, fps, look, music, or shots for all of them at once. Null takes one away." },
+                "changes": {
+                    "type": "array",
+                    "description": "Changes to single shots. Shots are counted from 1, as they were before any of these changes.",
+                    "items": { "oneOf": [
+                        { "type": "object", "description": "Replaces fields of a shot, such as camera, from, to, speed, caption; null takes one away", "properties": { "change": { "type": "object", "properties": { "shot": { "type": "integer" }, "set": { "type": "object" } }, "required": ["shot", "set"] } }, "required": ["change"] },
+                        { "type": "object", "description": "Puts a new shot after another; 0 is before the first", "properties": { "add": { "type": "object", "properties": { "after": { "type": "integer" }, "shot": { "type": "object", "description": "{round, from, to, camera: {kind, who, …}, speed, ramps: [{from, to, speed}], enter, caption, note}" } }, "required": ["after", "shot"] } }, "required": ["add"] },
+                        { "type": "object", "properties": { "remove": { "type": "object", "properties": { "shot": { "type": "integer" } }, "required": ["shot"] } }, "required": ["remove"] },
+                    ] },
+                },
+            }),
+            &["id"]
+        ),
+        tool(
+            "look_at_movie",
+            "Look at a movie",
+            "Draws stills of the shots and answers with a picture. Takes about a minute for a whole movie, less for a few shots, which also come out larger.",
+            true,
+            json!({ "id": id, "shots": { "type": "array", "items": { "type": "integer" }, "description": "Numbers of shots, counted from 1; all if left out" }, "each": { "type": "integer", "description": "Stills of each shot, 1 to 6; 2 if left out" } }),
+            &["id"]
+        ),
+        tool(
+            "render_movie",
+            "Film a movie",
+            "Starts making the video in the background. A draft has half the size and half the frames and takes a fraction of the time.",
+            false,
+            json!({ "id": id, "draft": { "type": "boolean" } }),
+            &["id"]
+        ),
+        tool(
+            "movie_status",
+            "How far a movie is",
+            "Whether a movie is being filmed, how far it is, and where the finished video is.",
+            true,
+            json!({ "id": id, "wait": { "type": "integer", "description": "Seconds to wait for it to be finished, up to 50" } }),
+            &["id"]
+        ),
+        tool(
+            "list_movies",
+            "List movies",
+            "The movies there are, newest first.",
+            true,
+            json!({}),
+            &[]
+        ),
+        tool(
+            "list_music",
+            "List music",
+            "Music from the game that movies can use, with how long and how fast each piece is.",
+            true,
+            json!({}),
+            &[]
+        ),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server() -> Server {
+        Server {
+            loaded: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn introduces_itself_and_lists_its_tools() {
+        let hello = server().answer(
+            &json!(1),
+            &json!({ "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }),
+        );
+        assert_eq!(hello["result"]["protocolVersion"], "2025-03-26");
+        let list = server().answer(&json!("a"), &json!({ "method": "tools/list" }));
+        assert_eq!(list["id"], "a");
+        assert!(
+            list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|tool| tool["inputSchema"]["type"] == "object")
+        );
+    }
+
+    #[test]
+    fn problems_with_a_tool_go_to_the_agent() {
+        let call = |name: &str, given: Value| {
+            server().answer(
+                &json!(1),
+                &json!({ "method": "tools/call", "params": { "name": name, "arguments": given } }),
+            )
+        };
+        for answer in [
+            call("dance", json!({})),
+            call("get_round", json!({ "round": "seven" })),
+            call("get_movie", json!({ "id": "../../etc" })),
+        ] {
+            assert_eq!(answer["result"]["isError"], true, "{answer}");
+        }
+        let unknown = server().answer(&json!(1), &json!({ "method": "resources/list" }));
+        assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn changes_count_shots_as_they_were() {
+        let shots = [
+            json!({ "n": 1, "a": 1 }),
+            json!({ "n": 2 }),
+            json!({ "n": 3 }),
+        ];
+        let changes = serde_json::from_value(json!([
+            { "remove": { "shot": 1 } },
+            { "add": { "after": 2, "shot": { "n": 9 } } },
+            { "add": { "after": 0, "shot": { "n": 0 } } },
+            { "change": { "shot": 3, "set": { "n": 4, "b": 1 } } },
+        ]))
+        .unwrap();
+        assert_eq!(
+            changed(&shots, changes).unwrap(),
+            [
+                json!({ "n": 0 }),
+                json!({ "n": 2 }),
+                json!({ "n": 9 }),
+                json!({ "n": 4, "b": 1 })
+            ]
+        );
+        let missing = serde_json::from_value(json!([{ "remove": { "shot": 4 } }])).unwrap();
+        assert!(changed(&shots, missing).is_err());
+    }
+}

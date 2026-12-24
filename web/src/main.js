@@ -4,6 +4,7 @@ import { historyPage } from "./pages/history.js";
 import { matchPage } from "./pages/match.js";
 import { replayPage } from "./pages/replay.js";
 import { steamPage } from "./pages/steam.js";
+import { studioPage } from "./pages/studio.js";
 import { h } from "./ui.js";
 
 /**
@@ -17,6 +18,7 @@ const routes = [
   [/^#\/match\/(\w+)$/, matchPage],
   [/^#\/coach(?:\/(\w+))?(?:\?(.*))?$/, coachPage],
   [/^#\/steam$/, steamPage],
+  [/^#\/studio$/, studioPage],
   [/^/, historyPage],
 ];
 
