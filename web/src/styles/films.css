@@ -41,3 +41,14 @@
 .empty h2 { font-size: clamp(2.6rem, 5vw, 4.6rem); line-height: .95; font-weight: 800; font-stretch: 72%; }
 .empty p { font-size: 1.15rem; max-width: 46ch; color: #dbe2e0; }
 @media (max-width: 640px) { .reel > * { flex-basis: 78vw; } }
+
+/* One movie. */
+.first-band { padding-top: calc(var(--nav) + 3rem); }
+.movie-stage { padding-top: var(--nav); background: #000; }
+.movie-screen { display: block; width: 100%; max-height: calc(100vh - var(--nav) - 7rem); aspect-ratio: 16 / 9; background: #000; }
+.movie-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem 2rem; padding-block: 1.75rem 0; }
+.movie-head h1 { font-size: clamp(2rem, 3.4vw, 3.2rem); line-height: 1; }
+.movie-step:empty { display: none; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 0 2rem; padding: 0; list-style: none; counter-reset: shot; }
+.shots li { counter-increment: shot; display: grid; grid-template-columns: 2.4rem 1fr; padding: .8rem 0; border-top: 1px solid var(--line); line-height: 1.35; }
+.shots li::before { content: counter(shot); grid-row: span 2; font-size: 1.4rem; line-height: 1; font-weight: 750; color: var(--soft); }

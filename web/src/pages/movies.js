@@ -1,26 +1,97 @@
-// Movies made of the best moments. The list and the player come later; until
-// then the page shows what there is to make them of.
-import { emptyState, grid, momentCard } from "../films.js";
-import { api, h } from "../ui.js";
+// The movies there are, the moments to make more of, and a page to watch one.
+import { emptyState, grid, momentCard, movieButton, videoCard } from "../films.js";
+import { glyph } from "../glyphs.js";
+import { follow, movieFor, movies, post, stateOf } from "../movies.js";
+import { api, h, mapName, plural, viewOf, when } from "../ui.js";
 
 /** Moments worth a movie: three kills or more, or something rare with a sniper rifle. */
 const WORTH = 55;
+const FRESH = 24 * 3600;
+const CAMERAS = { eyes: "Through their eyes", follow: "Alongside", tripod: "From one spot", duel: "Both in the picture", bullet: "With the bullet", descend: "From above", path: "A free path" };
+const poster = (movie) => (movie.poster ? `/api/movies/${movie.id}/poster.jpg?${movie.made ?? 0}` : null);
+const dated = (seconds) => when(new Date(seconds * 1000).toISOString());
 
 export async function moviesPage() {
   document.title = "Movies · omarCS";
-  const { matches } = await api("matches");
+  const [{ matches }, all] = await Promise.all([api("matches"), movies(true)]);
   const found = matches.flatMap((match) => (match.highlights ?? []).filter(({ score }) => score >= WORTH).map((moment) => ({ match, moment })));
+  const best = found.sort((a, b) => b.moment.score - a.moment.score || b.match.playedAt.localeCompare(a.match.playedAt));
   return h("main", {},
-    emptyState({
-      title: "No movies yet", map: matches[0]?.map ?? "de_dust2", view: 3,
-      text: "Your best moments will become short films here, shot in the game's own maps.",
-    }),
-    found.length > 0 && h("section", { class: "wrap band" },
-      h("div", { class: "section-head" }, h("h2", {}, "Moments worth a movie"), h("p", { class: "note" }, "Newest first. Pick one to watch it in the replay.")),
-      grid(found.slice(0, 24).map(({ match, moment }) => momentCard(match, moment)))));
+    all.length
+      ? h("section", { class: "wrap band first-band" }, h("div", { class: "section-head" }, h("h1", {}, "Your movies"), h("p", { class: "note" }, "Finished videos are in Videos/omarCS as well.")), grid(all.map(card)))
+      : emptyState({ title: "No movies yet", map: matches[0]?.map ?? "de_dust2", view: 3, text: "Pick one of your best moments below and omarCS films it in the game's own maps." }),
+    best.length > 0 && h("section", { class: "wrap band" },
+      h("div", { class: "section-head" }, h("h2", {}, "Moments worth a movie"), h("p", { class: "note" }, "Best first. The picture opens the replay.")),
+      grid(best.slice(0, 24).map(({ match, moment }) => momentCard(match, moment, { movie: movieFor(match, moment) })))));
 }
 
-export async function moviePage() {
-  document.title = "Movie · omarCS";
-  return h("main", {}, emptyState({ title: "This movie does not exist", map: "de_dust2", view: 1, action: h("a", { class: "button strong", href: "#/movies" }, "All movies") }));
+function card(movie) {
+  const { id, title, subtitle, map, status, ready } = movie;
+  const box = videoCard({
+    href: `#/movies/${id}`, title: subtitle || title, thumbnail: poster(movie), map, view: viewOf(movie.matchId, movie.round), seconds: ready ? status.seconds : null,
+    detail: ready ? `Made ${dated(movie.made)}` : plural(movie.shots, "shot"), fresh: ready && Date.now() / 1000 - movie.made < FRESH, tools: ready && status.state !== "making" ? [] : [render(movie, () => box.replaceWith(card(movie)))],
+  });
+  return box;
+}
+
+/** A button that films a movie; `done` is called with it once it is finished. */
+function render(movie, done, label = null) {
+  const button = movieButton();
+  const show = (now) => {
+    Object.assign(movie, now);
+    const { title = "", ...state } = stateOf(now);
+    button.title = title;
+    const busy = state.state === "working" || state.state === "waiting";
+    button.update({ ...state, state: busy ? state.state : state.state === "failed" ? "failed" : "idle", label: busy ? null : label, onclick: busy ? null : start });
+    if (now.status.state === "ready") done(now);
+  };
+  async function start() {
+    try {
+      show(await post(`movies/${movie.id}/render`));
+      follow(movie.id, button, show);
+    } catch (problem) {
+      button.title = problem.message;
+      button.update({ state: "failed", label: "Could not start", onclick: start });
+    }
+  }
+  const { title = "", ...state } = stateOf(movie);
+  const busy = state.state === "working" || state.state === "waiting";
+  button.title = title;
+  button.update({ ...state, state: state.state === "ready" ? "idle" : state.state, label: busy ? null : label, onclick: busy ? null : start });
+  if (busy) queueMicrotask(() => setTimeout(() => follow(movie.id, button, show)));
+  return button;
+}
+
+export async function moviePage(id) {
+  const movie = await api(`movies/${id}`).catch(() => null);
+  if (!movie) {
+    document.title = "Movie · omarCS";
+    return h("main", {}, emptyState({ title: "This movie does not exist", map: "de_dust2", view: 1, action: h("a", { class: "button strong", href: "#/movies" }, "All movies") }));
+  }
+  const page = h("main", { class: "movie" });
+  const fill = () => page.replaceChildren(...content(movie, fill));
+  fill();
+  return page;
+}
+
+function content(movie, again) {
+  const { id, title, subtitle, map, status, ready, script } = movie;
+  document.title = `${subtitle || title} · omarCS`;
+  const making = status.state === "making";
+  const screen = ready
+    ? h("video", { class: "movie-screen", src: `/api/movies/${id}/movie.mp4?${movie.made}`, poster: poster(movie), controls: true, preload: "metadata", playsinline: true })
+    : emptyState({ title: making ? "Being filmed" : "Not filmed yet", map, view: viewOf(movie.matchId, movie.round), text: making ? "Every frame is drawn on its own, so this takes some minutes. It goes on if you leave this page." : status.message || "The shots are chosen. Film it to get the video." });
+  const step = h("p", { class: "soft movie-step", role: "status" }, making ? status.step : "");
+  return [
+    h("div", { class: ready ? "movie-stage" : "" }, screen),
+    h("section", { class: "wrap movie-head" },
+      h("div", {}, h("h1", {}, subtitle || title), h("p", { class: "soft" }, [title, mapName(map), `round ${movie.round}`, ready && `made ${dated(movie.made)}${status.draft ? " as a draft" : ""}`].filter(Boolean).join(", ")), step),
+      h("div", { class: "actions" },
+        render(movie, () => again(), ready ? "Film it again" : "Film it"),
+        ready && h("a", { class: "button", href: `/api/movies/${id}/movie.mp4`, download: `${id}.mp4` }, glyph("down"), "Save"),
+        h("a", { class: "button", href: `#/match/${movie.matchId}/round/${movie.round}/${script.shots[0].from}` }, "Open the replay"))),
+    h("section", { class: "wrap band" },
+      h("div", { class: "section-head" }, h("h2", {}, plural(script.shots.length, "shot")), h("p", { class: "note" }, "To change them, ask an agent that is connected to omarCS.")),
+      h("ol", { class: "shots" }, script.shots.map((shot) => h("li", {}, h("b", {}, shot.note || CAMERAS[shot.camera.kind]), h("span", { class: "soft" }, [CAMERAS[shot.camera.kind], shot.speed !== 1 || shot.ramps?.length ? "slow motion" : null].filter(Boolean).join(", ")))))),
+  ];
 }

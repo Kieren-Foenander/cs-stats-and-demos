@@ -39,10 +39,10 @@ export class Lens {
       depthTest: false, depthWrite: false, toneMapped: false,
       uniforms: {
         tSum: { value: this.sum.texture }, tWords: { value: this.words }, uShadows: { value: new THREE.Vector3(...shadows) }, uHighlights: { value: new THREE.Vector3(...highlights) }, uContrast: { value: contrast }, uColor: { value: color },
-        uGain: { value: 1 }, uKnock: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uSeed: { value: 0 }, uEdge: { value: grade === "game" ? 0.12 : 0.34 }, uWide: { value: width / height }, uBars: { value: bars > width / height ? (1 - width / height / bars) / 2 : 0 },
+        uGain: { value: 1 }, uKnock: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uSeed: { value: 0 }, uEdge: { value: grade === "game" ? 0.12 : 0.34 }, uBlood: { value: Number(grade !== "game") }, uWide: { value: width / height }, uBars: { value: bars > width / height ? (1 - width / height / bars) / 2 : 0 },
       },
       vertexShader: COVER,
-      fragmentShader: `uniform sampler2D tSum, tWords; uniform vec3 uShadows, uHighlights; uniform float uContrast, uColor, uGain, uKnock, uFlash, uFade, uSeed, uEdge, uWide, uBars; varying vec2 vUv;
+      fragmentShader: `uniform sampler2D tSum, tWords; uniform vec3 uShadows, uHighlights; uniform float uContrast, uColor, uGain, uKnock, uFlash, uFade, uSeed, uEdge, uWide, uBars, uBlood; varying vec2 vUv;
         vec3 at(vec2 uv) { return texture2D(tSum, uv).rgb; }
         void main() {
           vec2 off = vUv - 0.5;
@@ -60,6 +60,9 @@ export class Lens {
           vec3 s = clamp(c, 0.0, 1.0);
           vec3 bent = s * s * (3.0 - 2.0 * s);
           c = mix(c, bent, clamp((uContrast - 1.0) * 2.4, 0.0, 1.0));
+          // Slow and close up, clouds of blood would glow red.
+          float blood = smoothstep(0.68, 0.92, 1.0 - max(c.g, c.b) / max(c.r, 0.001)) * smoothstep(0.2, 0.6, c.r) * uBlood;
+          c = mix(c, vec3(0.46, 0.03, 0.025) * c.r, blood * 0.9);
           c *= 1.0 - uEdge * smoothstep(0.18, 1.05, round_);
           c = mix(c, vec3(1.0, 0.97, 0.92), uFlash);
           float grain = fract(sin(dot(gl_FragCoord.xy + uSeed, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;

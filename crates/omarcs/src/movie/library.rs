@@ -124,6 +124,21 @@ pub fn set_status(id: &str, status: &Status) -> Result<()> {
     )
 }
 
+fn since(file: &Path) -> Option<u64> {
+    let when = file.metadata().ok()?.modified().ok()?;
+    Some(when.duration_since(UNIX_EPOCH).ok()?.as_secs())
+}
+
+/// When the script was last changed, in seconds since 1970.
+pub fn changed(id: &str) -> u64 {
+    since(&root().join(id).join("script.json")).unwrap_or_default()
+}
+
+/// When the video was made, if there is one.
+pub fn made(id: &str) -> Option<u64> {
+    since(&root().join(id).join("movie.mp4"))
+}
+
 /// Every movie, newest first.
 pub fn all() -> Vec<(Script, Status, u64)> {
     let mut found = fs::read_dir(root())
@@ -132,15 +147,7 @@ pub fn all() -> Vec<(Script, Status, u64)> {
         .flatten()
         .filter_map(|entry| {
             let id = entry.file_name().into_string().ok()?;
-            let changed = entry
-                .path()
-                .join("script.json")
-                .metadata()
-                .ok()?
-                .modified()
-                .ok()?;
-            let when = changed.duration_since(UNIX_EPOCH).ok()?.as_secs();
-            Some((open(&id).ok()?, status(&id), when))
+            Some((open(&id).ok()?, status(&id), changed(&id)))
         })
         .collect::<Vec<_>>();
     found.sort_by_key(|(.., when)| std::cmp::Reverse(*when));

@@ -143,6 +143,14 @@ pub fn make(id: &str, job: Job, loaded: Option<&LoadedMatch>) -> Result<PathBuf>
             cut.reel.fps = cut.reel.fps.min(30);
         }
         status.seconds = cut.reel.seconds;
+        // One at a time: two would share the graphics card and both take longer.
+        let _turn = match job {
+            Job::Stills { .. } => None,
+            Job::Video { .. } => Some(turn(|| {
+                status.step = "Waiting for another movie".into();
+                report(&status);
+            })?),
+        };
         draw(
             &cut.reel,
             &job,
@@ -169,6 +177,16 @@ pub fn make(id: &str, job: Job, loaded: Option<&LoadedMatch>) -> Result<PathBuf>
     status.step.clear();
     report(&status);
     result
+}
+
+/// Waits until no other movie is being made; the lock goes with the file.
+fn turn(mut wait: impl FnMut()) -> Result<fs::File> {
+    let lock = fs::File::create(library::root().join(".lock"))?;
+    if lock.try_lock().is_err() {
+        wait();
+        lock.lock()?;
+    }
+    Ok(lock)
 }
 
 /// Ends whatever it holds, also when something goes wrong half way.

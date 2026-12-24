@@ -53,12 +53,13 @@ fn card(script: &super::script::Script, status: &library::Status, when: u64) -> 
         "shots": script.shots.len(), "changed": when, "status": status,
         "poster": folder(&script.id).is_ok_and(|folder| folder.join("poster.jpg").is_file()),
         "ready": folder(&script.id).is_ok_and(|folder| folder.join("movie.mp4").is_file()),
+        "made": library::made(&script.id),
     })
 }
 
 pub fn one(id: &str) -> Result<Value> {
     let script = library::open(id)?;
-    let mut about = card(&script, &library::status(id), 0);
+    let mut about = card(&script, &library::status(id), library::changed(id));
     about["script"] = json!(script);
     Ok(about)
 }

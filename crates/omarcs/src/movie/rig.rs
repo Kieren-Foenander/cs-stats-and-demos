@@ -281,7 +281,9 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                         };
                         let front = 1.0 - (turn(0.0, angle).abs() - 40.0).abs() / 180.0;
                         takes.push((
-                            quality.score + 0.3 * front - 0.05 * height,
+                            quality.score + 0.3 * front
+                                - 0.05 * height
+                                - crowded(&walk, &ticks, &views, fov),
                             Take {
                                 seat: None,
                                 views,
@@ -458,6 +460,17 @@ fn pull_in(set: &Set, wanted: &[(Vec3, Vec3)]) -> Vec<Vec3> {
         .zip(wanted)
         .map(|(share, (target, at))| between(*target, *at, share))
         .collect()
+}
+
+/// How much too close someone comes to a camera to fit in the picture.
+fn crowded(walk: &Walk, ticks: &[f32], views: &[View], fov: f32) -> f32 {
+    let room = 0.8 * METRE / (fov / 2.0).to_radians().tan();
+    let nearest = ticks
+        .iter()
+        .zip(views)
+        .map(|(tick, view)| apart(view.at, walk.chest(*tick)))
+        .fold(f32::MAX, f32::min);
+    3.0 * (1.0 - nearest / room).max(0.0)
 }
 
 fn tripod(set: &Set, walk: &Walk, ticks: &[f32], round: &Round) -> Option<Vec<View>> {
