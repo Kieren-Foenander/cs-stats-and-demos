@@ -64,6 +64,10 @@ pub const NOT_KNOWN: u16 = 0xffff
 pub struct Segment {
     /// The tick of the current frame.
     tick: i32 = 0
+    /// Where the reading stopped.
+    pub end: u64 = 0
+    /// Something came up that whoever found the parts would have had to know.
+    pub odd: bool = false
 
     // Entities.
     slots: Vec<Slot> = []

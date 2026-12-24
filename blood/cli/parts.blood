@@ -1,0 +1,25 @@
+namespace omarcs
+
+/// Finds the parts of a Demo with a few looks and by going through all of it,
+/// and says whether that gives the same.
+fn parts_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    try {
+        let map: std.ReadMap = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.os.args()[1]))?
+        defer std.ReadMap.close(move map) ?? ()
+        let d: [u8] = map.view_of()
+        let walked: omarcs.demo.Outline = omarcs.demo.Outline.walked(d)?
+        let started: u64 = std.perf.now_ns()
+        let looked: omarcs.demo.Outline = omarcs.demo.Outline.read(d)?
+        let done: u64 = std.perf.now_ns()
+        let (looks, rounds) = omarcs.demo.looks(d)
+        let same: bool = looked.parts.len() == walked.parts.len()
+        // The last place is where the parts end. Without walking nobody knows it.
+        if same { for i in 0..walked.parts.len() - 1 { if looked.parts[i] != walked.parts[i] { same = false } } }
+        let how: str = if !looked.guessed { "WALKED" } else if same { "same" } else { "DIFFERENT" }
+        std.sys.Stdio.write_out("$how: ${walked.parts.len() - 1} parts, $looks looks in $rounds rounds, ${(done - started) / 1000} us\n")?
+        if same { 0 } else { 1 }
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read the Demo"); 1 }
+        _ => { std.sys.Stdio.eprintln("the Demo is broken"); 1 }
+    }
+}

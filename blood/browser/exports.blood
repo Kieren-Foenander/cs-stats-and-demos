@@ -16,9 +16,8 @@ pub fn read(demo: [u8]) -> u64 {
 
 priv fn read_all(demo: [u8]) -> Option<omarcs.facts.MatchFacts> needs { std.tasks.Tasks } {
     try {
-        let o: omarcs.demo.Outline = omarcs.demo.Outline.read(demo)?
-        let parts: Vec<omarcs.demo.Segment> = o.read_parts(demo)?
-        .Some(omarcs.facts.MatchFacts.join(o.map.clone(), move parts, o.known.schema))
+        let omarcs.demo.Reading { outline, parts } = omarcs.demo.read_demo(demo)?
+        .Some(omarcs.facts.MatchFacts.join(outline.map.clone(), move parts, outline.known.schema))
     } catch { _ => .None }
 }
 

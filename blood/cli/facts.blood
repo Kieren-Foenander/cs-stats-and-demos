@@ -9,14 +9,12 @@ fn facts_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.
         defer std.ReadMap.close(move map) ?? ()
         let d: [u8] = map.view_of()
         let started: u64 = std.perf.now_ns()
-        let o: omarcs.demo.Outline = omarcs.demo.Outline.read(d)?
-        let outlined: u64 = std.perf.now_ns()
-        let parts: Vec<omarcs.demo.Segment> = o.read_parts(d)?
+        let omarcs.demo.Reading { outline, parts } = omarcs.demo.read_demo(d)?
         let read: u64 = std.perf.now_ns()
-        let f: omarcs.facts.MatchFacts = omarcs.facts.MatchFacts.join(o.map.clone(), move parts, o.known.schema)
+        let f: omarcs.facts.MatchFacts = omarcs.facts.MatchFacts.join(outline.map.clone(), move parts, outline.known.schema)
         let done: u64 = std.perf.now_ns()
         std.sys.Stdio.write_out("${f.rounds.len()} rounds, ${f.players.len()} players, ${f.kills.len()} kills, ${f.replay.items.len()} items, ${f.replay.grenades.len()} grenades\n")?
-        std.sys.Stdio.write_out("start ${(outlined - started) / 1000} us, parts ${(read - outlined) / 1000} us, join ${(done - read) / 1000} us\n")?
+        std.sys.Stdio.write_out("parts ${(read - started) / 1000} us, join ${(done - read) / 1000} us\n")?
         if args.len() > 2 {
             let c: omarcs.facts.Columns = omarcs.facts.Columns.of(f)
             std.sys.Fs.write_atomic(args[2], c.out.view_of())?

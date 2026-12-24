@@ -157,20 +157,26 @@ priv fn is_needed(message: u32) -> bool {
 }
 
 /// Reads the part of a Demo that starts at `from` and ends at `to`, where the
-/// next one starts.
-pub fn Segment.read(demo: [u8], k: Known, mut t: Strides, from: u64, to: u64) -> Segment fails { Broken } {
+/// next one starts. `demo` may be a piece of a longer file, whose end is `last`
+/// when counted from the start of the piece.
+pub fn Segment.read(demo: [u8], last: u64, k: Known, mut t: Strides, from: u64, to: u64, first: bool) -> Segment fails { Broken } {
     let s: Segment = Segment {}
     let own: Tables = Tables {}
     let b: Buffers = Buffers {}
     let u: Unpacker = Unpacker {}
-    if from == HEADER_LEN { for t in k.kinds { b.kinds.push(t) } }
+    if first { for t in k.kinds { b.kinds.push(t) } }
     let at: u64 = from
-    while at < to && at + 3 <= demo.len() {
+    while at < to && at + 3 <= last {
         let f: Frame = frame_at(demo, at)?
+        if f.kind() == DEM_STOP {
+            s.odd = to != last
+            break
+        }
+        if f.kind() != DEM_PACKET && is_outlined(f.kind(), first) && (f.kind() != DEM_FULL_PACKET || at != from || first) { s.odd = true }
         at = f.end()
         s.tick = f.tick
         // The Rust parser leaves out a frame that reaches the end of the file.
-        if f.kind() == DEM_STOP || f.end() >= demo.len() { continue }
+        if f.end() >= last { continue }
         if f.kind() == DEM_FULL_PACKET {
             let whole: Range = u.unpack(demo, f)?
             let d: [u8] = u.buffer.view_of()
@@ -188,5 +194,13 @@ pub fn Segment.read(demo: [u8], k: Known, mut t: Strides, from: u64, to: u64) ->
             }
         }
     }
+    s.end = at
     s
+}
+
+/// Whether the parts of a Demo depend on this kind of frame. Those at its start
+/// have been seen.
+priv fn is_outlined(kind: u32, first: bool) -> bool {
+    kind == DEM_FULL_PACKET
+        || !first && (kind == DEM_FILE_HEADER || kind == DEM_SEND_TABLES || kind == DEM_CLASS_INFO || kind == DEM_SIGNON_PACKET)
 }

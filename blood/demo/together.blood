@@ -2,6 +2,32 @@ namespace omarcs.demo
 
 // All parts of a Demo at once, on as many threads as there are.
 
+/// A Demo that has been read.
+pub struct Reading { pub outline: Outline, pub parts: Vec<Segment> }
+
+/// Reads a Demo that is all there.
+pub fn read_demo(demo: [u8]) -> Reading needs { std.tasks.Tasks } fails { Broken } {
+    let o: Outline = Outline.read(demo)?
+    if o.guessed {
+        let guess: Option<Vec<Segment>> = o.try_parts(demo)
+        if move guess is .Some(parts) { return Reading { outline: move o, parts: move parts } }
+        o = Outline.walked(demo)?
+    }
+    let parts: Vec<Segment> = o.read_parts(demo)?
+    Reading { outline: move o, parts: move parts }
+}
+
+/// Reads the parts somebody guessed. Nothing if they are not all there are.
+priv fn Outline.try_parts(o: Outline, demo: [u8]) -> Option<Vec<Segment>> needs { std.tasks.Tasks } {
+    let parts: Vec<Segment> = o.read_parts(demo) catch { _ => { return .None } }
+    if parts.len() != o.parts.len() - 1 { return .None }
+    for i in 0..parts.len() { if !o.fits(i, parts[i]) { return .None } }
+    .Some(move parts)
+}
+
+/// Whether part `i` ends where the next one starts, and nothing came in between.
+pub fn Outline.fits(o: Outline, i: u64, s: Segment) -> bool { !s.odd && (s.end == o.parts[i + 1] || i + 2 == o.parts.len()) }
+
 /// A part that has been read, and which one it is.
 priv struct Read { which: u64, part: Result<Segment, Broken> }
 
@@ -38,5 +64,5 @@ pub fn Outline.read_parts(o: Outline, demo: [u8]) -> Vec<Segment> needs { std.ta
 }
 
 priv fn read_part(demo: [u8], o: Outline, mut t: Strides, i: u64) -> Result<Segment, Broken> {
-    try { .Ok(Segment.read(demo, o.known, mut t, o.parts[i], o.parts[i + 1])?) } catch { e => .Err(e) }
+    try { .Ok(Segment.read(demo, demo.len(), o.known, mut t, o.parts[i], o.parts[i + 1], i == 0)?) } catch { e => .Err(e) }
 }

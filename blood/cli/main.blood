@@ -12,6 +12,7 @@ priv fn run() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Ta
     if args[0] == "probe" { return probe_main() }
     if args[0] == "trace" { return trace_main() }
     if args[0] == "read" { return read_main() }
+    if args[0] == "parts" { return parts_main() }
     if args[0] == "facts" { return facts_main() }
     std.sys.Stdio.eprintln("no such command: ${args[0]}")
     2

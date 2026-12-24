@@ -3,16 +3,20 @@ namespace omarcs.demo
 // What has to be known before a part of a Demo can be read: how entities are
 // written, the string tables, and where the parts are.
 //
-// Only going from frame to frame tells where they are, and each of those steps
-// waits for memory. So the Demo is cut in pieces that are walked side by side.
-// Where the first frame of a piece starts is a guess, which holds if the walk
-// through the piece before ends there. Otherwise the piece is walked again.
+// `hunt.blood` finds the parts with a few looks here and there. That is a guess,
+// which holds if each part ends where the next one starts. Going from frame to
+// frame is sure, but waits for memory at each step, so it is what to do when the
+// guess was wrong. Then the Demo is cut in pieces that are walked side by side.
+// Where the first frame of a piece starts is a guess again, which holds if the
+// walk through the piece before ends there. Otherwise the piece is walked again.
 
 /// Frames start after this and the rest of the header.
-priv const MAGIC: str = "PBDEMS2\0"
+const MAGIC: str = "PBDEMS2\0"
 
 /// No piece is shorter than this.
 priv const SHORTEST_PIECE: u64 = 1 << 20
+/// More than any Demo has: 19 days.
+priv const MOST_TICKS: i32 = 100_000_000
 
 /// What all parts of a Demo have in common.
 pub struct Outline {
@@ -20,6 +24,8 @@ pub struct Outline {
     /// Where the parts start, and behind the last one where it ends.
     pub parts: Vec<u64>
     pub map: Vec<u8>
+    /// Nobody has gone from frame to frame to see whether these are all parts.
+    pub guessed: bool = false
 }
 
 /// The frames of one piece of a Demo.
@@ -48,24 +54,31 @@ fn walk(demo: [u8], from: u64, until: u64) -> Walk fails { Broken } {
     w
 }
 
-/// The first place from `from` on that looks like the start of several frames.
-fn find_frame(demo: [u8], from: u64) -> u64 {
+/// The first place from `from` on that looks like the start of a frame with a
+/// tick between two others.
+fn find_frame(demo: [u8], from: u64, after: i32, before: i32) -> u64 {
     let at: u64 = from
     while at < demo.len() {
-        if starts_frames(demo, at) { return at }
+        if starts_frames(demo, at, after, before) { return at }
         at += 1
     }
     at
 }
 
+/// Frames in a row do not have ticks further apart than this.
+priv const MOST_TICKS_BETWEEN: i32 = 64
+
+/// Whether frames follow each other from here to the end, or at least so many
+/// that it is no accident.
 @overflow(wrap)
-priv fn starts_frames(demo: [u8], from: u64) -> bool {
+priv fn starts_frames(demo: [u8], from: u64, after: i32, before: i32) -> bool {
     let at: u64 = from
-    let tick: i32 = 0
-    for i in 0..8u32 {
-        if at >= demo.len() || demo[at] >= 128 || demo[at] & 63 == 0 || demo[at] & 63 > 18 { return false }
-        let f: Frame = frame_at(demo, at) catch { _ => { return false } }
-        if f.tick < tick || (i > 0 && f.tick - tick > 1000) { return false }
+    let tick: i32 = after
+    for i in 0..32u32 {
+        if at >= demo.len() { return i > 3 }
+        if demo[at] >= 128 || demo[at] & 63 != DEM_PACKET.to_u8() && demo[at] & 63 != DEM_FULL_PACKET.to_u8() { return false }
+        let f: Frame = frame_at(demo, at) catch { _ => { return i > 3 } }
+        if f.tick < tick || f.tick > before || (i > 0 && f.tick - tick > MOST_TICKS_BETWEEN) { return false }
         tick = f.tick
         at = f.end()
     }
@@ -74,7 +87,7 @@ priv fn starts_frames(demo: [u8], from: u64) -> bool {
 
 /// A piece of the walk, starting from a guess for all but the first.
 priv fn walk_piece(demo: [u8], from: u64, until: u64) -> Result<Walk, Broken> {
-    let start: u64 = if from == HEADER_LEN { from } else { find_frame(demo, from) }
+    let start: u64 = if from == HEADER_LEN { from } else { find_frame(demo, from, 0, MOST_TICKS) }
     try { .Ok(walk(demo, start, until)?) } catch { e => .Err(e) }
 }
 
@@ -92,6 +105,18 @@ priv fn full_tables(demo: [u8], at: u64) -> Result<Tables, Broken> {
 /// Reads what is at the start of a Demo, and finds its parts.
 pub fn Outline.read(demo: [u8]) -> Outline needs { std.tasks.Tasks } fails { Broken } {
     if demo.len() < HEADER_LEN || !std.bytes.starts_with(demo, MAGIC) { fail Broken.NotADemo }
+    if find_parts(demo) is .Some(parts) {
+        let special: Vec<u64> = walk(demo, HEADER_LEN, parts[0])?.special
+        for at in parts { special.push(at) }
+        let o: Outline = Outline.gather(demo, special.view_of(), demo.len())?
+        o.guessed = true
+        return o
+    }
+    Outline.walked(demo)?
+}
+
+/// The same without guessing.
+pub fn Outline.walked(demo: [u8]) -> Outline needs { std.tasks.Tasks } fails { Broken } {
     let pieces: u64 = if std.tasks.Tasks.width() == 1 { 1 } else { std.tasks.Tasks.width() * 4 }
     if pieces > demo.len() / SHORTEST_PIECE + 1 { pieces = demo.len() / SHORTEST_PIECE + 1 }
     let piece: u64 = (demo.len() - HEADER_LEN) / pieces + 1
