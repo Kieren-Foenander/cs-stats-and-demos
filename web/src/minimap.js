@@ -129,7 +129,7 @@ export class Minimap {
 
   name(text, x, y, dots) {
     const { context } = this;
-    context.font = `600 ${12 * dots}px Inter, system-ui, sans-serif`;
+    context.font = `650 ${13 * dots}px Archivo, system-ui, sans-serif`;
     context.textAlign = "center";
     context.lineWidth = 3 * dots;
     context.strokeStyle = "#000c";
