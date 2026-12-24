@@ -17,7 +17,7 @@ fn id(id: Option<PlayerId>) -> u64 {
     id.map_or(0, |id| id.0)
 }
 
-pub fn columns(facts: &MatchFacts) -> Columns {
+pub fn columns(facts: &MatchFacts) -> Columns<'static> {
     let mut out = Columns::default();
     out.add_text("match.map", [&facts.map]);
     out.add("match.tick_rows", [facts.tick_rows as u64]);
@@ -110,7 +110,7 @@ pub fn columns(facts: &MatchFacts) -> Columns {
     out
 }
 
-fn ticks(facts: &MatchFacts, out: &mut Columns) {
+fn ticks(facts: &MatchFacts, out: &mut Columns<'_>) {
     let ticks = &facts.ticks;
     let rows = || 0..ticks.len();
     out.add("ticks.tick", rows().map(|i| ticks.tick(i)));
@@ -134,10 +134,10 @@ fn ticks(facts: &MatchFacts, out: &mut Columns) {
 
 /// Tracks of many owners as one: how many changes each has, then all of them.
 fn track<'a, T: 'a>(
-    out: &mut Columns,
+    out: &mut Columns<'_>,
     name: &str,
     tracks: impl Iterator<Item = &'a Track<T>> + Clone,
-    values: impl FnOnce(&mut Columns, &str, Vec<&'a T>),
+    values: impl FnOnce(&mut Columns<'_>, &str, Vec<&'a T>),
 ) {
     out.add(&format!("{name}.changes"), tracks.clone().map(|x| x.0.len() as u32));
     out.add(&format!("{name}.tick"), tracks.clone().flat_map(|x| x.0.iter().map(|y| y.0)));
@@ -148,7 +148,7 @@ fn track<'a, T: 'a>(
     );
 }
 
-fn paint(out: &mut Columns, name: &str, paints: Vec<&Option<Paint>>) {
+fn paint(out: &mut Columns<'_>, name: &str, paints: Vec<&Option<Paint>>) {
     out.add_some(&format!("{name}.kit"), paints.iter().map(|x| x.as_ref().map(|x| x.kit)));
     out.add_some(&format!("{name}.seed"), paints.iter().map(|x| x.as_ref().map(|x| x.seed)));
     out.add_some(&format!("{name}.wear"), paints.iter().map(|x| x.as_ref().map(|x| x.wear)));
@@ -159,7 +159,7 @@ fn item(index: Option<usize>) -> u32 {
     index.map_or(0, |index| index as u32 + 1)
 }
 
-fn replay(replay: &Replay, out: &mut Columns) {
+fn replay(replay: &Replay, out: &mut Columns<'_>) {
     let looks = replay.looks.iter().collect::<Vec<_>>();
     out.add("looks.player", looks.iter().map(|x| x.0.0));
     for side in ["T", "CT"] {
@@ -260,7 +260,7 @@ fn replay(replay: &Replay, out: &mut Columns) {
     out.add("sounds.at", sounds.iter().flat_map(|x| x.at.unwrap_or_default()));
 }
 
-fn items(items: &[Item], out: &mut Columns) {
+fn items(items: &[Item], out: &mut Columns<'_>) {
     out.add("items.definition", items.iter().map(|x| x.definition));
     out.add_text("items.name", items.iter().map(|x| x.name));
     paint(out, "items.paint", items.iter().map(|x| &x.paint).collect());
@@ -303,7 +303,7 @@ fn items(items: &[Item], out: &mut Columns) {
     });
 }
 
-fn grenades(replay: &Replay, out: &mut Columns) {
+fn grenades(replay: &Replay, out: &mut Columns<'_>) {
     let grenades = &replay.grenades;
     out.add("grenades.kind", grenades.iter().map(|x| match x.kind {
         GrenadeKind::Smoke => 0_u8,

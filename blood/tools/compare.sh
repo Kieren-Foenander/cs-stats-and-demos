@@ -20,6 +20,8 @@ one() {
   if RAYON_NUM_THREADS=4 "$compare" dump "$demo" "$facts/rust" > /dev/null 2> "$facts/said"; then
     if BLOOD_THREADS=4 "$program" facts "$demo" "$facts/blood" > /dev/null 2> "$facts/said"; then
       native=$("$compare" check "$facts/rust" "$facts/blood" | tail -1)
+      # Whatever Rust makes of them has to be the same as well.
+      "$compare" load "$facts/blood" > "$facts/said" || native="LOADED BADLY: $(tail -1 "$facts/said")"
     else native="FAILED: $(tail -1 "$facts/said")"; fi
     wasm=$(node --no-warnings "$reader" "$module" "$demo" "$facts/rust" 2>&1 | tail -1) || true
     [[ $native == same:* && $wasm == same* ]] && fine=1

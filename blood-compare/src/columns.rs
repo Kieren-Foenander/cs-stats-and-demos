@@ -6,28 +6,31 @@
 //! of bytes (u64), and the values. All numbers are little-endian. Text is the end
 //! of every string (u32), then all strings behind each other.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail, ensure};
 
 pub const MAGIC: &[u8; 8] = b"OCFACTS1";
 
-pub struct Column {
+pub struct Column<'a> {
     pub kind: u8,
     pub count: usize,
-    pub bytes: Vec<u8>,
+    pub bytes: Cow<'a, [u8]>,
 }
 
 #[derive(Default)]
-pub struct Columns {
+pub struct Columns<'a> {
     pub order: Vec<String>,
-    pub by_name: BTreeMap<String, Column>,
+    pub by_name: BTreeMap<String, Column<'a>>,
 }
 
 /// A number that can stand in a column.
 pub trait Number: Copy {
     const KIND: u8;
     fn write(self, out: &mut Vec<u8>);
+    /// All numbers in these bytes.
+    fn read(bytes: &[u8]) -> Vec<Self>;
 }
 
 macro_rules! number {
@@ -37,12 +40,16 @@ macro_rules! number {
             fn write(self, out: &mut Vec<u8>) {
                 out.extend_from_slice(&self.to_le_bytes());
             }
+            fn read(bytes: &[u8]) -> Vec<Self> {
+                let (all, _) = bytes.as_chunks();
+                all.iter().map(|value| Self::from_le_bytes(*value)).collect()
+            }
         }
     )*};
 }
 number!(u8 => b'b', u16 => b'h', u32 => b'u', i32 => b'i', u64 => b'q', f32 => b'f');
 
-impl Columns {
+impl<'a> Columns<'a> {
     pub fn add<T: Number>(&mut self, name: &str, values: impl IntoIterator<Item = T>) {
         let mut bytes = Vec::new();
         let mut count = 0;
@@ -50,7 +57,7 @@ impl Columns {
             value.write(&mut bytes);
             count += 1;
         }
-        self.insert(name, T::KIND, count, bytes);
+        self.insert(name, T::KIND, count, bytes.into());
     }
 
     /// A column that may lack values: one column says which are there.
@@ -80,10 +87,10 @@ impl Columns {
             count += 1;
         }
         ends.extend_from_slice(&text);
-        self.insert(name, b't', count, ends);
+        self.insert(name, b't', count, ends.into());
     }
 
-    fn insert(&mut self, name: &str, kind: u8, count: usize, bytes: Vec<u8>) {
+    fn insert(&mut self, name: &str, kind: u8, count: usize, bytes: Cow<'a, [u8]>) {
         self.order.push(name.to_owned());
         let before = self
             .by_name
@@ -105,7 +112,7 @@ impl Columns {
         out
     }
 
-    pub fn read(data: &[u8]) -> Result<Self> {
+    pub fn read(data: &'a [u8]) -> Result<Self> {
         let mut rest = data
             .strip_prefix(MAGIC.as_slice())
             .context("not a file of facts")?;
@@ -116,11 +123,13 @@ impl Columns {
             let kind = take(&mut rest, 1)?[0];
             let count = u64::from_le_bytes(take(&mut rest, 8)?.try_into()?) as usize;
             let length = u64::from_le_bytes(take(&mut rest, 8)?.try_into()?) as usize;
-            let bytes = take(&mut rest, length)?.to_vec();
-            if let Some(width) = width(kind) {
-                ensure!(bytes.len() == count * width, "column {name} has a wrong length");
-            }
-            columns.insert(&name, kind, count, bytes);
+            let bytes = take(&mut rest, length)?;
+            let sound = match width(kind) {
+                Some(width) => bytes.len() == count * width,
+                None => bytes.len() >= count * 4,
+            };
+            ensure!(sound, "column {name} has a wrong length");
+            columns.insert(&name, kind, count, bytes.into());
         }
         Ok(columns)
     }
@@ -146,7 +155,7 @@ pub fn width(kind: u8) -> Option<usize> {
     })
 }
 
-impl Column {
+impl Column<'_> {
     /// Every value as bytes. Text that is not UTF-8 becomes what Rust makes of it,
     /// since the Rust parser already did that and Blood keeps the raw bytes.
     pub fn values(&self) -> Vec<Vec<u8>> {

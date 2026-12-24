@@ -139,6 +139,13 @@ impl Cloud {
         Some(Self(filled))
     }
 
+    /// The cloud that was written as this text.
+    #[allow(dead_code)]
+    pub fn from_text(text: &str) -> Option<Self> {
+        let cells = from_base64(text)?;
+        (cells.len() == CELLS / 4).then_some(Self(cells))
+    }
+
     /// Whether the smoke covers a point, given where the grenade went off.
     pub fn covers(&self, center: [f32; 3], point: [f32; 3]) -> bool {
         let at = [0, 1, 2].map(|axis| ((point[axis] - center[axis]) / 20.0 + 16.0).floor() as i32);
@@ -149,8 +156,9 @@ impl Cloud {
     }
 }
 
+const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
 fn base64(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let value = (0..3).fold(0, |value, index| {
@@ -166,6 +174,26 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     text
+}
+
+#[allow(dead_code)]
+fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let mut values = [None; 256];
+    for (value, digit) in (0_u32..).zip(DIGITS) {
+        values[usize::from(*digit)] = Some(value);
+    }
+    let text = text.trim_end_matches('=');
+    let mut bytes = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut value, mut bits) = (0_u32, 0);
+    for digit in text.bytes() {
+        value = value << 6 | values[usize::from(digit)]?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((value >> bits) as u8);
+        }
+    }
+    Some(bytes)
 }
 
 #[cfg(test)]
@@ -194,6 +222,14 @@ mod tests {
     }
 
     const CENTER: [f32; 3] = [100.0, 200.0, 0.0];
+
+    #[test]
+    fn a_cloud_can_be_read_from_its_text() {
+        let cloud = Cloud::new(&frames(|[_, _, z]| z < 16)).unwrap();
+        assert_eq!(Cloud::from_text(&base64(&cloud.0)), Some(cloud));
+        assert_eq!(Cloud::from_text("AAAA"), None);
+        assert_eq!(Cloud::from_text("?"), None);
+    }
 
     #[test]
     fn open_ground_makes_a_dome() {
