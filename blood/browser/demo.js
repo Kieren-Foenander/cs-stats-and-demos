@@ -10,7 +10,7 @@
 // takes the next part nobody has begun, reads it from the file and gives back what
 // it found. The lists in that are joined here. The rows of the players, by far the
 // most there is, are finished then: it only has to be said which lie in rounds.
-import { Program } from "./program.js";
+import { DAMAGED, Program } from "./program.js";
 import { Work } from "./work.js";
 
 const [SEND_TABLES, CLASS_INFO, FILE_HEADER, SIGNON, FULL_PACKET] = [4, 5, 1, 8, 13];
@@ -81,12 +81,13 @@ export class DemoReader {
     const module = response instanceof WebAssembly.Module ? response : await WebAssembly.compileStreaming(response);
     const helpers = Array.from({ length: workers }, () => new Helper());
     const [lead] = await Promise.all([Program.start(module), ...helpers.map((helper) => helper.ask("start", module))]);
-    const reader = new DemoReader(lead, helpers);
+    const reader = new DemoReader(module, lead, helpers);
     if (warm) reader.warm();
     return reader;
   }
 
-  constructor(lead, helpers) {
+  constructor(module, lead, helpers) {
+    this.module = module;
     this.lead = lead;
     this.alone = !helpers.length;
     this.helpers = this.alone ? [new Alone(lead)] : helpers;
@@ -114,9 +115,20 @@ export class DemoReader {
 
   /** Reads a demo, a `File` or `Blob`. One after the other, if there are several. */
   read(file) {
-    const result = (this.line ?? Promise.resolve()).then(() => this.facts(file));
+    const result = (this.line ?? Promise.resolve()).then(() => this.facts(file)).catch(async (problem) => {
+      // A damaged demo can stop the program in the middle of something.
+      await this.renew();
+      throw problem instanceof WebAssembly.RuntimeError ? new Error(DAMAGED, { cause: problem }) : problem;
+    });
     this.line = result.catch(() => {});
     return result;
+  }
+
+  /** Starts all copies of the program again. */
+  async renew() {
+    this.lead = await Program.start(this.module);
+    if (this.alone) this.helpers = [new Alone(this.lead)];
+    else await Promise.all(this.helpers.map((helper) => helper.ask("start", this.module)));
   }
 
   async facts(file) {
@@ -124,7 +136,7 @@ export class DemoReader {
     const [head, tail] = await Promise.all([bytesOf(file, 0, HEAD), bytesOf(file, Math.max(0, file.size - TAIL), file.size)]);
     if (![...MAGIC].every((letter, i) => head[i] === letter.charCodeAt(0))) throw new Error("this is not a CS2 demo");
     const parts = (await this.looked(file, head, tail)) ?? (await this.walked(file));
-    if (!parts) throw new Error("this demo is damaged");
+    if (!parts) throw new Error(DAMAGED);
     const { lead } = this;
     const joined = lead.join(parts.map(({ lists }) => lists));
     const [before, behind] = lead.complete(joined);
@@ -217,10 +229,14 @@ export class DemoReader {
     // The longest first, so that no worker is left with one at the end.
     const waiting = [...parts].sort((a, b) => b.to - b.from - (a.to - a.from));
     const read = [];
+    const giveUp = (problem) => {
+      waiting.length = 0;
+      throw problem;
+    };
     await Promise.all([
       ...this.helpers.map(async (helper) => {
         for (let part; (part = waiting.shift()); ) {
-          const found = await helper.ask("read", file, part);
+          const found = await helper.ask("read", file, part).catch(giveUp);
           if (found) read[part.index] = this.alone ? found : { ...found, lists: lead.take(found.lists) };
           else waiting.length = 0;
         }

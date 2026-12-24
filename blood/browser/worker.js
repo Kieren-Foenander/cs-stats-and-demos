@@ -1,4 +1,5 @@
 // Reads the parts of a demo that `demo.js` hands out, off the page.
+import { DAMAGED } from "./program.js";
 import { Work } from "./work.js";
 
 let work = null;
@@ -28,8 +29,8 @@ addEventListener("message", ({ data: { id, act, given } }) => {
     try {
       const answer = await acts[act](...given);
       postMessage({ id, answer }, buffers(answer));
-    } catch ({ message }) {
-      postMessage({ id, problem: message });
+    } catch (problem) {
+      postMessage({ id, problem: problem instanceof WebAssembly.RuntimeError ? DAMAGED : problem.message });
     }
   });
 });

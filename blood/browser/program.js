@@ -3,7 +3,7 @@
 // so a demo has to be smaller than 4 GB.
 
 const [FIRST, SURE] = [1, 2];
-const DAMAGED = "this demo is damaged";
+export const DAMAGED = "this demo is damaged";
 
 /**
  * Bytes that a value takes in each column of the rows: tick, player, side, health,
