@@ -133,8 +133,9 @@ pub fn cut(set: &Set, script: &Script) -> Result<Cut> {
                     });
                     first
                         .and_then(|first| {
-                            tune.drops
+                            tune.best
                                 .iter()
+                                .chain(&tune.drops)
                                 .map(|drop| drop - first)
                                 .find(|start| *start >= 0.0)
                         })

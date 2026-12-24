@@ -50,7 +50,7 @@ export function resourceId(path) {
 }
 
 /** Valve's older text format. The same list can come in several pieces. */
-function readKeyValues(text) {
+export function readKeyValues(text) {
   const root = {};
   const open = [root];
   let name;

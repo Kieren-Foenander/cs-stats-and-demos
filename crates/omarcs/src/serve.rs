@@ -8,11 +8,11 @@
 //! are POST requests, taken from its own pages only.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -55,6 +55,8 @@ struct Site {
     exports: Mutex<HashMap<String, Export>>,
     /// Exports share the player and gun models, so they run one at a time.
     exporting: Mutex<()>,
+    /// Held while music is taken out of the game, so nothing is taken twice.
+    tuning: Mutex<()>,
     archives: Mutex<HashMap<PathBuf, (SystemTime, Arc<Archive>)>>,
     /// Reads Demos in the background, which a movie in the making can do without.
     insights: LazyLock<Arc<Library>>,
@@ -135,6 +137,7 @@ pub fn listen(listener: &TcpListener, web_root: PathBuf, studio: Option<Arc<Stud
         matches: Mutex::default(),
         exports: Mutex::default(),
         exporting: Mutex::default(),
+        tuning: Mutex::default(),
         archives: Mutex::default(),
         insights: LazyLock::new(Library::open),
         steam: Arc::default(),
@@ -291,6 +294,8 @@ impl Site {
                 self.texture(map, largest, &name.join("/"))
             }
             ["api", "radar", map] => self.radar(map).map(json_reply),
+            ["api", "music"] => self.music(None).map(json_reply),
+            ["api", "music", kit] => self.music(Some(kit)).map(json_reply),
             ["api", "icon", folder, name] => self.icon(folder, name),
             ["api", "art", map, height, view] => self.art(map, height, view),
             ["assets", rest @ ..] => return static_file(&self.asset_root, &rest.join("/")),
@@ -663,6 +668,7 @@ impl Site {
             ("player-ct.glb".to_owned(), "../pak01_dir.vpk".to_owned()),
             ("effects.json".to_owned(), "../pak01_dir.vpk".to_owned()),
             ("defuse.glb".to_owned(), "../pak01_dir.vpk".to_owned()),
+            ("sounds.json".to_owned(), "../pak01_dir.vpk".to_owned()),
             world,
         ]
         .into_iter()
@@ -678,33 +684,60 @@ impl Site {
             .exporting
             .lock()
             .unwrap_or_else(|lock| lock.into_inner());
-        let project = self
-            .web_root
-            .parent()
-            .filter(|folder| folder.join("node_modules").is_dir())
-            .context("the web folder is not set up. Run `bun install` in web/, then reload")?;
-        let output = Command::new("bun")
-            .args(["tools/assets.mjs", map])
-            .current_dir(project)
-            .env(
-                "OMARCS_VRF",
-                autofetch::vrf_root().join("Source2Viewer-CLI"),
-            )
-            .env("OMARCS_ASSETS", &self.asset_root)
-            .stdin(Stdio::null())
-            .output()
-            .context("could not run Bun, which exports the models")?;
+        let output = tool(&self.web_root, &self.asset_root, "assets.mjs", &[map])?;
         if self.asset_root.join(format!("{map}.json")).is_file() && output.status.success() {
             return Ok(());
         }
-        let said = [output.stderr, output.stdout].concat();
-        let said = String::from_utf8_lossy(&said);
-        let reason = said.lines().map(str::trim).find(|line| !line.is_empty());
-        Err(anyhow!(
-            "{}",
-            reason.unwrap_or("the export stopped without saying why")
-        ))
+        Err(complaint(&output))
     }
+
+    /// The music kits CS2 has, or the pieces of one, which are taken out of the
+    /// game the first time someone wants them. They stay on this computer.
+    fn music(&self, kit: Option<&str>) -> Result<Value> {
+        if kit.is_some_and(|kit| !music_kit(kit)) {
+            return Err(anyhow!("there is no such music kit"));
+        }
+        let _turn = self.tuning.lock().unwrap_or_else(|lock| lock.into_inner());
+        music_tool(
+            &self.web_root,
+            &self.asset_root,
+            &kit.into_iter().collect::<Vec<_>>(),
+        )?;
+        let made = kit.map_or("music/music.json".to_owned(), |kit| {
+            format!("music/{kit}/kit.json")
+        });
+        let text = fs::read_to_string(self.asset_root.join(made))?;
+        Ok(serde_json::from_str(&text)?)
+    }
+}
+
+/// Runs one of the website's tools, which read the game's files.
+pub fn tool(web_root: &Path, assets: &Path, name: &str, wanted: &[&str]) -> Result<Output> {
+    let project = web_root
+        .parent()
+        .filter(|folder| folder.join("node_modules").is_dir())
+        .context("the web folder is not set up. Run `bun install` in web/, then reload")?;
+    Command::new("bun")
+        .arg(format!("tools/{name}"))
+        .args(wanted)
+        .current_dir(project)
+        .env(
+            "OMARCS_VRF",
+            autofetch::vrf_root().join("Source2Viewer-CLI"),
+        )
+        .env("OMARCS_ASSETS", assets)
+        .stdin(Stdio::null())
+        .output()
+        .context("could not run Bun, which reads the game's files")
+}
+
+/// Does something with the game's music, which stays on this computer.
+pub fn music_tool(web_root: &Path, assets: &Path, wanted: &[&str]) -> Result<()> {
+    let output = tool(web_root, assets, "music.mjs", wanted)?;
+    if !output.status.success() {
+        return Err(complaint(&output));
+    }
+    Ok(())
 }
 
 /// The best moments of a match as a list shows them: when, how many kills and
@@ -754,6 +787,24 @@ fn highlights(report: &Value, insights: Option<&MatchInsights>) -> Value {
         .flatten()
         .map(light)
         .collect()
+}
+
+/// The first thing a tool said went wrong.
+fn complaint(output: &Output) -> anyhow::Error {
+    let said = [output.stderr.as_slice(), &output.stdout].concat();
+    let said = String::from_utf8_lossy(&said);
+    let reason = said.lines().map(str::trim).find(|line| !line.is_empty());
+    anyhow!(
+        "{}",
+        reason.unwrap_or("the export stopped without saying why")
+    )
+}
+
+pub fn music_kit(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 /// The player's own viewmodel and crosshair, so replays look like their game.
@@ -877,7 +928,6 @@ fn static_file(root: &Path, relative: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     #[test]
     fn videos_come_in_pieces() {
@@ -945,6 +995,14 @@ mod tests {
         assert!(map_name("cs_office"));
         for bad in ["dust2", "de_", "de_../x", "--help", "de_a b", "xx_map"] {
             assert!(!map_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn music_kits_are_plain_names() {
+        assert!(music_kit("valve_cs2_01"));
+        for bad in ["", "../x", "a-b", "--help"] {
+            assert!(!music_kit(bad), "{bad}");
         }
     }
 

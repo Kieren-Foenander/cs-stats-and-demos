@@ -103,7 +103,7 @@ async function readClips(print, guns) {
 }
 
 /** Exports sounds and makes them small if ffmpeg is there; it does not have to be. */
-export async function pack(names, { target, folder, archive, vrf, into = "sounds", bitrate = BITRATE }) {
+async function pack(names, { target, folder, archive, vrf }) {
   await vrf(folder, ["-i", archive, "-o", folder, "-d", "-f", names.map((name) => `sounds/${name}.vsnd_c`).join(","), "--threads", "8", "-q"]);
   const small = await run("ffmpeg", ["-hide_banner", "-encoders"]).then(({ stdout }) => stdout.includes("libopus"), () => false);
   const waiting = [...names], kinds = {}, missing = [];
@@ -115,9 +115,9 @@ export async function pack(names, { target, folder, archive, vrf, into = "sounds
         missing.push(name);
         continue;
       }
-      const kind = small ? "ogg" : made.split(".").pop(), file = join(dirname(target), into, `${name}.${kind}`);
+      const kind = small ? "ogg" : made.split(".").pop(), file = join(dirname(target), "sounds", `${name}.${kind}`);
       await mkdir(dirname(file), { recursive: true });
-      if (small) await squeeze(made, `${file}.part`, bitrate);
+      if (small) await squeeze(made, `${file}.part`);
       else await copyFile(made, `${file}.part`);
       await rename(`${file}.part`, file);
       if (kind !== "ogg") kinds[name] = kind;
@@ -128,7 +128,7 @@ export async function pack(names, { target, folder, archive, vrf, into = "sounds
   return { bytes, kind: small ? "ogg" : kinds };
 }
 
-async function squeeze(from, to, bitrate) {
+async function squeeze(from, to) {
   const channels = await readFile(from).then((bytes) => (bytes.toString("latin1", 0, 4) === "RIFF" ? bytes.readUInt16LE(22) : 2));
-  await run("ffmpeg", ["-v", "error", "-y", "-i", from, "-map", "0:a", "-c:a", "libopus", "-b:a", bitrate[channels] ?? bitrate[2], "-f", "ogg", to]);
+  await run("ffmpeg", ["-v", "error", "-y", "-i", from, "-map", "0:a", "-c:a", "libopus", "-b:a", BITRATE[channels] ?? BITRATE[2], "-f", "ogg", to]);
 }
