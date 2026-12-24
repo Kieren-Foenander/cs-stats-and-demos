@@ -17,6 +17,14 @@ pub fn Track.close<T>(mut t: Track<T>) {
     t.start = t.ticks.len()
 }
 
+/// Puts the owners of another track behind this one's. Both have to be closed.
+fn Track.append<T: std.Copy + std.Clone>(mut t: Track<T>, x: Track<T>) {
+    t.counts.append_copy(x.counts)
+    t.ticks.append_copy(x.ticks)
+    t.values.append_copy(x.values)
+    t.start = t.ticks.len()
+}
+
 fn Track.add<T: std.Copy + std.Clone>(mut t: Track<T>, tick: i32, value: T) {
     t.ticks.push(tick)
     t.values.push(value.clone())
@@ -54,6 +62,14 @@ pub struct ListTrack {
 
 fn ListTrack.close(mut t: ListTrack) {
     t.counts.push((t.ticks.len() - t.start).to_u32())
+    t.start = t.ticks.len()
+}
+
+fn ListTrack.append(mut t: ListTrack, x: ListTrack) {
+    t.counts.append_copy(x.counts)
+    t.ticks.append_copy(x.ticks)
+    t.sizes.append_copy(x.sizes)
+    t.items.append_copy(x.items)
     t.start = t.ticks.len()
 }
 

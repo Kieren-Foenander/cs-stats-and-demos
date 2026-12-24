@@ -59,7 +59,7 @@ pub struct MatchFacts {
     pub sounds: Vec<Heard> = []
 }
 
-pub fn MatchFacts.join(move map: Vec<u8>, move parts: Vec<omarcs.demo.Segment>, schema: omarcs.demo.Schema) -> MatchFacts {
+pub fn MatchFacts.join(move map: Vec<u8>, move parts: Vec<omarcs.demo.Segment>, schema: omarcs.demo.Schema) -> MatchFacts needs { std.tasks.Tasks } {
     let history: History = History.join(move parts)
     let replay: Replay = Replay.build(history, schema)
     let f: MatchFacts = MatchFacts { map: move map, history: move history, replay: move replay }
@@ -281,14 +281,18 @@ priv fn MatchFacts.buy(mut f: MatchFacts) {
     }
 }
 
-priv fn MatchFacts.hear(mut f: MatchFacts) {
-    for p in 0..f.history.parts.len() {
-        for i in 0..f.history.parts[p].sounds.len() {
-            let x: omarcs.demo.Sound = f.history.parts[p].sounds[i]
-            f.sounds.push(Heard {
-                tick: x.tick, name: x.name, player: f.history.player_in(x.entity, x.tick),
-                known: x.known, at: rounded(x.at),
-            })
-        }
+priv fn MatchFacts.hear(mut f: MatchFacts) needs { std.tasks.Tasks } {
+    let numbers: Vec<u64> = []
+    for p in 0..f.history.parts.len() { numbers.push(p) }
+    let heard: Vec<Vec<Heard>> = std.tasks.par_map_dynamic(numbers.view_of(), 1) { p => f.history.heard_in(p) }
+    for h in heard { f.sounds.append_copy(h) }
+}
+
+priv fn History.heard_in(h: History, p: u64) -> Vec<Heard> {
+    let out: Vec<Heard> = Vec.with_capacity(h.parts[p].sounds.len())
+    for i in 0..h.parts[p].sounds.len() {
+        let x: omarcs.demo.Sound = h.parts[p].sounds[i]
+        out.push(Heard { tick: x.tick, name: x.name, player: h.player_in(x.entity, x.tick), known: x.known, at: rounded(x.at) })
     }
+    out
 }

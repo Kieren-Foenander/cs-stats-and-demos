@@ -168,32 +168,118 @@ priv fn thing_of(class: [u8]) -> (u32, u8) {
 }
 
 /// Makes a replay from the lives of all entities.
-pub fn Replay.build(h: History, schema: omarcs.demo.Schema) -> Replay {
-    let r: Replay = Replay {}
-    let s: Scratch = Scratch {}
+///
+/// Every life can be looked at on its own, so runs of them go side by side, each
+/// into a replay of its own, and those are put together in order.
+pub fn Replay.build(h: History, schema: omarcs.demo.Schema) -> Replay needs { std.tasks.Tasks } {
+    let things: Vec<(u32, u8)> = Vec.with_capacity(h.lives.len())
     // By life: the item it is, plus one.
     let item_of: Vec<u32> = Vec.with_capacity(h.lives.len())
+    let items: u32 = 0
     for i in 0..h.lives.len() {
-        let life: Life = h.lives[i]
-        if life.role != omarcs.demo.THING {
-            item_of.push(0)
-            continue
+        let thing: (u32, u8) = (NO_THING, 0)
+        if h.lives[i].role == omarcs.demo.THING {
+            thing = thing_of(schema.names.at(schema.classes[h.lives[i].class.to_u64()].name.to_u64()))
         }
-        let class: u64 = schema.classes[life.class.to_u64()].name.to_u64()
-        let (what, kind) = thing_of(schema.names.at(class))
-        match what {
-            A_FIRE => r.add_fire(h, life, mut s)
-            A_BOMB => r.add_bomb(h, life, mut s)
-            A_GRENADE => r.add_grenade(h, life, kind, mut s)
-            AN_ITEM => r.add_item(h, life, mut s)
-            _ => {}
-        }
-        item_of.push(if what == AN_ITEM { r.items.len().to_u32() } else { 0 })
+        if thing.0 == AN_ITEM { items += 1 }
+        things.push(thing)
+        item_of.push(if thing.0 == AN_ITEM { items } else { 0 })
     }
-    r.add_players(h, item_of, mut s)
+    let owner: Vec<u64> = h.owners()
+    let ids: Vec<u64> = []
+    for id in owner { if id != 0 && !ids.contains(id) { ids.push(id) } }
+    ids.sort_unstable()
+
+    let run: u64 = h.lives.len() / (std.tasks.Tasks.width() * 8) + 1
+    let jobs: Vec<Job> = []
+    let from: u64 = 0
+    while from < h.lives.len() {
+        jobs.push(Job { from, to: if from + run < h.lives.len() { from + run } else { h.lives.len() } })
+        from += run
+    }
+    for id in ids { jobs.push(Job { player: id }) }
+    let done: Vec<Replay> = std.tasks.par_map_dynamic(jobs.view_of(), 1) { job =>
+        let r: Replay = Replay {}
+        let s: Scratch = Scratch {}
+        if job.player != 0 { r.add_player(h, owner, job.player, item_of, mut s) }
+        for i in job.from..job.to {
+            let (what, kind) = things[i]
+            match what {
+                A_FIRE => r.add_fire(h, h.lives[i], mut s)
+                A_BOMB => r.add_bomb(h, h.lives[i], mut s)
+                A_GRENADE => r.add_grenade(h, h.lives[i], kind, mut s)
+                AN_ITEM => r.add_item(h, h.lives[i], mut s)
+                _ => {}
+            }
+        }
+        r
+    }
+    let r: Replay = Replay {}
+    for x in done { r.append(x) }
     r.grenades.sort_by { (a: Grenade, b: Grenade) -> std.Ordering => a.thrown.cmp(b.thrown) }
     r.fires.sort_by { (a: Fire, b: Fire) -> std.Ordering => a.from.cmp(b.from) }
     r
+}
+
+/// Some lives to go through, or a player.
+@derive(Copy)
+priv struct Job { from: u64 = 0, to: u64 = 0, player: u64 = 0 }
+
+/// Puts another replay behind this one.
+priv fn Replay.append(mut r: Replay, x: Replay) {
+    r.looks.append_copy(x.looks)
+    r.players.append(x.players)
+    r.items.append_copy(x.items)
+    r.stickers.append_copy(x.stickers)
+    r.item_tracks.append(x.item_tracks)
+    let path: u32 = r.path.len().to_u32()
+    let bounce: u32 = r.bounces.len().to_u32()
+    let cloud: u32 = (r.clouds.len() / CLOUD).to_u32()
+    for g in x.grenades {
+        let moved: Grenade = g
+        moved.path += path
+        moved.bounce += bounce
+        if moved.cloud != 0 { moved.cloud += cloud }
+        r.grenades.push(moved)
+    }
+    r.path.append_copy(x.path)
+    r.bounces.append_copy(x.bounces)
+    r.clouds.append_copy(x.clouds)
+    let flame: u32 = r.flames.len().to_u32()
+    for f in x.fires {
+        let moved: Fire = f
+        moved.flame += flame
+        r.fires.push(moved)
+    }
+    r.flames.append_copy(x.flames)
+    r.bombs.append_copy(x.bombs)
+}
+
+priv fn PlayerTracks.append(mut p: PlayerTracks, x: PlayerTracks) {
+    p.armor.append(x.armor)
+    p.helmet.append(x.helmet)
+    p.kit.append(x.kit)
+    p.money.append(x.money)
+    p.spent.append(x.spent)
+    p.equipment.append(x.equipment)
+    p.flashes.append(x.flashes)
+    p.scoped.append(x.scoped)
+    p.zoom.append(x.zoom)
+    p.walking.append(x.walking)
+    p.airborne.append(x.airborne)
+    p.place.append(x.place)
+    p.carried.append(x.carried)
+    p.held.append(x.held)
+    p.punch.append(x.punch)
+}
+
+priv fn ItemTracks.append(mut t: ItemTracks, x: ItemTracks) {
+    t.holder.append(x.holder)
+    t.clip.append(x.clip)
+    t.reserve.append(x.reserve)
+    t.reloading.append(x.reloading)
+    t.silenced.append(x.silenced)
+    t.lying.append(x.lying)
 }
 
 /// The last value of the list, or what it is when there is none.
@@ -393,32 +479,32 @@ priv fn Replay.add_bomb(mut r: Replay, h: History, life: Life, mut s: Scratch) {
     })
 }
 
-priv fn Replay.add_players(mut r: Replay, h: History, item_of: Vec<u32>, mut s: Scratch) {
-    // Whose body or controller each life is.
+/// By life: whose body or controller it is, zero for nobody.
+priv fn History.owners(h: History) -> Vec<u64> {
     let owner: Vec<u64> = Vec.with_capacity(h.lives.len())
-    let ids: Vec<u64> = []
+    let wides: Vec<WideStep> = []
     for i in 0..h.lives.len() {
         let id: u64 = 0
         if h.lives[i].role == omarcs.demo.PAWN { id = h.player_of(i) }
         if h.lives[i].role == omarcs.demo.CONTROLLER {
-            h.wide_steps(h.lives[i], omarcs.demo.C_STEAM_ID, mut s.wides)
-            if s.wides.len() > 0 { id = s.wides[s.wides.len() - 1].value }
+            h.wide_steps(h.lives[i], omarcs.demo.C_STEAM_ID, mut wides)
+            if wides.len() > 0 { id = wides[wides.len() - 1].value }
         }
         owner.push(id)
-        if id != 0 && !ids.contains(id) { ids.push(id) }
     }
-    ids.sort_unstable()
-    for id in ids {
-        let look: Look = Look { player: id }
-        for i in 0..h.lives.len() {
-            if owner[i] == id && h.lives[i].role == omarcs.demo.PAWN { r.add_body(h, h.lives[i], item_of, mut look, mut s) }
-        }
-        for i in 0..h.lives.len() {
-            if owner[i] == id && h.lives[i].role == omarcs.demo.CONTROLLER { r.add_controller(h, h.lives[i], mut look, mut s) }
-        }
-        r.looks.push(look)
-        r.players.close()
+    owner
+}
+
+priv fn Replay.add_player(mut r: Replay, h: History, owner: Vec<u64>, id: u64, item_of: Vec<u32>, mut s: Scratch) {
+    let look: Look = Look { player: id }
+    for i in 0..h.lives.len() {
+        if owner[i] == id && h.lives[i].role == omarcs.demo.PAWN { r.add_body(h, h.lives[i], item_of, mut look, mut s) }
     }
+    for i in 0..h.lives.len() {
+        if owner[i] == id && h.lives[i].role == omarcs.demo.CONTROLLER { r.add_controller(h, h.lives[i], mut look, mut s) }
+    }
+    r.looks.push(look)
+    r.players.close()
 }
 
 priv fn PlayerTracks.close(mut p: PlayerTracks) {
