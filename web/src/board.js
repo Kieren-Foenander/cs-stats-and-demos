@@ -12,6 +12,8 @@ export function drawBoard(canvas, shots, selected, fired = shots.length) {
   const context = canvas.getContext("2d");
   context.scale(ratio, ratio);
   if (!shots.length) return [];
+  // The numbers grow with the page, which grows with the screen.
+  const unit = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
   const pose = selected ?? shots.find((shot) => shot.hit?.kill) ?? shots[0];
   const points = shots.map((shot, index) => {
     const view = facing(shot);
@@ -23,7 +25,7 @@ export function drawBoard(canvas, shots, selected, fired = shots.length) {
   const scale = Math.min(width / 2, height / 2) / reach;
   const toScreen = ([x, y]) => [width / 2 + x * scale, height / 2 - (y - 36) * scale];
   const pin = ([x, y]) => {
-    const inset = 14;
+    const inset = 14 * unit;
     const px = Math.min(width - inset, Math.max(inset, x));
     const py = Math.min(height - inset, Math.max(inset, y));
     return { at: [px, py], pinned: px !== x || py !== y };
@@ -32,10 +34,10 @@ export function drawBoard(canvas, shots, selected, fired = shots.length) {
   const view = facing(pose);
   context.lineCap = "round";
   const body = capsules(pose.targetOrigin, pose.targetYaw, pose.targetDuck);
-  for (const [color, grow] of [["#4a525b", 1.2], ["#2f353b", 0]]) {
+  for (const [color, grow] of [["#4d6066", 1.2], ["#2b3c41", 0]]) {
     for (const part of body) {
       const [a, b] = [toScreen(view.project(part.a)), toScreen(view.project(part.b))];
-      context.strokeStyle = grow ? color : part.group === 1 ? "#475059" : color;
+      context.strokeStyle = grow ? color : part.group === 1 ? "#3f5359" : color;
       context.lineWidth = (part.radius * 2 + grow) * scale;
       context.beginPath();
       context.moveTo(...a);
@@ -63,7 +65,7 @@ export function drawBoard(canvas, shots, selected, fired = shots.length) {
       context.lineTo(...at);
       context.stroke();
     }
-    const radius = active ? 11 : 9;
+    const radius = (active ? 12 : 9.5) * unit;
     context.beginPath();
     context.arc(...at, radius, 0, Math.PI * 2);
     context.fillStyle = pinned ? css("--ground") : color;
@@ -72,7 +74,7 @@ export function drawBoard(canvas, shots, selected, fired = shots.length) {
     context.lineWidth = 1.5;
     context.stroke();
     context.fillStyle = pinned ? color : css("--ground");
-    context.font = `700 ${active ? 13 : 11}px ${css("--sans")}`;
+    context.font = `750 ${(active ? 14 : 12) * unit}px ${css("--sans")}`;
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillText(String(number), at[0], at[1] + 0.5);

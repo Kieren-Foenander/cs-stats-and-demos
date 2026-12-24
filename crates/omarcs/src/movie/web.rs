@@ -73,12 +73,7 @@ pub fn act(what: &[&str], query: &str, _body: &[u8]) -> Result<Value> {
                 match_id: field(query, "match").context("which match?")?,
                 highlights: field(query, "highlight").into_iter().collect(),
                 title: field(query, "title"),
-                music: field(query, "music").map(|track| Music {
-                    track,
-                    start: None,
-                    volume: 1.0,
-                    sync: true,
-                }),
+                music: field(query, "music").map(Music::of),
                 look: Look::default(),
             })?;
             render::start(&made.script.id, false)?;

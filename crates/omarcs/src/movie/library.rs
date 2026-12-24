@@ -112,7 +112,7 @@ pub fn status(id: &str) -> Status {
 }
 
 /// Whether a program is still there and still this one.
-fn running(process: u32) -> bool {
+pub fn running(process: u32) -> bool {
     fs::read(format!("/proc/{process}/cmdline"))
         .is_ok_and(|line| line.windows(6).any(|word| word == b"omarcs"))
 }
@@ -164,10 +164,18 @@ pub struct Tune {
     /// Where it opens up, in seconds.
     #[serde(default)]
     pub drops: Vec<f32>,
+    /// The biggest of them.
+    #[serde(default)]
+    pub best: Option<f32>,
 }
 
 fn music_root() -> PathBuf {
     serve::asset_root().join("music")
+}
+
+/// Has the website's tool look for music in the game or in a file.
+fn take(wanted: &[&str]) -> Result<()> {
+    serve::music_tool(&serve::web_root(), &serve::asset_root(), wanted)
 }
 
 /// Finds a track: a piece of one of the game's music kits or a file.
@@ -178,24 +186,27 @@ pub fn tune(track: &str) -> Result<Tune> {
             bail!("there is no file {track}");
         }
         let known = music_root().join("own").join(format!("{}.json", key(own)?));
-        let mut tune = read_tune(&known).unwrap_or(Tune {
-            file: PathBuf::new(),
-            beats: Vec::new(),
-            drops: Vec::new(),
-        });
+        if !known.is_file() {
+            fs::create_dir_all(music_root().join("own"))?;
+            take(&["--own", track, &known.to_string_lossy()])
+                .with_context(|| format!("listening to {track}"))?;
+        }
+        let mut tune = read_tune(&known)?;
         tune.file = own.to_path_buf();
         return Ok(tune);
     }
-    if track.split('/').count() != 2
-        || track
-            .split('/')
-            .any(|part| part.is_empty() || part.starts_with('.'))
-    {
+    let Some((kit, piece)) = track
+        .split_once('/')
+        .filter(|(kit, piece)| serve::music_kit(kit) && serve::music_kit(piece))
+    else {
         bail!("{track:?} is neither a file nor a piece of a music kit");
+    };
+    let base = music_root().join(kit).join(piece);
+    if !base.with_extension("json").is_file() {
+        take(&[kit]).with_context(|| format!("taking {kit} out of the game"))?;
     }
-    let base = music_root().join(track);
     let mut tune = read_tune(&base.with_extension("json"))
-        .with_context(|| format!("{track} has not been taken from the game yet"))?;
+        .with_context(|| format!("{kit} has no {piece} that a movie can use"))?;
     tune.file = ["ogg", "mp3", "wav"]
         .iter()
         .map(|kind| base.with_extension(kind))
@@ -226,8 +237,19 @@ fn key(file: &Path) -> Result<String> {
         .collect())
 }
 
+/// The piece for a movie nobody chose music for.
+pub fn favourite() -> Option<String> {
+    let track = music().ok()?["recommended"][0]["track"]
+        .as_str()?
+        .to_owned();
+    tune(&track).is_ok().then_some(track)
+}
+
 pub fn music() -> Result<Value> {
     let path = music_root().join("music.json");
-    let bytes = fs::read(&path).context("no music has been taken from the game yet")?;
+    if !path.is_file() {
+        take(&[])?;
+    }
+    let bytes = fs::read(&path)?;
     Ok(serde_json::from_slice(&bytes)?)
 }

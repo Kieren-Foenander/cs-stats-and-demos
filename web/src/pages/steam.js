@@ -89,7 +89,7 @@ function signIn({ login, ended }, act) {
   if (login.stage === "approve") return [h("h1", {}, "Now approve it on your phone"), h("p", { class: "lead", role: "status" }, "The Steam app is asking whether this was you."), h("div", { class: "actions" }, cancel)];
   if (login.stage === "finishing") return [h("h1", {}, "Approved"), h("p", { class: "lead", role: "status" }, "Finishing the sign-in…")];
   return h("div", { class: "scan" },
-    login.size > 0 ? code(login) : h("div", { class: "code empty" }),
+    login.size > 0 ? code(login) : h("div", { class: "code blank" }),
     h("div", {},
       h("h1", {}, "Scan this with your phone"),
       h("ol", {},

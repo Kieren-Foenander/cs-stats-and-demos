@@ -88,6 +88,18 @@ pub struct Music {
     pub sync: bool,
 }
 
+impl Music {
+    /// A track as it is, starting wherever it fits best.
+    pub fn of(track: String) -> Self {
+        Self {
+            track,
+            start: None,
+            volume: full(),
+            sync: yes(),
+        }
+    }
+}
+
 fn full() -> f32 {
     1.0
 }

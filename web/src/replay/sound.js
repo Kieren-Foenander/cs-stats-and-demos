@@ -1,18 +1,21 @@
 // The sound of a replay and the button that turns it up, down and off.
-import { LiveSound, SoundBank, earOf } from "./cs2/sound.js";
-import { glyph } from "./glyphs.js";
-import { UNIT } from "./stage.js";
-import { h } from "./ui.js";
+import { LiveSound, SoundBank, earOf } from "../cs2/sound.js";
+import { UNIT } from "../stage.js";
+import { h } from "../ui.js";
+import { tool } from "./bar.js";
 
-const KEPT = "volume", USUAL = 0.7;
+const KEPT = "volume", USUAL = 0.7, ON = "Turn the sound off (M)";
 
 export class ReplaySound {
   constructor() {
     const kept = JSON.parse(localStorage.getItem(KEPT) ?? "{}");
     Object.assign(this, { level: kept.level ?? USUAL, muted: kept.muted ?? false });
     this.live = new LiveSound(new SoundBank(), { volume: this.loudness() });
-    this.button = h("button", { class: "tool", onclick: () => this.toggle() });
+    this.button = tool("loud", ON, () => this.toggle());
     this.slider = h("input", { type: "range", min: 0, max: 1, step: 0.01, "aria-label": "Volume", oninput: () => this.set({ level: Number(this.slider.value), muted: false }) });
+    // The arrow keys are the slider's while someone is on it by keyboard, and the replay's again after a drag.
+    this.slider.addEventListener("keydown", (event) => event.key.startsWith("Arrow") && event.stopPropagation());
+    this.slider.addEventListener("pointerup", () => this.slider.blur());
     this.node = h("div", { class: "volume" }, this.button, this.slider);
     // Browsers keep quiet until someone has clicked or typed something.
     this.wake = () => this.live.open().then(() => this.live.context.state === "running" && this.awake());
@@ -46,10 +49,8 @@ export class ReplaySound {
   }
 
   render() {
-    const quiet = !this.loudness(), label = quiet ? "Turn the sound on" : "Turn the sound off";
-    this.button.replaceChildren(glyph(quiet ? "muted" : "loud"));
-    this.button.setAttribute("aria-label", label);
-    this.button.title = `${label} (M)`;
+    if (this.loudness()) this.button.draw("loud", ON);
+    else this.button.draw("muted", "Turn the sound on (M)");
     this.slider.value = this.muted ? 0 : this.level;
     this.slider.style.setProperty("--level", this.slider.value);
   }

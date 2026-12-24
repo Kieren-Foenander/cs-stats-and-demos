@@ -684,7 +684,7 @@ impl Site {
             .exporting
             .lock()
             .unwrap_or_else(|lock| lock.into_inner());
-        let output = self.tool("assets.mjs", &[map])?;
+        let output = tool(&self.web_root, &self.asset_root, "assets.mjs", &[map])?;
         if self.asset_root.join(format!("{map}.json")).is_file() && output.status.success() {
             return Ok(());
         }
@@ -698,55 +698,46 @@ impl Site {
             return Err(anyhow!("there is no such music kit"));
         }
         let _turn = self.tuning.lock().unwrap_or_else(|lock| lock.into_inner());
-        let output = self.tool("music.mjs", &kit.into_iter().collect::<Vec<_>>())?;
-        if !output.status.success() {
-            return Err(complaint(&output));
-        }
+        music_tool(
+            &self.web_root,
+            &self.asset_root,
+            &kit.into_iter().collect::<Vec<_>>(),
+        )?;
         let made = kit.map_or("music/music.json".to_owned(), |kit| {
             format!("music/{kit}/kit.json")
         });
         let text = fs::read_to_string(self.asset_root.join(made))?;
         Ok(serde_json::from_str(&text)?)
     }
+}
 
-    /// Runs one of the website's tools, which read the game's files.
-    fn tool(&self, name: &str, wanted: &[&str]) -> Result<Output> {
-        let project = self
-            .web_root
-            .parent()
-            .filter(|folder| folder.join("node_modules").is_dir())
-            .context("the web folder is not set up. Run `bun install` in web/, then reload")?;
-        Command::new("bun")
-            .arg(format!("tools/{name}"))
-            .args(wanted)
-            .current_dir(project)
-            .env(
-                "OMARCS_VRF",
-                autofetch::vrf_root().join("Source2Viewer-CLI"),
-            )
-            .env("OMARCS_ASSETS", &self.asset_root)
-            .stdin(Stdio::null())
-            .output()
-            .context("could not run Bun, which reads the game's files")
+/// Runs one of the website's tools, which read the game's files.
+pub fn tool(web_root: &Path, assets: &Path, name: &str, wanted: &[&str]) -> Result<Output> {
+    let project = web_root
+        .parent()
+        .filter(|folder| folder.join("node_modules").is_dir())
+        .context("the web folder is not set up. Run `bun install` in web/, then reload")?;
+    Command::new("bun")
+        .arg(format!("tools/{name}"))
+        .args(wanted)
+        .current_dir(project)
+        .env(
+            "OMARCS_VRF",
+            autofetch::vrf_root().join("Source2Viewer-CLI"),
+        )
+        .env("OMARCS_ASSETS", assets)
+        .stdin(Stdio::null())
+        .output()
+        .context("could not run Bun, which reads the game's files")
+}
+
+/// Does something with the game's music, which stays on this computer.
+pub fn music_tool(web_root: &Path, assets: &Path, wanted: &[&str]) -> Result<()> {
+    let output = tool(web_root, assets, "music.mjs", wanted)?;
+    if !output.status.success() {
+        return Err(complaint(&output));
     }
-}
-
-/// The first thing a tool said went wrong.
-fn complaint(output: &Output) -> anyhow::Error {
-    let said = [output.stderr.as_slice(), &output.stdout].concat();
-    let said = String::from_utf8_lossy(&said);
-    let reason = said.lines().map(str::trim).find(|line| !line.is_empty());
-    anyhow!(
-        "{}",
-        reason.unwrap_or("the export stopped without saying why")
-    )
-}
-
-fn music_kit(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    Ok(())
 }
 
 /// The best moments of a match as a list shows them: when, how many kills and
@@ -796,6 +787,24 @@ fn highlights(report: &Value, insights: Option<&MatchInsights>) -> Value {
         .flatten()
         .map(light)
         .collect()
+}
+
+/// The first thing a tool said went wrong.
+fn complaint(output: &Output) -> anyhow::Error {
+    let said = [output.stderr.as_slice(), &output.stdout].concat();
+    let said = String::from_utf8_lossy(&said);
+    let reason = said.lines().map(str::trim).find(|line| !line.is_empty());
+    anyhow!(
+        "{}",
+        reason.unwrap_or("the export stopped without saying why")
+    )
+}
+
+pub fn music_kit(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 /// The player's own viewmodel and crosshair, so replays look like their game.

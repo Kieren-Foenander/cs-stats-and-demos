@@ -1,11 +1,17 @@
 import { VERDICTS } from "../body.js";
 import { drawBoard } from "../board.js";
 import { crosshair } from "../crosshair.js";
-import { api, h, mapName, prepare } from "../ui.js";
+import { glyph } from "../glyphs.js";
+import { icon, iconNamed } from "../items.js";
+import { tool } from "../replay/bar.js";
+import { api, curtain, h, mapName, metres, prepare } from "../ui.js";
 import { loadLooks } from "../round.js";
 import { Ticks } from "../stage.js";
 import { Viewer } from "../viewer.js";
-import { explain, headline, outcome, played, summary, verdictKey } from "../words.js";
+import { bullets, explain, headline, landed, outcome, played, verdictKey, weapon } from "../words.js";
+
+const CAMERAS = [["mine", "Your view (1)", "eyes"], ["theirs", "Their view (2)", "behind"], ["free", "Look around (3)", "free"]];
+const SPEEDS = [[0.1, "0.1×"], [0.25, "¼"], [0.5, "½"], [1, "1×"]];
 
 export async function duelPage(id, index) {
   const [match, data] = await Promise.all([api(`matches/${id}`), api(`matches/${id}/duels`)]);
@@ -34,75 +40,85 @@ export async function duelPage(id, index) {
 
   const caption = h("div", { class: "caption", hidden: true, "aria-live": "polite" });
   const cross = h("div", { class: "cross", hidden: true });
-  const cams = h("div", { class: "segments", role: "group", "aria-label": "Camera" });
-  const cover = h("div", { class: "cover" }, h("p", {}, `Loading ${mapName(data.map)}…`));
-  const stage = h("div", { class: "stage" }, cross, caption, cover);
+  const cover = curtain(data.map);
+  const stage = h("div", { class: "stage" }, cross);
   const board = h("canvas", { class: "board", role: "img", "aria-label": "Where the bullets went", onclick: pickShot });
-  const boardTabs = h("div", { class: "segments wide", role: "group", "aria-label": "Whose bullets" });
+  const whose = h("div", { class: "whose", role: "group", "aria-label": "Whose bullets" }, [true, false].map(half));
   const boardNote = h("p", { class: "note" });
   const keyBox = h("div", {});
   const rows = h("ol", { class: "shots" });
-  const play = h("button", { class: "primary", onclick: togglePlay }, "Play");
-  const speeds = h("div", { class: "segments", role: "group", "aria-label": "Speed" });
+  const play = tool("play", "Play (Space)", togglePlay, { class: "tool play" });
+  const speeds = h("div", { class: "segments", role: "group", "aria-label": "Speed" }, SPEEDS.map(([speed, text]) => h("button", { "data-value": speed, "aria-label": `Speed ${text}`, onclick: () => { state.speed = speed; render(); } }, text)));
+  const cams = h("div", { class: "segments", role: "group", "aria-label": "Camera" }, CAMERAS.map(([mode, label, drawing]) => tool(drawing, label, () => setCamera(mode), { "data-value": mode })));
   const head = h("b", {});
   const at = (tick) => `${((tick - from) / (to - from)) * 100}%`;
   const lane = (mine) => h("div", { class: "lane" }, sides[mine].map((shot) =>
     h("button", {
-      tabindex: "-1", title: `${mine ? "Your" : "Their"} bullet ${shot.number}: ${outcome(shot)}`,
+      class: shot.hit?.kill ? "kill" : shot.hit ? "hit" : "", tabindex: "-1", title: `${mine ? "Your" : "Their"} bullet ${shot.number}: ${outcome(shot)}`,
       style: { left: at(shot.tick), background: VERDICTS[shot.verdict].color },
       onpointerdown: (event) => { event.stopPropagation(); select(shot); },
     })));
-  const track = h("div", { class: "track", role: "slider", tabindex: "0", "aria-label": "Time", "aria-valuemin": "0", "aria-valuemax": String(to - from), onpointerdown: startScrub }, lane(true), lane(false), head);
+  const track = h("div", { class: "track lanes", role: "slider", tabindex: "0", "aria-label": "Time", "aria-valuemin": "0", "aria-valuemax": String(to - from), onpointerdown: startScrub }, lane(true), lane(false), head);
 
   const all = data.duels.filter(played);
   const position = all.indexOf(duel);
-  const neighbour = (offset, label) => {
+  const neighbour = (offset, label, drawing) => {
     const other = position < 0 ? null : all[position + offset];
-    return h("a", { class: "button", href: other && `#/match/${id}/duel/${other.id}`, "aria-disabled": other ? null : "true" }, label);
+    return h("a", { class: "button", href: other && `#/match/${id}/duel/${other.id}`, "aria-disabled": other ? null : "true" }, offset < 0 && glyph(drawing), label, offset > 0 && glyph(drawing));
   };
 
-  const page = h("div", { class: "viewer" },
-    h("header", { class: "head" },
-      h("nav", { class: "crumbs" },
-        h("a", { href: "#/" }, "Matches"),
-        h("a", { href: `#/match/${id}` }, `${mapName(data.map)} ${match.stats.roundsFor}:${match.stats.roundsAgainst}`),
-        h("span", {}, `Round ${duel.round}`)),
-      h("h1", {}, headline(duel, enemy)),
-      h("div", { class: "pair" }, neighbour(-1, "Previous duel"), neighbour(1, "Next duel"))),
+  const page = h("main", { class: "viewer duel-page" },
     stage,
-    h("aside", { class: "side" },
-      h("p", { class: "summary" }, summary(duel)),
-      boardTabs, boardNote, board, keyBox, rows),
+    h("div", { class: "duel-head" },
+      h("h1", { class: { won: "won", lost: "lost" }[duel.outcome] ?? "" }, headline(duel, enemy)),
+      h("p", {}, icon(iconNamed(duel.weapon), weapon(duel.weapon)), " against ", icon(iconNamed(duel.enemyWeapon), weapon(duel.enemyWeapon)), `, ${metres(duel.distance)} apart`)),
+    h("div", { class: "pair" }, neighbour(-1, "Previous duel", "back"), neighbour(1, "Next duel", "next")),
+    caption,
+    h("aside", { class: "side" }, whose, board, boardNote, keyBox, rows),
     h("div", { class: "bar" },
-      h("div", { class: "row" }, play,
-        h("button", { onclick: () => step(-1) }, "Previous bullet"),
-        h("button", { onclick: () => step(1) }, "Next bullet"),
-        h("span", { class: "gap" }),
-        h("span", { class: "soft hide" }, "Speed"), speeds,
-        h("span", { class: "soft hide" }, "Camera"), cams),
-      h("div", { class: "row" }, h("div", { class: "names" }, h("span", {}, "Your shots"), h("span", {}, "Their shots")), track)));
+      h("div", { class: "lanes-row" }, h("div", { class: "names" }, h("span", {}, "You"), h("span", {}, "Them")), track),
+      h("div", { class: "tools" },
+        h("div", {}, play, h("span", { class: "tool-gap" }), tool("previousKill", "Previous bullet (Left)", () => step(-1)), h("span", { class: "tools-word" }, "Bullet"), tool("nextKill", "Next bullet (Right)", () => step(1))),
+        h("div", {}, speeds, cams))),
+    cover,
+    h("a", { class: "back", href: `#/match/${id}`, title: "Back to the match (Esc)" }, glyph("back"), h("b", {}, mapName(data.map)), h("span", {}, `Round ${duel.round}`)));
+
+  /** One player's bullets in a button; pressing it puts them on the board. */
+  function half(mine) {
+    const count = mine ? duel.mine : duel.theirs;
+    return h("button", { "data-mine": String(mine), onclick: () => show(mine) },
+      h("span", { class: "whose-name" }, mine ? "You" : enemy),
+      h("span", { class: "whose-hits" }, h("b", {}, count.shots ? String(count.hits) : "0"), ` of ${count.shots} hit`),
+      bullets(sides[mine]),
+      h("span", { class: "soft" }, count.shots ? `${count.damage} damage` : "Didn't shoot"));
+  }
 
   const visible = () => sides[state.board];
   const firedBy = () => (state.focus || !state.playing ? visible().length : visible().filter((shot) => shot.tick <= state.tick).length);
-  const segment = (options, current, choose) => options.map(([value, label]) =>
-    h("button", { "aria-pressed": String(value === current), onclick: () => choose(value) }, label));
+  const press = (group, value) => [...group.children].forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.value === String(value))));
+
+  function show(mine) {
+    Object.assign(state, { board: mine, focus: null });
+    viewer?.show(state.tick);
+    render();
+  }
 
   function render() {
-    cams.replaceChildren(...segment([["mine", "Your view"], ["theirs", "Their view"], ["free", "Free"]], state.mode, setCamera));
-    speeds.replaceChildren(...segment([[0.1, "0.1×"], [0.25, "¼×"], [0.5, "½×"], [1, "1×"]], state.speed, (speed) => { state.speed = speed; render(); }));
-    boardTabs.replaceChildren(...segment([[true, `Your bullets (${sides.true.length})`], [false, `Their bullets (${sides.false.length})`]], state.board, (mine) => {
-      Object.assign(state, { board: mine, focus: null });
-      viewer?.show(state.tick);
-      render();
-    }));
-    const whose = state.board ? "you" : "they";
-    boardNote.textContent = visible().length ? `Where each one passed ${state.board ? enemy : "you"}, seen from the gun. Click a number to zoom in.` : `No bullets from ${whose === "you" ? "you" : "them"} in this duel.`;
+    press(cams, state.mode);
+    press(speeds, state.speed);
+    for (const button of whose.children) button.setAttribute("aria-pressed", String(button.dataset.mine === String(state.board)));
+    boardNote.textContent = visible().length ? `Where each one passed ${state.board ? enemy : "you"}, seen from the gun. Click a number to zoom in.` : `No bullets from ${state.board ? "you" : "them"} in this duel.`;
     keyBox.replaceChildren(verdictKey(visible()));
-    rows.replaceChildren(...visible().map((shot) =>
-      h("li", {}, h("button", { "aria-pressed": String(shot === state.focus), onclick: () => select(shot) },
-        h("i", { style: { background: VERDICTS[shot.verdict].color } }, String(shot.number)), outcome(shot)))));
+    rows.replaceChildren(...visible().map((shot) => {
+      const { label, detail, damage } = landed(shot);
+      return h("li", {}, h("button", { "aria-pressed": String(shot === state.focus), onclick: () => select(shot) },
+        h("i", { style: { background: VERDICTS[shot.verdict].color } }, String(shot.number)),
+        h("span", {}, h("b", {}, label), " ", h("span", { class: "soft" }, detail)),
+        h("span", { class: "shot-damage" }, shot.hit?.kill && icon("kill", "Kill", "ui"), damage && h("b", {}, damage))));
+    }));
     board.hidden = !visible().length;
-    play.textContent = state.playing ? "Pause" : state.ended ? "Watch again" : state.focus ? "Resume replay" : "Play";
+    if (state.playing) play.draw("pause", "Pause (Space)");
+    else play.draw(state.ended ? "again" : "play", state.ended ? "Watch again (Space)" : "Play (Space)");
     follow();
   }
 
@@ -226,10 +242,9 @@ export async function duelPage(id, index) {
     }
     const aim = new ResizeObserver(() => cross.replaceChildren(crosshair(own, stage.clientHeight)));
     aim.observe(stage);
-    cover.replaceChildren(h("p", {}, `Loading ${mapName(data.map)}…`));
     viewer = new Viewer(stage, {
       map: data.map, ticks, me: seat(data.player), enemy: seat(duel.enemy), shots, weapons: data.weapons, enemyName: enemy, viewmodel, ...looks,
-      progress: (share) => cover.replaceChildren(h("p", {}, `Loading ${mapName(data.map)}… ${Math.round(share * 100)}%`)),
+      progress: (share) => cover.say(mapName(data.map), headline(duel, enemy), share),
     });
     window.omarcs = { viewer, state, select, seek, shots };
     viewer.show(state.tick, state.focus);
@@ -263,8 +278,8 @@ export async function duelPage(id, index) {
     render();
     start().catch((problem) => {
       if (gone) return;
-      stage.append(cover);
-      cover.replaceChildren(h("p", {}, "The 3D view could not start."), h("p", { class: "soft" }, problem.message));
+      page.append(cover);
+      cover.say("The 3D view could not start", problem.message);
     });
     return () => {
       gone = true;

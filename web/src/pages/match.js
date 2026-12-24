@@ -1,5 +1,5 @@
 import { closeEvidence, leaveEvidence, replayLink, returnEvidence, section } from "../coach/parts.js";
-import { momentCard, momentLink, momentName, reel } from "../films.js";
+import { momentCard, momentLink, momentName, strip } from "../films.js";
 import { movieFor } from "../movies.js";
 import { arrangeMatch } from "../insights.js";
 import { duelList } from "../match/duels.js";
@@ -49,7 +49,7 @@ export async function matchPage(id) {
     about.replaceChildren(...[
       section("Round by round", null, roundStory(match)),
       section("Scoreboard", "Pick a number to see the rounds behind it.", scoreboard(match)),
-      best.length > 0 && section("Your best moments", null, reel(best.map((moment) => momentCard(report, moment, { movie: movieFor(report, moment) })), "Your best moments")),
+      best.length > 0 && section("Your best moments", null, strip(best.map((moment) => momentCard(report, moment, { movie: movieFor(report, moment) })), "Your best moments")),
       section("Rounds you decided", "How far your own kills and deaths moved your team's chance to win.", moments(match)),
       section("Why you died", null, deathList(match)),
     ].filter(Boolean));

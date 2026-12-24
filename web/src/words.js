@@ -23,14 +23,16 @@ export const bullets = (shots) => h("span", { class: "bullets", role: "img", "ar
 /** CS2 units are inches. */
 export const inches = (units) => (units * 2.54 >= 100 ? `${((units * 2.54) / 100).toFixed(1)} m` : `${(units * 2.54).toFixed(0)} cm`);
 
-export function summary(duel) {
-  const told = (who, whom, side) => (side.shots ? `${who} hit ${side.hits} of ${side.shots} bullets for ${side.damage} damage.` : `${who} didn't shoot at ${whom}.`);
-  return `${matchup(duel)}, ${metres(duel.distance)} apart. ${told("You", "them", duel.mine)} ${told("They", "you", duel.theirs)}`;
-}
-
 export function outcome(shot) {
   if (shot.hit) return `${VERDICTS[shot.verdict].label}, ${GROUPS[shot.hit.group] ?? "body"}, ${shot.hit.damage} damage${shot.hit.kill ? ", kill" : ""}`;
   return { spreadMiss: "Unlucky miss, spread", aimMiss: `Missed by ${inches(shot.miss)}`, blocked: "Blocked by something" }[shot.verdict];
+}
+
+/** The same in pieces, for a list: what became of it, where, and how much it did. */
+export function landed(shot) {
+  const { label } = VERDICTS[shot.verdict];
+  if (shot.hit) return { label, detail: GROUPS[shot.hit.group] ?? "body", damage: String(shot.hit.damage) };
+  return { label, detail: { spreadMiss: "spread pulled it off", aimMiss: `by ${inches(shot.miss)}`, blocked: "something was in the way" }[shot.verdict], damage: "" };
 }
 
 /** One sentence on why a bullet did what it did. */

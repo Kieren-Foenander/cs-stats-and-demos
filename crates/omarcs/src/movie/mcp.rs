@@ -562,7 +562,7 @@ fn tools() -> Value {
         "type": "object",
         "description": "Music that cuts and kills are timed to",
         "properties": {
-            "track": { "type": "string", "description": "kit/piece from list_music, or the absolute path of an audio file" },
+            "track": { "type": "string", "description": "kit/piece from list_music, the absolute path of an audio file, or none for no music; left out, a piece from the game is chosen" },
             "start": { "type": "number", "description": "Seconds into the track where the movie starts; left out, the drop lands on a kill" },
             "volume": { "type": "number", "description": "1 is normal" },
             "sync": { "type": "boolean", "description": "Move cuts and kills onto the beat" },
