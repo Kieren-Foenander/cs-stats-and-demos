@@ -1,0 +1,187 @@
+namespace omarcs.demo
+
+// What to do with a value. The low byte is the field's number in the replay
+// log, its place in `WANTED` plus one. The high byte is the slot the value has
+// in the state that player rows and events are made from. Zero means neither.
+
+pub const S_TEAM: u8 = 1
+pub const S_HEALTH: u8 = 2
+pub const S_CELL_X: u8 = 3
+pub const S_CELL_Y: u8 = 4
+pub const S_CELL_Z: u8 = 5
+pub const S_VEC_X: u8 = 6
+pub const S_VEC_Y: u8 = 7
+pub const S_VEC_Z: u8 = 8
+pub const S_EYES: u8 = 9
+pub const S_DUCK: u8 = 10
+pub const S_SHOTS: u8 = 11
+pub const S_ACTIVE: u8 = 12
+pub const S_SPOTTED: u8 = 13
+pub const S_BUY_ITEM: u8 = 14
+pub const S_BUY_COST: u8 = 15
+pub const S_BUY_HANDLE: u8 = 16
+pub const S_BOUGHT: u8 = 17
+pub const S_NAME: u8 = 18
+pub const S_STEAM_ID: u8 = 19
+pub const S_PAWN_HANDLE: u8 = 20
+pub const S_ROUND_STARTS: u8 = 21
+pub const S_ROUND_ENDS: u8 = 22
+pub const S_WIN_REASON: u8 = 23
+pub const S_ROUNDS_PLAYED: u8 = 24
+pub const S_ITEM: u8 = 25
+pub const S_OWNER: u8 = 26
+
+pub const REPLAY_FIELDS: u64 = 123
+
+/// Values a replay needs, numbered from one in this order.
+pub const REPLAYED: [Need; 123] = [
+    Need { role: PAWN, name: "m_ArmorValue" },
+    Need { role: PAWN, name: "m_iHealth", slot: S_HEALTH },
+    Need { role: PAWN, name: "m_hController" },
+    Need { role: PAWN, name: "m_bIsScoped" },
+    Need { role: PAWN, name: "m_bIsDefusing" },
+    Need { role: PAWN, name: "m_bIsWalking" },
+    Need { role: PAWN, name: "m_bLeftHanded" },
+    Need { role: PAWN, name: "m_bIsBuyMenuOpen" },
+    Need { role: PAWN, name: "m_flFlashDuration" },
+    Need { role: PAWN, name: "m_flFlashMaxAlpha" },
+    Need { role: PAWN, name: "m_flDeathTime" },
+    Need { role: PAWN, name: "m_flViewmodelFOV" },
+    Need { role: PAWN, name: "m_flViewmodelOffsetX" },
+    Need { role: PAWN, name: "m_flViewmodelOffsetY" },
+    Need { role: PAWN, name: "m_flViewmodelOffsetZ" },
+    Need { role: PAWN, name: "m_hGroundEntity" },
+    Need { role: PAWN, name: "m_iItemDefinitionIndex" },
+    Need { role: PAWN, name: "m_iTeamNum", slot: S_TEAM },
+    Need { role: PAWN, name: "m_szLastPlaceName" },
+    Need { role: PAWN, name: "m_unCurrentEquipmentValue" },
+    Need { role: PAWN, name: "m_unFreezetimeEndEquipmentValue" },
+    Need { role: PAWN, name: "m_unRoundStartEquipmentValue" },
+    Need { role: PAWN, name: "m_vecPlayerPatchEconIndices" },
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_hModel" },
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_MeshGroupMask" },
+    Need { role: PAWN, inside: "CCSPlayer_AimPunchServices", name: "m_predictableBaseAngle" },
+    Need { role: PAWN, inside: "CCSPlayer_AimPunchServices", name: "m_predictableBaseAngleVel" },
+    Need { role: PAWN, inside: "CCSPlayer_AimPunchServices", name: "m_predictableBaseTick" },
+    Need { role: PAWN, inside: "CCSPlayer_AimPunchServices", name: "m_unpredictableBaseAngle" },
+    Need { role: PAWN, inside: "CCSPlayer_AimPunchServices", name: "m_unpredictableBaseTick" },
+    Need { role: PAWN, inside: "CCSPlayer_CameraServices", name: "m_vecCsViewPunchAngle" },
+    Need { role: PAWN, inside: "CCSPlayer_CameraServices", name: "m_nCsViewPunchAngleTick" },
+    Need { role: PAWN, inside: "CCSPlayer_CameraServices", name: "m_iFOV" },
+    Need { role: PAWN, inside: "CCSPlayer_CameraServices", name: "m_iFOVStart" },
+    Need { role: PAWN, inside: "CCSPlayer_CameraServices", name: "m_flFOVTime" },
+    Need { role: PAWN, inside: "CCSPlayer_CameraServices", name: "m_flFOVRate" },
+    Need { role: PAWN, inside: "CCSPlayer_ItemServices", name: "m_bHasDefuser" },
+    Need { role: PAWN, inside: "CCSPlayer_ItemServices", name: "m_bHasHelmet" },
+    Need { role: PAWN, inside: "CCSPlayer_WeaponServices", name: "m_hActiveWeapon", slot: S_ACTIVE },
+    Need { role: PAWN, inside: "CCSPlayer_WeaponServices", name: "m_hMyWeapons" },
+    Need { role: PAWN, inside: "CCSPlayer_WeaponServices", name: "m_iAmmo" },
+    Need { role: PAWN, inside: "CEconItemAttribute", name: "m_iAttributeDefinitionIndex" },
+    Need { role: PAWN, inside: "CEconItemAttribute", name: "m_iRawValue32" },
+    Need { role: CONTROLLER, name: "m_steamID", slot: S_STEAM_ID },
+    Need { role: CONTROLLER, name: "m_hPlayerPawn", slot: S_PAWN_HANDLE },
+    Need { role: CONTROLLER, name: "m_iCompTeammateColor" },
+    Need { role: CONTROLLER, name: "m_iCompetitiveRanking" },
+    Need { role: CONTROLLER, name: "m_iCompetitiveRankType" },
+    Need { role: CONTROLLER, name: "m_iDesiredFOV" },
+    Need { role: CONTROLLER, name: "m_iMVPs" },
+    Need { role: CONTROLLER, name: "m_iPing" },
+    Need { role: CONTROLLER, name: "m_nPawnCharacterDefIndex" },
+    Need { role: CONTROLLER, name: "m_szCrosshairCodes" },
+    Need { role: CONTROLLER, inside: "CCSPlayerController_InGameMoneyServices", name: "m_iAccount" },
+    Need { role: CONTROLLER, inside: "CCSPlayerController_InGameMoneyServices", name: "m_iCashSpentThisRound" },
+    Need { role: CONTROLLER, inside: "CCSPlayerController_InGameMoneyServices", name: "m_iStartAccount" },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_iConsecutiveCTLoses" },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_iConsecutiveTerroristLoses" },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_iNumConsecutiveCTLoses" },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_iNumConsecutiveTerroristLoses" },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_iRoundTime" },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_eRoundWinReason", slot: S_WIN_REASON },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_cellX" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_cellY" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_cellZ" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_vecX" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_vecY" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_vecZ" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_angRotation" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_hModel" },
+    Need { role: THING, inside: "CBodyComponentBaseAnimGraph", name: "m_MeshGroupMask" },
+    Need { role: THING, inside: "CBodyComponentBaseModelEntity", name: "m_cellX" },
+    Need { role: THING, inside: "CBodyComponentBaseModelEntity", name: "m_cellY" },
+    Need { role: THING, inside: "CBodyComponentBaseModelEntity", name: "m_cellZ" },
+    Need { role: THING, inside: "CBodyComponentBaseModelEntity", name: "m_vecX" },
+    Need { role: THING, inside: "CBodyComponentBaseModelEntity", name: "m_vecY" },
+    Need { role: THING, inside: "CBodyComponentBaseModelEntity", name: "m_vecZ" },
+    Need { role: THING, name: "m_hOwnerEntity" },
+    Need { role: THING, name: "m_hThrower" },
+    Need { role: THING, name: "m_nBounces" },
+    Need { role: THING, name: "m_vInitialPosition" },
+    Need { role: THING, name: "m_vInitialVelocity" },
+    Need { role: THING, name: "m_bIsIncGrenade" },
+    Need { role: THING, name: "m_nExplodeEffectTickBegin" },
+    Need { role: THING, name: "m_vecExplodeEffectOrigin" },
+    Need { role: THING, name: "m_bDidSmokeEffect" },
+    Need { role: THING, name: "m_nSmokeEffectTickBegin" },
+    Need { role: THING, name: "m_vSmokeDetonationPos" },
+    Need { role: THING, name: "m_vSmokeColor" },
+    Need { role: THING, name: "m_nRandomSeed" },
+    Need { role: THING, name: "m_nVoxelFrameDataSize" },
+    Need { role: THING, name: "m_nVoxelUpdate" },
+    Need { role: THING, name: "m_VoxelFrameData" },
+    Need { role: THING, name: "m_firePositions" },
+    Need { role: THING, name: "m_bFireIsBurning" },
+    Need { role: THING, name: "m_BurnNormal" },
+    Need { role: THING, name: "m_fireCount" },
+    Need { role: THING, name: "m_nInfernoType" },
+    Need { role: THING, name: "m_bInPostEffectTime" },
+    Need { role: THING, name: "m_bStartedArming" },
+    Need { role: THING, name: "m_fArmedTime" },
+    Need { role: THING, name: "m_bBombTicking" },
+    Need { role: THING, name: "m_nBombSite" },
+    Need { role: THING, name: "m_flC4Blow" },
+    Need { role: THING, name: "m_flTimerLength" },
+    Need { role: THING, name: "m_flDefuseLength" },
+    Need { role: THING, name: "m_flDefuseCountDown" },
+    Need { role: THING, name: "m_bBeingDefused" },
+    Need { role: THING, name: "m_bBombDefused" },
+    Need { role: THING, name: "m_hBombDefuser" },
+    Need { role: THING, name: "m_bHasExploded" },
+    Need { role: THING, name: "m_iItemDefinitionIndex", slot: S_ITEM },
+    Need { role: THING, name: "m_iEntityQuality" },
+    Need { role: THING, name: "m_iClip1" },
+    Need { role: THING, name: "m_pReserveAmmo" },
+    Need { role: THING, name: "m_bInReload" },
+    Need { role: THING, name: "m_bSilencerOn" },
+    Need { role: THING, name: "m_zoomLevel" },
+    Need { role: THING, name: "m_szCustomName" },
+    Need { role: THING, name: "m_OriginalOwnerXuidLow" },
+    Need { role: THING, name: "m_OriginalOwnerXuidHigh" },
+    Need { role: THING, inside: "CEconItemAttribute", name: "m_iAttributeDefinitionIndex" },
+    Need { role: THING, inside: "CEconItemAttribute", name: "m_iRawValue32" },
+]
+
+/// Values only player rows and events need.
+pub const TRACKED: [Need; 22] = [
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_cellX", slot: S_CELL_X },
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_cellY", slot: S_CELL_Y },
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_cellZ", slot: S_CELL_Z },
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_vecX", slot: S_VEC_X },
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_vecY", slot: S_VEC_Y },
+    Need { role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_vecZ", slot: S_VEC_Z },
+    Need { role: PAWN, name: "m_angEyeAngles", slot: S_EYES },
+    Need { role: PAWN, inside: "CCSPlayer_MovementServices", name: "m_flDuckAmount", slot: S_DUCK },
+    Need { role: PAWN, name: "m_iShotsFired", slot: S_SHOTS },
+    Need { role: PAWN, name: "m_bSpottedByMask", slot: S_SPOTTED },
+    Need { role: PAWN, around: "CCSPlayer_BuyServices", inside: "SellbackPurchaseEntry_t", name: "m_unDefIdx", slot: S_BUY_ITEM },
+    Need { role: PAWN, around: "CCSPlayer_BuyServices", inside: "SellbackPurchaseEntry_t", name: "m_nCost", slot: S_BUY_COST },
+    Need { role: PAWN, around: "CCSPlayer_BuyServices", inside: "SellbackPurchaseEntry_t", name: "m_hItem", slot: S_BUY_HANDLE },
+    Need { role: PAWN, around: "CCSPlayer_ActionTrackingServices", inside: "WeaponPurchaseCount_t", name: "m_nCount", slot: S_BOUGHT },
+    Need { role: CONTROLLER, name: "m_iTeamNum", slot: S_TEAM },
+    Need { role: CONTROLLER, name: "m_iszPlayerName", slot: S_NAME },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_nRoundStartCount", slot: S_ROUND_STARTS },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_nRoundEndCount", slot: S_ROUND_ENDS },
+    Need { role: RULES, inside: "CCSGameRules", name: "m_totalRoundsPlayed", slot: S_ROUNDS_PLAYED },
+    Need { role: THING, name: "m_nOwnerId", slot: S_OWNER },
+    Need { role: ITEM, name: "m_iItemDefinitionIndex", slot: S_ITEM },
+    Need { role: ITEM, name: "m_nOwnerId", slot: S_OWNER },
+]

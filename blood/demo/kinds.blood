@@ -1,0 +1,77 @@
+namespace omarcs.demo
+
+// How a value is written in the entity stream.
+
+/// No value can end here: a structure or an array itself.
+pub const NONE: u8 = 0
+pub const UNSIGNED: u8 = 1
+pub const SIGNED: u8 = 2
+pub const UNSIGNED64: u8 = 3
+/// A number one higher than the value, so zero can mean "none".
+pub const AMMO: u8 = 4
+pub const SIM_TIME: u8 = 5
+pub const BOOL: u8 = 6
+pub const FLOAT32: u8 = 7
+pub const VECTOR: u8 = 8
+pub const BYTE: u8 = 9
+pub const SIGNED_BYTE: u8 = 10
+/// One raw byte that stands for a 64-bit number.
+pub const BYTE64: u8 = 11
+pub const FIXED64: u8 = 12
+pub const EYE_ANGLES: u8 = 13
+pub const ANGLES_BITS: u8 = 14
+pub const QUANTIZED: u8 = 15
+pub const COORD: u8 = 16
+pub const VECTOR_COORD: u8 = 17
+pub const NORMAL: u8 = 18
+pub const ANGLES_COORD: u8 = 19
+pub const ANGLES_PRECISE: u8 = 20
+pub const STRING: u8 = 21
+pub const BLOCK: u8 = 22
+pub const GAME_MODE: u8 = 23
+
+// A step tells in one number how to get past a value:
+//
+//   bits  0-7   its length in bits, when that is always the same
+//   bit   8     it is a varint
+//   bits  9-14  its kind
+//   bit   15    it takes a look at the value to know its length
+//   bits 16-31  what to do with the value, zero for nothing
+//
+// So a value nobody asked for whose step is below 2^15 is skipped by adding.
+
+pub const STEP_VARINT: u32 = 0x100
+pub const STEP_SLOW: u32 = 0x8000
+/// Steps below this are skipped by adding.
+pub const STEP_PLAIN: u32 = 0x8000
+
+@inline(always)
+pub fn step_kind(step: u32) -> u8 { ((step >> 9) & 63).to_u8() }
+
+@inline(always)
+pub fn step_action(step: u32) -> u32 { step >> 16 }
+
+/// The step for a value of `kind`. `bits` is the length of one part for kinds
+/// that do not have a length of their own.
+@overflow(wrap)
+pub fn step_of(kind: u8, bits: u32) -> u32 {
+    let how: u32 = match kind {
+        UNSIGNED => STEP_VARINT
+        SIGNED => STEP_VARINT
+        UNSIGNED64 => STEP_VARINT
+        AMMO => STEP_VARINT
+        SIM_TIME => STEP_VARINT
+        BOOL => 1
+        FLOAT32 => 32
+        VECTOR => 96
+        BYTE => 8
+        SIGNED_BYTE => 8
+        BYTE64 => 8
+        FIXED64 => 64
+        EYE_ANGLES => 96
+        ANGLES_BITS => bits * 3
+        QUANTIZED => bits
+        _ => STEP_SLOW
+    }
+    how | (kind.to_u32() << 9)
+}

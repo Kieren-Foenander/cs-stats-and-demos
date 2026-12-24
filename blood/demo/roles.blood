@@ -1,0 +1,47 @@
+namespace omarcs.demo
+
+// Kinds of entities the facts follow.
+
+pub const PAWN: u32 = 1
+pub const CONTROLLER: u32 = 2
+pub const RULES: u32 = 3
+/// Weapons, grenades, fires and the bomb.
+pub const THING: u32 = 4
+/// Anything else the Rust parser takes for a weapon when a player holds it.
+pub const ITEM: u32 = 5
+
+/// What a class is for the facts, zero for nothing.
+pub fn role_of(class: [u8]) -> u32 {
+    if std.bytes.eq(class, "CCSPlayerPawn") { return PAWN }
+    if std.bytes.eq(class, "CCSPlayerController") { return CONTROLLER }
+    if std.bytes.eq(class, "CCSGameRulesProxy") { return RULES }
+    if std.bytes.eq(class, "CInferno") || std.bytes.eq(class, "CPlantedC4") || std.bytes.eq(class, "CC4")
+        || std.bytes.eq(class, "CAK47") || std.bytes.eq(class, "CDEagle") || std.bytes.eq(class, "CFlashbang") {
+        return THING
+    }
+    let player: bool = contains(class, "Player")
+    if !player {
+        if std.bytes.starts_with(class, "CWeapon") || std.bytes.starts_with(class, "CKnife") { return THING }
+        if ends_with(class, "Projectile") || ends_with(class, "Grenade") { return THING }
+        for part in ["Weapon", "AK", "Projectile", "Grenade", "Flash"] {
+            if contains(class, part) { return ITEM }
+        }
+    }
+    for part in ["Knife", "CDEagle", "C4", "Molo", "Inc", "Infer"] {
+        if contains(class, part) { return ITEM }
+    }
+    0
+}
+
+priv fn ends_with(d: [u8], tail: [u8]) -> bool {
+    d.len() >= tail.len() && std.bytes.eq(d[d.len() - tail.len()..d.len()], tail)
+}
+
+priv fn contains(d: [u8], part: [u8]) -> bool {
+    let at: u64 = 0
+    while at + part.len() <= d.len() {
+        if std.bytes.eq(d[at..at + part.len()], part) { return true }
+        at += 1
+    }
+    false
+}

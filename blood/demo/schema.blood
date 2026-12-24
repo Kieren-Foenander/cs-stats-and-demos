@@ -1,0 +1,668 @@
+namespace omarcs.demo
+
+/// Where a field path goes on: the entries of the fields one level further down.
+/// They lie next to each other, so following a path is adding.
+@derive(Copy)
+pub struct Below {
+    pub first: u32 = 0
+    pub count: u16 = 0
+    /// All ones for a structure. Zero for a list, where every position leads
+    /// to the same entry.
+    pub mask: u16 = 0
+}
+
+@derive(Copy)
+pub struct Class {
+    pub fields: Below
+    /// Kind of entity for the facts, zero when none of its values are needed.
+    pub role: u32
+    /// Number of its name in `Schema.names`.
+    pub name: u32
+}
+
+/// What the send tables say about every class.
+pub struct Schema {
+    /// How to get past the value a path ends on. See `step_of`.
+    pub steps: Vec<u32> = []
+    pub below: Vec<Below> = []
+    /// Position in `quantized`, for entries of that kind.
+    pub scale: Vec<u16> = []
+    pub quantized: Vec<Quantized> = []
+    /// By class number. Numbers without a class have no fields.
+    pub classes: Vec<Class> = []
+    pub names: Names = Names {}
+    /// Bits a class number takes in the entity stream.
+    pub class_bits: u64 = 0
+}
+
+/// A value the facts need, by the names around it.
+pub struct Need {
+    pub role: u32
+    /// Names of the structures around the field: the one that holds it, and the
+    /// one around that. Empty for a field of the class itself.
+    pub around: str = ""
+    pub inside: str = ""
+    pub name: str
+    /// Where the value goes in an entity's state, zero for nowhere.
+    pub slot: u8 = 0
+}
+
+/// Set in a slot when the value counts as the first of its list, wherever it is.
+/// The Rust parser flattens lists that are the second field of a structure so.
+pub const SLOT_FIRST: u32 = 0x40
+
+// What a field is, apart from its type.
+priv const POINTER: u8 = 0
+priv const LIST: u8 = 1
+priv const ARRAY: u8 = 2
+priv const VALUE: u8 = 3
+
+// Which rule finds the kind of a value.
+priv const RULE_KIND: u8 = 0
+priv const RULE_FLOAT: u8 = 1
+priv const RULE_VECTOR: u8 = 2
+/// A vector that never uses the encoding for directions.
+priv const RULE_VECTOR_PLAIN: u8 = 3
+priv const RULE_NUMBER64: u8 = 4
+priv const RULE_ANGLES: u8 = 5
+
+priv struct TypeName { name: str, rule: u8 = 0, kind: u8 = 0 }
+
+/// Types that say everything by their outer name.
+priv const TYPES: [TypeName; 51] = [
+    TypeName { name: "bool", kind: BOOL },
+    TypeName { name: "char", kind: STRING },
+    TypeName { name: "int8", kind: SIGNED },
+    TypeName { name: "int16", kind: SIGNED },
+    TypeName { name: "int32", kind: SIGNED },
+    TypeName { name: "int64", kind: SIGNED },
+    TypeName { name: "uint8", kind: UNSIGNED },
+    TypeName { name: "uint16", kind: UNSIGNED },
+    TypeName { name: "uint32", kind: UNSIGNED },
+    TypeName { name: "color32", kind: UNSIGNED },
+    TypeName { name: "Color", kind: UNSIGNED },
+    TypeName { name: "GameTime_t", kind: FLOAT32 },
+    TypeName { name: "Quaternion", kind: FLOAT32 },
+    TypeName { name: "CTransform", kind: FLOAT32 },
+    TypeName { name: "CBodyComponent", kind: BOOL },
+    TypeName { name: "CPhysicsComponent", kind: BOOL },
+    TypeName { name: "CRenderComponent", kind: BOOL },
+    TypeName { name: "CGameSceneNodeHandle", kind: UNSIGNED },
+    TypeName { name: "CUtlStringToken", kind: UNSIGNED },
+    TypeName { name: "CUtlString", kind: STRING },
+    TypeName { name: "CUtlSymbolLarge", kind: STRING },
+    TypeName { name: "CGlobalSymbol", kind: STRING },
+    TypeName { name: "CUtlBinaryBlock", kind: BLOCK },
+    TypeName { name: "HSequence", kind: UNSIGNED64 },
+    TypeName { name: "AttachmentHandle_t", kind: UNSIGNED64 },
+    TypeName { name: "CEntityIndex", kind: UNSIGNED64 },
+    TypeName { name: "MoveCollide_t", kind: UNSIGNED64 },
+    TypeName { name: "MoveType_t", kind: UNSIGNED64 },
+    TypeName { name: "RenderMode_t", kind: UNSIGNED64 },
+    TypeName { name: "RenderFx_t", kind: UNSIGNED64 },
+    TypeName { name: "SolidType_t", kind: UNSIGNED64 },
+    TypeName { name: "SurroundingBoundsType_t", kind: UNSIGNED64 },
+    TypeName { name: "ModelConfigHandle_t", kind: UNSIGNED64 },
+    TypeName { name: "NPC_STATE", kind: UNSIGNED64 },
+    TypeName { name: "StanceType_t", kind: UNSIGNED64 },
+    TypeName { name: "AbilityPathType_t", kind: UNSIGNED64 },
+    TypeName { name: "WeaponState_t", kind: UNSIGNED64 },
+    TypeName { name: "DoorState_t", kind: UNSIGNED64 },
+    TypeName { name: "RagdollBlendDirection", kind: UNSIGNED64 },
+    TypeName { name: "BeamType_t", kind: UNSIGNED64 },
+    TypeName { name: "BeamClipStyle_t", kind: UNSIGNED64 },
+    TypeName { name: "EntityDisolveType_t", kind: UNSIGNED64 },
+    TypeName { name: "tablet_skin_state_t", kind: UNSIGNED64 },
+    TypeName { name: "CStrongHandle", kind: UNSIGNED64 },
+    TypeName { name: "CSWeaponMode", kind: UNSIGNED64 },
+    TypeName { name: "ESurvivalSpawnTileState", kind: UNSIGNED64 },
+    TypeName { name: "SpawnStage_t", kind: UNSIGNED64 },
+    TypeName { name: "ESurvivalGameRuleDecision_t", kind: UNSIGNED64 },
+    TypeName { name: "RelativeDamagedDirection_t", kind: UNSIGNED64 },
+    TypeName { name: "CSPlayerState", kind: UNSIGNED64 },
+    TypeName { name: "MedalRank_t", kind: UNSIGNED64 },
+]
+priv const MORE_TYPES: [TypeName; 3] = [
+    TypeName { name: "CSPlayerBlockingUseAction_t", kind: UNSIGNED64 },
+    TypeName { name: "MoveMountingAmount_t", kind: UNSIGNED64 },
+    TypeName { name: "QuestProgress::Reason", kind: UNSIGNED64 },
+]
+
+/// Types that also depend on the field's encoder or length. For a list or a
+/// handle these are looked up by the type it holds.
+priv const RULED_TYPES: [TypeName; 12] = [
+    TypeName { name: "float32", rule: RULE_FLOAT },
+    TypeName { name: "CNetworkedQuantizedFloat", rule: RULE_FLOAT },
+    TypeName { name: "Vector", rule: RULE_VECTOR },
+    TypeName { name: "VectorWS", rule: RULE_VECTOR },
+    TypeName { name: "Vector2D", rule: RULE_VECTOR_PLAIN },
+    TypeName { name: "Vector4D", rule: RULE_VECTOR_PLAIN },
+    TypeName { name: "uint64", rule: RULE_NUMBER64 },
+    TypeName { name: "CStrongHandle", rule: RULE_NUMBER64 },
+    TypeName { name: "CEntityHandle", rule: RULE_NUMBER64 },
+    TypeName { name: "ResourceId_t", rule: RULE_NUMBER64 },
+    TypeName { name: "QAngle", rule: RULE_ANGLES },
+    TypeName { name: "CHandle", kind: UNSIGNED },
+]
+
+// Names with rules of their own, by their number in `SPECIAL`.
+priv const W_CLIP: u32 = 0
+priv const W_EYE_ANGLES: u32 = 1
+priv const W_SIMULATION_TIME: u32 = 2
+priv const W_ANIM_TIME: u32 = 3
+priv const W_PRED_FLOATS: u32 = 4
+priv const W_OWNER_FLOATS: u32 = 5
+priv const W_OWNER_VECTORS: u32 = 6
+priv const W_PRED_VECTORS: u32 = 7
+priv const W_GAME_MODE_FIELD: u32 = 8
+priv const W_COORD: u32 = 9
+priv const W_NORMAL: u32 = 10
+priv const W_FIXED64: u32 = 11
+priv const W_FIXED8: u32 = 12
+priv const W_PRECISE: u32 = 13
+priv const W_GAME_MODE: u32 = 14
+priv const SPECIAL: [str; 15] = [
+    "m_iClip1", "m_angEyeAngles", "m_flSimulationTime", "m_flAnimTime",
+    "m_PredFloatVariables", "m_OwnerOnlyPredNetFloatVariables",
+    "m_OwnerOnlyPredNetVectorVariables", "m_PredVectorVariables", "m_pGameModeRules",
+    "coord", "normal", "fixed64", "fixed8", "qangle_precise", "CCSGameModeRules",
+]
+
+@derive(Copy)
+priv struct Rule {
+    category: u8
+    rule: u8
+    kind: u8
+}
+
+/// The parts of a type name: `Outer< Inner >*[count]`.
+@derive(Copy)
+priv struct TypeParts {
+    outer: u64
+    from: u64 = 0
+    to: u64 = 0
+    pointer: bool = false
+    counted: bool = false
+}
+
+@overflow(wrap)
+priv fn type_parts(t: [u8]) -> TypeParts {
+    let at: u64 = 0
+    while at < t.len() && t[at] != 60 && t[at] != 91 && t[at] != 42 { at += 1 }
+    let p: TypeParts = TypeParts { outer: at }
+    if at + 1 < t.len() && t[at] == 60 && t[at + 1] == 32 {
+        // The inner type ends at the last " >".
+        let q: u64 = t.len()
+        while q > at + 3 {
+            q -= 1
+            if t[q] == 62 && t[q - 1] == 32 {
+                p.from = at + 2
+                p.to = q - 1
+                at = q + 1
+                break
+            }
+        }
+    }
+    if at < t.len() && t[at] == 42 {
+        p.pointer = true
+        at += 1
+    }
+    if at < t.len() && t[at] == 91 { p.counted = true }
+    p
+}
+
+/// One field as the send tables describe it.
+@derive(Copy)
+priv struct Spec {
+    /// Symbol of its name.
+    name: u32
+    /// Symbol of the structure it holds plus one, or zero.
+    holds: u32
+    /// That structure's number plus one, once a class has used the field.
+    target: u32 = 0
+    category: u8
+    kind: u8
+    scale: u16
+    step: u32
+}
+
+/// A structure: where its fields are listed, and its entries.
+@derive(Copy)
+priv struct Layout {
+    symbol: u32
+    members: u32
+    fields: Below
+    /// Some field in it, or further down, has a name the facts ask for.
+    asked: bool
+}
+
+@derive(Copy)
+priv struct Range { from: u32, to: u32 }
+
+/// Works through the send tables. Lives only while a `Schema` is built.
+priv struct Builder {
+    out: Schema = Schema {}
+    symbols: Vec<Range> = []
+    /// By symbol: its number in `words`, or `NO_NAME`.
+    word: Vec<u32> = []
+    words: Names = Names {}
+    /// By symbol: the rule for a type of that name, once it was needed.
+    rules: Vec<Rule> = []
+    ruled: Vec<bool> = []
+    specs: Vec<Spec> = []
+    members: Vec<u32> = []
+    layouts: Vec<Layout> = []
+    /// By symbol: the latest structure of that name plus one.
+    latest: Vec<u32> = []
+    /// By word: whether the facts ask for a field of that name.
+    asked: Vec<bool> = []
+}
+
+priv fn Builder.symbol(b: Builder, d: [u8], s: u32) -> [u8] {
+    let r: Range = b.symbols[s.to_u64()]
+    d[r.from.to_u64()..r.to.to_u64()]
+}
+
+priv fn Builder.word_of(b: Builder, s: u32) -> u32 { b.word[s.to_u64()] }
+
+/// The rule for a type name.
+priv fn Builder.type_rule(mut b: Builder, d: [u8], s: u32) -> Rule {
+    if b.ruled[s.to_u64()] { return b.rules[s.to_u64()] }
+    let t: [u8] = b.symbol(d, s)
+    let p: TypeParts = type_parts(t)
+    let outer: [u8] = t[0..p.outer]
+    let rule: Rule = kind_rule(outer, t[p.from..p.to])
+    rule.category = if p.pointer || is_component(outer) {
+        POINTER
+    } else if std.bytes.eq(outer, "CUtlVector") || std.bytes.eq(outer, "CNetworkUtlVectorBase") {
+        LIST
+    } else if p.counted && !std.bytes.eq(outer, "char") {
+        ARRAY
+    } else {
+        VALUE
+    }
+    b.ruled[s.to_u64()] = true
+    b.rules[s.to_u64()] = rule
+    rule
+}
+
+priv fn is_component(t: [u8]) -> bool {
+    std.bytes.eq(t, "CBodyComponent") || std.bytes.eq(t, "CLightComponent")
+        || std.bytes.eq(t, "CPhysicsComponent") || std.bytes.eq(t, "CRenderComponent")
+        || std.bytes.eq(t, "CPlayerLocalData")
+}
+
+priv fn known_kind(t: [u8]) -> u8 {
+    for x in TYPES { if std.bytes.eq(t, x.name) { return x.kind } }
+    for x in MORE_TYPES { if std.bytes.eq(t, x.name) { return x.kind } }
+    NONE
+}
+
+priv fn kind_rule(outer: [u8], inner: [u8]) -> Rule {
+    let kind: u8 = known_kind(outer)
+    if kind != NONE { return Rule { category: VALUE, rule: RULE_KIND, kind } }
+    let name: [u8] = if inner.len() > 0 { inner[0..type_parts(inner).outer] } else { outer }
+    for x in RULED_TYPES {
+        if std.bytes.eq(name, x.name) { return Rule { category: VALUE, rule: x.rule, kind: x.kind } }
+    }
+    kind = known_kind(name)
+    Rule { category: VALUE, rule: RULE_KIND, kind: if kind == NONE { UNSIGNED } else { kind } }
+}
+
+/// Reads one field of the send tables.
+@overflow(wrap)
+priv fn Builder.read_field(mut b: Builder, d: [u8], from: u64, to: u64) fails { Broken } {
+    let p: Proto = Proto.over(from, to)
+    let type_symbol: u32 = 0
+    let name: u32 = 0
+    let bits: i32 = 0
+    let low: f32 = 0.0
+    let high: f32 = 0.0
+    let flags: u32 = 0
+    let holds: u32 = 0
+    let encoder: u32 = NO_NAME
+    while p.next(d)? {
+        match p.field {
+            1 => { type_symbol = p.u32() }
+            2 => { name = p.u32() }
+            3 => { bits = p.i32() }
+            4 => { low = p.f32() }
+            5 => { high = p.f32() }
+            6 => { flags = p.u32() }
+            7 => { holds = p.u32() + 1 }
+            10 => {
+                if p.value >= b.symbols.len() { fail Broken.Malformed }
+                encoder = b.word_of(p.u32())
+            }
+            _ => {}
+        }
+    }
+    let known: u64 = b.symbols.len()
+    if type_symbol.to_u64() >= known || name.to_u64() >= known || holds.to_u64() > known { fail Broken.Malformed }
+    let word: u32 = b.word_of(name)
+    let rule: Rule = b.type_rule(d, type_symbol)
+
+    let float: u8 = if word == W_SIMULATION_TIME || word == W_ANIM_TIME {
+        SIM_TIME
+    } else if encoder == W_COORD {
+        COORD
+    } else if encoder == W_SIMULATION_TIME {
+        SIM_TIME
+    } else if bits <= 0 || bits >= 32 {
+        FLOAT32
+    } else {
+        QUANTIZED
+    }
+    let kind: u8 = if word == W_CLIP {
+        AMMO
+    } else {
+        match rule.rule {
+            RULE_FLOAT => float
+            RULE_VECTOR => if encoder == W_NORMAL { NORMAL } else { vector_of(float) }
+            RULE_VECTOR_PLAIN => vector_of(float)
+            RULE_NUMBER64 => if encoder == W_FIXED64 { FIXED64 } else { UNSIGNED64 }
+            RULE_ANGLES => if word == W_EYE_ANGLES { EYE_ANGLES } else if bits != 0 { ANGLES_BITS } else { ANGLES_COORD }
+            _ => rule.kind
+        }
+    }
+    if word == W_PRED_FLOATS || word == W_OWNER_FLOATS { kind = FLOAT32 }
+    if word == W_OWNER_VECTORS || word == W_PRED_VECTORS { kind = VECTOR }
+    if word == W_GAME_MODE_FIELD { kind = GAME_MODE }
+    if encoder == W_PRECISE { kind = ANGLES_PRECISE }
+    if encoder == W_FIXED8 {
+        kind = if kind == SIGNED { SIGNED_BYTE } else if kind == UNSIGNED64 { BYTE64 } else { BYTE }
+    }
+
+    let step: u32 = step_of(kind, bits.to_u32())
+    let scale: u16 = 0
+    if kind == QUANTIZED {
+        let q: Quantized = Quantized.new(bits.to_u32(), flags, low, high)
+        // Flags cost bits only for some values, so such a number has no fixed length.
+        step = if q.flags != 0 { step_of(kind, 0) | STEP_SLOW } else { step_of(kind, q.bits) }
+        scale = b.out.quantized.len().to_u16()
+        b.out.quantized.push(q)
+    }
+    let category: u8 = if rule.category != POINTER && holds != 0 { LIST } else { rule.category }
+    b.specs.push(Spec { name, holds, category, kind, scale, step })
+}
+
+priv fn vector_of(float: u8) -> u8 {
+    if float == FLOAT32 { VECTOR } else if float == COORD { VECTOR_COORD } else { NORMAL }
+}
+
+/// The number plus one of the structure a field holds, or zero. A field sticks to
+/// the structure that had the name when the field was first used.
+priv fn Builder.target_of(mut b: Builder, spec: u64) -> u32 fails { Broken } {
+    let s: Spec = b.specs[spec]
+    if s.holds == 0 || s.target != 0 { return s.target }
+    let target: u32 = b.latest[(s.holds - 1).to_u64()]
+    if target == 0 { fail Broken.Malformed }
+    b.specs[spec].target = target
+    target
+}
+
+/// The step of a pointer: one bit, except for the game mode's rules.
+priv fn Builder.pointer_step(b: Builder, target: u32) -> u32 {
+    let name: u32 = b.layouts[(target - 1).to_u64()].symbol
+    if b.word_of(name) == W_GAME_MODE { step_of(GAME_MODE, 0) } else { step_of(BOOL, 0) }
+}
+
+/// Reads one structure and lays out its entries, without anything to do.
+@overflow(wrap)
+priv fn Builder.read_structure(mut b: Builder, d: [u8], from: u64, to: u64) fails { Broken } {
+    let p: Proto = Proto.over(from, to)
+    let symbol: u32 = 0
+    let members: u32 = b.members.len().to_u32()
+    while p.next(d)? {
+        if p.field == 1 { symbol = p.u32() }
+        if p.field == 3 { b.members.push(p.u32()) }
+    }
+    if symbol.to_u64() >= b.symbols.len() { fail Broken.Malformed }
+    let count: u64 = b.members.len() - members.to_u64()
+    if count > 0xffff { fail Broken.Malformed }
+    let first: u64 = b.out.steps.len()
+    let asked: bool = false
+    for _ in 0..count { b.out.add(step_of(NONE, 0), Below {}, 0) }
+    for i in 0..count {
+        let member: u64 = b.members[members.to_u64() + i].to_u64()
+        if member >= b.specs.len() { fail Broken.Malformed }
+        let target: u32 = b.target_of(member)?
+        let s: Spec = b.specs[member]
+        let inner: Below = Below {}
+        if target != 0 {
+            let layout: Layout = b.layouts[(target - 1).to_u64()]
+            inner = layout.fields
+            asked = asked || layout.asked
+        }
+        let word: u32 = b.word_of(s.name)
+        asked = asked || (word != NO_NAME && b.asked[word.to_u64()])
+        let step: u32 = s.step
+        if s.category == POINTER {
+            if target != 0 { step = b.pointer_step(target) }
+        } else if s.category != VALUE {
+            // The element is one entry of its own, reached from any position.
+            let element: u64 = b.out.steps.len()
+            b.out.add(if target != 0 { step_of(NONE, 0) } else { s.step }, inner, s.scale)
+            inner = Below { first: element.to_u32(), count: 1, mask: 0 }
+            step = if s.category == LIST { step_of(UNSIGNED, 0) } else { step_of(NONE, 0) }
+        }
+        b.out.put(first + i, step, inner, s.scale)
+    }
+    b.layouts.push(Layout {
+        symbol, members, asked,
+        fields: Below { first: first.to_u32(), count: count.to_u16(), mask: 0xffff },
+    })
+    b.latest[symbol.to_u64()] = b.layouts.len().to_u32()
+}
+
+priv fn Schema.add(mut s: Schema, step: u32, below: Below, scale: u16) {
+    s.steps.push(step)
+    s.below.push(below)
+    s.scale.push(scale)
+}
+
+priv fn Schema.put(mut s: Schema, at: u64, step: u32, below: Below, scale: u16) {
+    s.steps[at] = step
+    s.below[at] = below
+    s.scale[at] = scale
+}
+
+/// Names around a field, as words. `NO_NAME` for a name nobody asks for.
+@derive(Copy)
+priv struct Place {
+    role: u32
+    depth: u32 = 0
+    around: u32 = 0xffff_ffff
+    inside: u32 = 0xffff_ffff
+    /// Added to the slots of values in here.
+    slots: u32 = 0
+}
+
+priv fn Place.within(p: Place, name: u32) -> Place {
+    Place { role: p.role, depth: p.depth + 1, around: p.inside, inside: name }
+}
+
+/// What to do with a field, by its name and the names around it.
+priv fn Builder.action_of(b: Builder, wanted: [NeedWords], p: Place, name: u32) -> u32 {
+    if name == NO_NAME || !b.asked[name.to_u64()] || p.depth > 2 { return 0 }
+    for w in wanted {
+        if w.name == name && w.role == p.role && w.depth == p.depth
+            && (p.depth < 1 || w.inside == p.inside) && (p.depth < 2 || w.around == p.around) {
+            return if w.action >> 8 != 0 { w.action | (p.slots << 8) } else { w.action }
+        }
+    }
+    0
+}
+
+/// `Need` with numbers for names.
+@derive(Copy)
+priv struct NeedWords {
+    role: u32
+    depth: u32
+    around: u32
+    inside: u32
+    name: u32
+    action: u32
+}
+
+/// Lays out a structure once more for one class, with what to do for each value.
+@overflow(wrap)
+priv fn Builder.instance(mut b: Builder, wanted: [NeedWords], structure: u64, p: Place) -> Below {
+    let layout: Layout = b.layouts[structure]
+    if !layout.asked { return layout.fields }
+    let count: u64 = layout.fields.count.to_u64()
+    let first: u64 = b.out.steps.len()
+    let shared: u64 = layout.fields.first.to_u64()
+    for i in 0..count {
+        let (step, below, scale) = b.out.entry(shared + i)
+        b.out.add(step, below, scale)
+    }
+    for i in 0..count {
+        let s: Spec = b.specs[b.members[layout.members.to_u64() + i].to_u64()]
+        let at: u64 = first + i
+        let word: u32 = b.word_of(s.name)
+        if s.target != 0 {
+            let to: u64 = (s.target - 1).to_u64()
+            let inner: Layout = b.layouts[to]
+            if inner.asked {
+                let inside: Place = p.within(b.word_of(inner.symbol))
+                if s.category == LIST && i == 1 && p.depth == 1 { inside.slots = SLOT_FIRST }
+                let fields: Below = b.instance(wanted, to, inside)
+                if s.category == POINTER {
+                    b.out.below[at] = fields
+                } else {
+                    let element: u64 = b.out.steps.len()
+                    b.out.add(step_of(NONE, 0), fields, 0)
+                    b.out.below[at] = Below { first: element.to_u32(), count: 1, mask: 0 }
+                    // A list's length is logged as its first logged value.
+                    b.out.steps[at] |= b.first_number(fields) << 16
+                }
+            }
+        } else {
+            let action: u32 = b.action_of(wanted, p, word) << 16
+            if action != 0 {
+                if s.category == VALUE || s.category == POINTER {
+                    b.out.steps[at] |= action
+                } else {
+                    let element: u64 = b.out.steps.len()
+                    b.out.add(s.step | action, Below {}, s.scale)
+                    b.out.below[at] = Below { first: element.to_u32(), count: 1, mask: 0 }
+                    if s.category == LIST { b.out.steps[at] |= action }
+                }
+            }
+        }
+    }
+    Below { first: first.to_u32(), count: count.to_u16(), mask: 0xffff }
+}
+
+priv fn Schema.entry(s: Schema, at: u64) -> (u32, Below, u16) { (s.steps[at], s.below[at], s.scale[at]) }
+
+/// The replay number of the first plain value with one.
+priv fn Builder.first_number(b: Builder, fields: Below) -> u32 {
+    for i in 0..fields.count.to_u64() {
+        let at: u64 = fields.first.to_u64() + i
+        let number: u32 = (b.out.steps[at] >> 16) & 0xff
+        if number != 0 && b.out.below[at].count == 0 { return number }
+    }
+    0
+}
+
+/// Compiles the send tables and class list of a Demo.
+///
+/// `tables` is the payload of the send tables frame and `list` that of the class
+/// info frame. Values in `replayed` get their position plus one as the number in
+/// the replay log.
+@overflow(wrap)
+pub fn Schema.build(tables: [u8], list: [u8], replayed: [Need], tracked: [Need]) -> Schema fails { Broken } {
+    let b: Builder = Builder {}
+    for w in SPECIAL { let _ = b.words.add(w) }
+    let asks: Vec<NeedWords> = []
+    for i in 0..replayed.len() { asks.push(b.ask(replayed[i], i.to_u32() + 1)) }
+    for w in tracked { asks.push(b.ask(w, 0)) }
+    while b.asked.len() < b.words.len() { b.asked.push(false) }
+
+    let outer: Proto = Proto.over(0, tables.len())
+    let from: u64 = 0
+    let to: u64 = 0
+    while outer.next(tables)? {
+        if outer.field == 1 && outer.wire == 2 {
+            from = outer.from
+            let size: u64 = varint(tables, mut from)?.to_u64()
+            to = from + size
+        }
+    }
+    if to > tables.len() { fail Broken.CutShort }
+
+    // Structures name symbols and fields that come after them, so note where each is first.
+    let structures: Vec<Range> = []
+    let fields: Vec<Range> = []
+    let p: Proto = Proto.over(from, to)
+    while p.next(tables)? {
+        if p.wire != 2 { continue }
+        let r: Range = Range { from: p.from.to_u32(), to: p.to.to_u32() }
+        if p.field == 1 { structures.push(r) }
+        if p.field == 2 { b.symbols.push(r) }
+        if p.field == 3 { fields.push(r) }
+    }
+    for r in b.symbols {
+        b.word.push(b.words.find(tables[r.from.to_u64()..r.to.to_u64()]))
+        b.ruled.push(false)
+        b.rules.push(Rule { category: 0, rule: 0, kind: 0 })
+        b.latest.push(0)
+    }
+    for r in fields { b.read_field(tables, r.from.to_u64(), r.to.to_u64())? }
+    for r in structures { b.read_structure(tables, r.from.to_u64(), r.to.to_u64())? }
+    b.read_classes(tables, list, asks.view_of())?
+    b.out
+}
+
+priv fn Builder.ask(mut b: Builder, n: Need, number: u32) -> NeedWords {
+    let name: u32 = b.words.add(n.name)
+    let inside: u32 = if n.inside.len() > 0 { b.words.add(n.inside) } else { NO_NAME }
+    let around: u32 = if n.around.len() > 0 { b.words.add(n.around) } else { NO_NAME }
+    let depth: u32 = if inside == NO_NAME { 0 } else if around == NO_NAME { 1 } else { 2 }
+    while b.asked.len() < b.words.len() { b.asked.push(false) }
+    b.asked[name.to_u64()] = true
+    NeedWords { role: n.role, depth, around, inside, name, action: number | (n.slot.to_u32() << 8) }
+}
+
+/// Reads the class list. Classes with a role get entries of their own.
+@overflow(wrap)
+priv fn Builder.read_classes(mut b: Builder, tables: [u8], list: [u8], wanted: [NeedWords]) fails { Broken } {
+    // Structures by the bytes of their name; a later one replaces an earlier one.
+    let known: Names = Names {}
+    let structure_of: Vec<u32> = []
+    for i in 0..b.layouts.len() {
+        let symbol: u32 = b.layouts[i].symbol
+        let n: u64 = known.add(b.symbol(tables, symbol)).to_u64()
+        if n == structure_of.len() { structure_of.push(0) }
+        structure_of[n] = i.to_u32()
+    }
+    let count: u64 = 0
+    let p: Proto = Proto.over(0, list.len())
+    while p.next(list)? { if p.field == 1 { count += 1 } }
+    let none: u32 = b.out.names.add("None")
+    for _ in 0..count + 1 { b.out.classes.push(Class { fields: Below {}, role: 0, name: none }) }
+    p = Proto.over(0, list.len())
+    while p.next(list)? {
+        if p.field != 1 { continue }
+        let c: Proto = p.inner()
+        let id: u64 = 0
+        let name_from: u64 = 0
+        let name_to: u64 = 0
+        while c.next(list)? {
+            if c.field == 1 { id = c.value }
+            if c.field == 2 { name_from = c.from; name_to = c.to }
+        }
+        let name: [u8] = list[name_from..name_to]
+        let found: u32 = known.find(name)
+        if found == NO_NAME { continue }
+        if id >= b.out.classes.len() { fail Broken.Malformed }
+        let structure: u64 = structure_of[found.to_u64()].to_u64()
+        let role: u32 = role_of(name)
+        let fields: Below = b.layouts[structure].fields
+        if role != 0 { fields = b.instance(wanted, structure, Place { role }) }
+        b.out.classes[id] = Class { fields, role, name: b.out.names.add(name) }
+    }
+    while (1u64 << b.out.class_bits) < b.out.classes.len() { b.out.class_bits += 1 }
+}

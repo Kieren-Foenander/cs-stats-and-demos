@@ -1,0 +1,16 @@
+namespace omarcs.demo
+
+test "every string of bits starts with one code" {
+    let c: Codes = Codes.new()
+    let seen: u64 = 0
+    // Each code of length n covers 2^(17-n) of the 17-bit strings.
+    for w in 0..(1u64 << 17) {
+        let e: u32 = c.at(w)
+        assert e >> 8 >= 1 && e >> 8 <= 17
+        if e & 255 == OP_STOP.to_u32() { seen += 1 }
+    }
+    assert seen == 1 << 15
+    assert c.at(0) == 0x100
+    assert c.at(0b01) == 0x227
+    assert c.at(0b11111001100011011) == 18 | (17 << 8)
+}

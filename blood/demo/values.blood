@@ -1,0 +1,84 @@
+namespace omarcs.demo
+
+/// Moves past a value without reading it.
+@inline(always)
+@overflow(wrap)
+pub fn Schema.skip(s: Schema, entry: u64, step: u32, d: [u8], mut b: Bits) fails { Broken } {
+    if step & STEP_SLOW != 0 { return s.skip_slow(entry, step, d, mut b)? }
+    if step & STEP_VARINT != 0 { return b.skip_varint(d) }
+    b.at += (step & 255).to_u64()
+}
+
+/// Moves past a varint of any length.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.skip_varint(mut b: Bits, d: [u8]) {
+    // One look shows seven bytes. Only 64-bit numbers take more, ten at most.
+    let ends: u64 = ~b.peek(d) & 0x80_8080_8080_8080
+    if ends == 0 {
+        b.at += 56
+        ends = (~b.peek(d) & 0x8080) | 0x80_0000
+    }
+    b.at += ends.trailing_zeros() + 1
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn Schema.skip_slow(s: Schema, entry: u64, step: u32, d: [u8], mut b: Bits) fails { Broken } {
+    match step_kind(step) {
+        QUANTIZED => { let _ = s.quantized[s.scale[entry].to_u64()].read(d, mut b) }
+        STRING => { while b.bits(d, 8) != 0 { if b.at >= b.end { fail Broken.CutShort } } }
+        BLOCK => {
+            let size: u64 = b.varint(d).to_u64()
+            b.at += size * 8
+        }
+        GAME_MODE => {
+            b.at += 1
+            let _ = b.ubit_var(d)
+        }
+        NORMAL => { let _ = b.normal(d) }
+        COORD => { let _ = b.coord(d) }
+        VECTOR_COORD => { for _ in 0..3u64 { let _ = b.coord(d) } }
+        ANGLES_COORD => {
+            let has: u32 = b.bits(d, 3)
+            for i in 0..3u32 { if (has >> i) & 1 != 0 { let _ = b.coord(d) } }
+        }
+        ANGLES_PRECISE => {
+            let has: u32 = b.bits(d, 3)
+            b.at += has.popcount().to_u64() * 20
+        }
+        _ => { fail Broken.Malformed }
+    }
+}
+
+/// A coordinate: 14 bits and 5 bits of fraction, each only when not zero.
+@overflow(wrap)
+pub fn Bits.coord(mut b: Bits, d: [u8]) -> f32 {
+    let has: u32 = b.bits(d, 2)
+    if has == 0 { return 0.0 }
+    let negative: bool = b.bits(d, 1) != 0
+    let whole: u32 = if has & 1 != 0 { b.bits(d, 14) + 1 } else { 0 }
+    let part: u32 = if has & 2 != 0 { b.bits(d, 5) } else { 0 }
+    let value: f32 = whole.to_f32() + part.to_f32() * (1.0 / 32.0)
+    if negative { -value } else { value }
+}
+
+/// A direction, of which the third part follows from the other two.
+@overflow(wrap)
+pub fn Bits.normal(mut b: Bits, d: [u8]) -> [f32; 3] {
+    let has: u32 = b.bits(d, 2)
+    let x: f32 = if has & 1 != 0 { b.normal_part(d) } else { 0.0 }
+    let y: f32 = if has & 2 != 0 { b.normal_part(d) } else { 0.0 }
+    let negative: bool = b.bits(d, 1) != 0
+    let sum: f32 = x * x + y * y
+    let z: f32 = if sum < 1.0 { (1.0 - sum).sqrt() } else { 0.0 }
+    [x, y, if negative { -z } else { z }]
+}
+
+/// The Rust parser subtracts the one outside the division, and the facts keep that.
+@overflow(wrap)
+priv fn Bits.normal_part(mut b: Bits, d: [u8]) -> f32 {
+    let w: u32 = b.bits(d, 12)
+    let value: f32 = ((w >> 1).to_f64() * (1.0 / 2048.0 - 1.0)).to_f32()
+    if w & 1 != 0 { -value } else { value }
+}
