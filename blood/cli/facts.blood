@@ -2,7 +2,7 @@ namespace omarcs
 
 /// Reads the facts of a Demo and says how long that took. With a second
 /// argument it also writes them there, for the comparison with the Rust parser.
-fn facts_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+fn facts_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     let args: Vec<str> = std.os.args()
     try {
         let map: std.ReadMap = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(args[1]))?
@@ -11,9 +11,7 @@ fn facts_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         let started: u64 = std.perf.now_ns()
         let o: omarcs.demo.Outline = omarcs.demo.Outline.read(d)?
         let outlined: u64 = std.perf.now_ns()
-        let t: omarcs.demo.Strides = omarcs.demo.Strides.new(o.known)
-        let parts: Vec<omarcs.demo.Segment> = []
-        for i in 0..o.parts.len() - 1 { parts.push(omarcs.demo.Segment.read(d, o.known, mut t, o.parts[i], o.parts[i + 1])?) }
+        let parts: Vec<omarcs.demo.Segment> = o.read_parts(d)?
         let read: u64 = std.perf.now_ns()
         let f: omarcs.facts.MatchFacts = omarcs.facts.MatchFacts.join(o.map.clone(), move parts, o.known.schema)
         let done: u64 = std.perf.now_ns()

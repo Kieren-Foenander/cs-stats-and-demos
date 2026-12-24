@@ -1,0 +1,42 @@
+namespace omarcs.demo
+
+// All parts of a Demo at once, on as many threads as there are.
+
+/// A part that has been read, and which one it is.
+priv struct Read { which: u64, part: Result<Segment, Broken> }
+
+/// Reads all parts. Every thread takes the next one that nobody has begun.
+pub fn Outline.read_parts(o: Outline, demo: [u8]) -> Vec<Segment> needs { std.tasks.Tasks } fails { Broken } {
+    let count: u64 = o.parts.len() - 1
+    let threads: u64 = std.tasks.Tasks.width()
+    if threads > count { threads = count }
+    let begun: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let shares: Vec<Vec<Read>> = std.tasks.run_workers(threads) { _ =>
+        let t: Strides = Strides.new(o.known)
+        let share: Vec<Read> = []
+        loop {
+            let i: u64 = begun.fetch_add(1, .Relaxed)
+            if i >= count { break }
+            share.push(Read { which: i, part: read_part(demo, o, mut t, i) })
+        }
+        share
+    }
+    let slots: Vec<Option<Segment>> = []
+    for _ in 0..count { slots.push(.None) }
+    for share in move shares {
+        for r in move share {
+            let Read { which, part } = move r
+            match move part {
+                .Ok(s) => { slots[which] = .Some(move s) }
+                .Err(e) => { fail e }
+            }
+        }
+    }
+    let parts: Vec<Segment> = Vec.with_capacity(count)
+    for slot in move slots { if move slot is .Some(s) { parts.push(move s) } }
+    parts
+}
+
+priv fn read_part(demo: [u8], o: Outline, mut t: Strides, i: u64) -> Result<Segment, Broken> {
+    try { .Ok(Segment.read(demo, o.known, mut t, o.parts[i], o.parts[i + 1])?) } catch { e => .Err(e) }
+}

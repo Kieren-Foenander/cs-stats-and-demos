@@ -10,7 +10,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     if args[0] == "probe" { return probe_main() }
     if args[0] == "trace" { return trace_main() }
     if args[0] == "read" { return read_main() }
-    if args[0] == "facts" { return facts_main() }
+    if args[0] == "facts" { return provide { std.tasks.PoolTasks } { facts_main() } }
     std.sys.Stdio.eprintln("no such command: ${args[0]}")
     2
 }
