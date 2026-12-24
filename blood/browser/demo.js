@@ -8,13 +8,15 @@
 // A demo has a full packet every minute, from where it can be read without what
 // came before. They are found with a few looks into the file. Then each worker
 // takes the next part nobody has begun, reads it from the file and gives back its
-// lists, which are joined here.
+// lists, which are joined here. The workers keep the rows of the players, by far
+// the most there is, and write them once it is known where the rounds are.
 import { Program } from "./program.js";
 import { Work } from "./work.js";
 
 const [SEND_TABLES, CLASS_INFO, FILE_HEADER, SIGNON, FULL_PACKET] = [4, 5, 1, 8, 13];
 const MAGIC = "PBDEMS2\0";
-const HEAD = 1 << 17;
+/** Twice what a demo needs to tell how it is written. */
+const HEAD = 1 << 18;
 const TAIL = 1 << 12;
 const PIECE = 1 << 23;
 /** A frame that says the demo is over. */
@@ -96,77 +98,121 @@ export class DemoReader {
     for (const { worker } of this.helpers) worker?.terminate();
   }
 
-  /** Reads a demo, a `File` or `Blob`. */
-  async read(file) {
+  /** Reads a demo, a `File` or `Blob`. One after the other, if there are several. */
+  read(file) {
+    const result = (this.line ?? Promise.resolve()).then(() => this.facts(file));
+    this.line = result.catch(() => {});
+    return result;
+  }
+
+  async facts(file) {
     if (file.size >= 2 ** 32) throw new Error("this demo is too large");
     const head = await bytesOf(file, 0, HEAD);
     if (![...MAGIC].every((letter, i) => head[i] === letter.charCodeAt(0))) throw new Error("this is not a CS2 demo");
-    const parts = (await this.looked(file, head).then((plan) => plan && this.parts(file, plan))) ?? (await this.parts(file, await this.walked(file)));
+    const parts = (await this.looked(file, head)) ?? (await this.walked(file));
     if (!parts) throw new Error("this demo is damaged");
     const { lead } = this;
-    const joined = lead.join(this.alone ? parts : parts.map((part) => lead.take(part)));
-    const spans = lead.spans(joined);
-    const shares = (await Promise.all(this.helpers.map((helper) => helper.ask("ticks", spans)))).flat();
-    shares.sort(([a], [b]) => a - b);
+    const joined = lead.join(parts);
+    // The workers write their rows while the rest is found here.
+    const written = this.all("ticks", lead.spans(joined));
+    const [before, behind] = lead.complete(joined);
+    const shares = (await written).flat().sort(([a], [b]) => a - b);
     let [rows, spotted] = [0, 0];
     for (const [, share] of shares) {
       lead.renumber(joined, share);
       rows += share.count;
       spotted += share.spotted;
     }
-    const { bytes, ends } = lead.columns(joined, rows, spotted);
-    const pieces = [];
+    const { bytes, ends } = lead.heads(joined, rows, spotted);
+    const pieces = [before];
     ends.forEach((end, i) => pieces.push(bytes.subarray(i ? ends[i - 1] : 0, end), ...shares.map(([, { columns }]) => columns[i])));
-    pieces.push(bytes.subarray(ends.at(-1)));
+    pieces.push(behind);
     return { pieces: pieces.filter(({ length }) => length), parts: parts.length };
   }
 
-  /** Finds the parts with a few looks. Nothing if the demo is not as they mostly are. */
-  async looked(file, head) {
-    const { lead } = this;
-    const hunts = lead.hunt(head, await bytesOf(file, Math.max(0, file.size - TAIL), file.size), file.size);
-    for (let wishes; (wishes = lead.wishes(hunts)).length; ) {
-      await Promise.all(wishes.map(async ([hunt, from, to]) => lead.look(hunts, hunt, await bytesOf(file, from, to), from)));
-    }
-    const full = lead.found(hunts);
-    if (!full.length) return null;
-    return this.plan(file, [[0, full[0][0]], ...full], full.map(([from]) => from), file.size, false);
+  /** Asks all workers for the same. */
+  all(act, ...given) {
+    const answers = Promise.all(this.helpers.map((helper) => helper.ask(act, ...given)));
+    // Whoever waits for it hears of a problem. Nobody may get there, because of another one.
+    answers.catch(() => {});
+    return answers;
   }
 
-  /** Finds the parts by going through all of it. */
+  /** Finds the parts with a few looks and reads them. Nothing if the demo is not as they mostly are. */
+  async looked(file, head) {
+    const { lead } = this;
+    const preface = lead.preface(head);
+    if (!preface) return null;
+    const small = together([head.subarray(0, preface), STOP]);
+    // That can be learned before anybody knows where the parts are.
+    const learned = this.all("learn", small);
+    const full = await this.hunt(file, head);
+    if (!full) return null;
+    const tables = this.all("learnTables", together(full.map(({ bytes }) => bytes)));
+    const parts = this.parts(file, small, full.map(({ from }) => from), file.size, false);
+    await Promise.all([learned, tables, parts]);
+    return parts;
+  }
+
+  /** Finds the full packets with a few looks. Nothing if that is not certain. */
+  async hunt(file, head) {
+    const { lead } = this;
+    const hunts = lead.hunt(head, await bytesOf(file, Math.max(0, file.size - TAIL), file.size), file.size);
+    const seen = [];
+    for (let wishes; (wishes = lead.wishes(hunts)).length; ) {
+      await Promise.all(wishes.map(async ([hunt, from, to]) => {
+        const piece = await bytesOf(file, from, to);
+        const end = lead.look(hunts, hunt, piece, from);
+        // It often reaches further than the look that found it.
+        if (end) seen[hunt] = { base: from, piece, rest: end > to ? bytesOf(file, to, end) : new Uint8Array(0) };
+      }));
+    }
+    const full = lead.found(hunts);
+    // The Rust parser leaves out a frame that reaches the end of the file.
+    if (!full.length || full.some(([, to]) => to >= file.size)) return null;
+    return Promise.all(full.map(async ([from, to], i) => {
+      const { base, piece, rest } = seen[i];
+      return { from, bytes: together([piece.subarray(from - base, to - base), await rest]) };
+    }));
+  }
+
+  /** The same by going through all of the demo. */
   async walked(file) {
     const { lead } = this;
     const walk = lead.walk();
     for (let from = 16; from; ) from = lead.walkOn(walk, await bytesOf(file, from, from + PIECE), from, file.size);
     const { frames, end } = lead.walked(walk);
-    // The Rust parser leaves out a frame that reaches the end of the file.
     const whole = frames.filter(([, , to]) => to < file.size);
     const known = whole.filter(([kind]) => [SEND_TABLES, CLASS_INFO, FILE_HEADER, SIGNON, FULL_PACKET].includes(kind));
-    const full = whole.filter(([kind]) => kind === FULL_PACKET);
-    return this.plan(file, [[0, 16], ...known.map(([, from, to]) => [from, to])], full.map(([, from]) => from), end, true);
+    const pieces = await Promise.all([[0, 16], ...known.map(([, from, to]) => [from, to])].map(([from, to]) => bytesOf(file, from, to)));
+    const small = together([...pieces, STOP]);
+    const learned = this.all("learn", small);
+    const starts = whole.filter(([kind]) => kind === FULL_PACKET).map(([, from]) => from);
+    const parts = this.parts(file, small, starts, end, true);
+    await Promise.all([learned, parts]);
+    return parts;
   }
 
-  /** `known` are the places that all parts have to know about. */
-  async plan(file, known, starts, end, sure) {
-    const small = together([...(await Promise.all(known.map(([from, to]) => bytesOf(file, from, to)))), STOP]);
-    const from = [0, ...starts];
-    return { small, parts: from.map((at, index) => ({ index, from: at, to: from[index + 1] ?? end, sure })) };
-  }
-
-  /** Has all parts read. Gives their lists, or nothing if these were not the parts. */
-  async parts(file, { small, parts }) {
-    const taught = this.helpers.map((helper) => helper.ask("learn", small));
-    if (!this.alone) this.lead.learn(small);
+  /** Reads all parts: up to the first full packet, and from each one to the next. Nothing if that is not where they are. */
+  async parts(file, small, full, end, sure) {
+    const { lead } = this;
+    const parts = [0, ...full].map((from, index) => ({ index, from, to: full[index] ?? end, sure }));
     // The longest first, so that no worker is left with one at the end.
     const waiting = [...parts].sort((a, b) => b.to - b.from - (a.to - a.from));
-    const lists = [];
-    await Promise.all(this.helpers.map(async (helper, i) => {
-      await taught[i];
-      for (let part; (part = waiting.shift()); ) {
-        lists[part.index] = await helper.ask("read", file, part);
-        if (!lists[part.index]) waiting.length = 0;
-      }
-    }));
-    return lists.length === parts.length && lists.every(Boolean) ? lists : null;
+    const read = [];
+    await Promise.all([
+      ...this.helpers.map(async (helper) => {
+        for (let part; (part = waiting.shift()); ) {
+          const lists = await helper.ask("read", file, part);
+          if (lists) read[part.index] = this.alone ? lists : lead.take(lists);
+          else waiting.length = 0;
+        }
+      }),
+      // Joining them takes that too, but not before all are there.
+      (async () => this.alone || lead.learn(small))(),
+    ]);
+    if (parts.every((_, i) => read[i])) return read;
+    for (const lists of read) if (lists) lead.dropPart(lists);
+    return null;
   }
 }

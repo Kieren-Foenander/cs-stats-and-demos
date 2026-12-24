@@ -54,23 +54,28 @@ pub struct MatchFacts {
     /// What the server told about each hit, in the same order.
     pub details: Vec<omarcs.demo.HitDetail> = []
     pub ranks: Vec<omarcs.demo.Rank> = []
-    pub replay: Replay
+    pub replay: Replay = Replay {}
     pub bomb_moments: Vec<omarcs.demo.BombMoment> = []
     pub purchases: Vec<Bought> = []
     pub sounds: Vec<Heard> = []
 }
 
-pub fn MatchFacts.join(move map: Vec<u8>, move parts: Vec<omarcs.demo.Segment>, schema: omarcs.demo.Schema) -> MatchFacts needs { std.tasks.Tasks } {
-    let history: History = History.join(move parts)
-    let replay: Replay = Replay.build(history, schema)
-    let f: MatchFacts = MatchFacts { map: move map, history: move history, replay: move replay }
-    f.gather_events()
+/// Joins the parts as far as it takes to know the rounds. With those, whoever has
+/// the rows can go on with them while `complete` finds the rest.
+pub fn MatchFacts.join(move map: Vec<u8>, move parts: Vec<omarcs.demo.Segment>) -> MatchFacts {
+    let f: MatchFacts = MatchFacts { map: move map, history: History.join(move parts) }
     f.find_rounds()
     f.find_spans()
+    f
+}
+
+/// Finds everything else.
+pub fn MatchFacts.complete(mut f: MatchFacts, schema: omarcs.demo.Schema) needs { std.tasks.Tasks } {
+    f.replay = Replay.build(f.history, schema)
+    f.gather_events()
     f.name_players()
     f.buy()
     f.hear()
-    f
 }
 
 priv fn MatchFacts.gather_events(mut f: MatchFacts) {

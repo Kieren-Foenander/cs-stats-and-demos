@@ -11,7 +11,8 @@ fn facts_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.
         let started: u64 = std.perf.now_ns()
         let omarcs.demo.Reading { outline, parts } = omarcs.demo.read_demo(d)?
         let read: u64 = std.perf.now_ns()
-        let f: omarcs.facts.MatchFacts = omarcs.facts.MatchFacts.join(outline.map.clone(), move parts, outline.known.schema)
+        let f: omarcs.facts.MatchFacts = omarcs.facts.MatchFacts.join(outline.map.clone(), move parts)
+        f.complete(outline.known.schema)
         let done: u64 = std.perf.now_ns()
         std.sys.Stdio.write_out("${f.rounds.len()} rounds, ${f.players.len()} players, ${f.kills.len()} kills, ${f.replay.items.len()} items, ${f.replay.grenades.len()} grenades\n")?
         std.sys.Stdio.write_out("parts ${(read - started) / 1000} us, join ${(done - read) / 1000} us\n")?

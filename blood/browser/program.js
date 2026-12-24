@@ -3,6 +3,7 @@
 // so a demo has to be smaller than 4 GB.
 
 const [FIRST, SURE] = [1, 2];
+const DAMAGED = "this demo is damaged";
 
 /** Bytes a value of each column of the ticks takes, and at the end the numbers of the weapons. */
 const TICK_WIDTHS = [4, 2, 8, 1, 1, 4, 4, 4, 4, 4, 4, 4, 2, 2, 1, 8, 4];
@@ -87,8 +88,9 @@ export class Program {
     return Array.from({ length: words.length / 3 }, (_, i) => words.subarray(i * 3, i * 3 + 3));
   }
 
+  /** Gives where the full packet ends that this hunt was for, or zero if it is not in the piece. */
   look(hunts, hunt, piece, base) {
-    this.lend(piece, (at, length) => this.exports.omarcs_look(hunts, hunt, at, length, base));
+    return this.lend(piece, (at, length) => this.exports.omarcs_look(hunts, hunt, at, length, base)) >>> 0;
   }
 
   /** Where the full packets are, as `[from, to]`. None if that is not certain. */
@@ -123,11 +125,21 @@ export class Program {
 
   // Reading the parts.
 
+  /** How much of a demo tells how the rest is written, or zero if `head` is too short. */
+  preface(head) {
+    return this.lend(head, (at, length) => this.exports.omarcs_preface(at, length)) >>> 0;
+  }
+
   /** Learns what all parts of a demo have in common, instead of what it knew before. */
   learn(small) {
     if (this.learned) this.exports.omarcs_unlearn(this.learned);
     this.learned = this.lend(small, (at, length) => this.exports.omarcs_learn(at, length));
-    if (!this.learned) throw new Error("this demo is damaged");
+    if (!this.learned) throw new Error(DAMAGED);
+  }
+
+  /** Learns the string tables of these full packets, one behind the other. */
+  learnTables(packets) {
+    if (!this.learned || !this.lend(packets, (at, length) => this.exports.omarcs_learn_tables(this.learned, at, length))) throw new Error(DAMAGED);
   }
 
   /** Room for a piece of a demo, which stays the same until somebody needs more. */
@@ -142,10 +154,21 @@ export class Program {
 
   /** Reads the part whose bytes were put into the room above. Nothing if it is no part. */
   read({ length, to, last, first, sure }) {
+    if (!this.learned) throw new Error(DAMAGED);
     return this.among([8], ([rows]) => {
       const lists = this.exports.omarcs_read(this.learned, this.window.at, length, to, last, (first ? FIRST : 0) | (sure ? SURE : 0), rows, 1);
       return lists ? { lists, rows: new BigUint64Array(this.memory, rows, 1)[0] } : null;
     });
+  }
+
+  /** Forgets the lists of a part that nobody will join. */
+  dropPart(lists) {
+    this.exports.omarcs_drop_part(lists);
+  }
+
+  /** Forgets the rows of a part. */
+  dropRows(rows) {
+    this.exports.omarcs_drop_rows(rows);
   }
 
   /** The lists of a part, ready for another program. This one forgets them. */
@@ -180,7 +203,7 @@ export class Program {
 
   // Joining them.
 
-  /** Joins the lists of all parts, which it then forgets. */
+  /** Joins the lists of all parts, which it then forgets, as far as it takes to know the rounds. */
   join(lists) {
     return this.among([lists.length * 8], ([at]) => {
       new BigUint64Array(this.memory, at, lists.length).set(lists);
@@ -223,17 +246,27 @@ export class Program {
     for (let row = 0; row < held.length; row++) held[row] = numbers[held[row]];
   }
 
-  /** All facts but the rows, and where the rows of each column belong. It then forgets them. */
-  columns(joined, rows, spotted) {
+  /** Finds all other facts. Gives the columns in front of those of the rows, and the ones behind. */
+  complete(joined) {
+    this.exports.omarcs_complete(this.learned, joined);
+    return [0, 1].map((behind) => this.written(this.exports.omarcs_columns(joined, behind)));
+  }
+
+  /** What stands in front of the values in each column of the rows, and where the values belong. It then forgets the facts. */
+  heads(joined, rows, spotted) {
     return this.among([SPOTTED_BY * 4 + 4], ([at]) => {
-      const facts = this.exports.omarcs_columns(joined, rows, spotted, at, SPOTTED_BY + 1);
+      const heads = this.exports.omarcs_heads(joined, rows, spotted, at, SPOTTED_BY + 1);
       const ends = new Uint32Array(this.memory, at, SPOTTED_BY + 1).slice();
-      const size = this.exports.omarcs_size(facts) >>> 0;
-      const bytes = this.among([size], ([to]) => {
-        this.exports.omarcs_bytes(facts, to, size);
-        return this.bytes(to, size).slice();
-      });
-      return { bytes, ends };
+      return { bytes: this.written(heads), ends };
+    });
+  }
+
+  /** Bytes the program has written, which it then forgets. */
+  written(bytes) {
+    const size = this.exports.omarcs_size(bytes) >>> 0;
+    return this.among([size], ([at]) => {
+      this.exports.omarcs_bytes(bytes, at, size);
+      return this.bytes(at, size).slice();
     });
   }
 }

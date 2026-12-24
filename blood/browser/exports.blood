@@ -32,10 +32,14 @@ pub fn wishes(hunts: u64, mut out: [u32]) -> u32 {
     count
 }
 
-/// Shows a hunt what it wished for. `base` is where the piece starts.
+/// Shows a hunt what it wished for. `base` is where the piece starts. Gives where
+/// the full packet ends that it was looking for, or zero if it is not there.
 @export("omarcs_look")
-pub fn look(hunts: u64, hunt: u32, piece: [u8], base: u32) {
-    std.hot.with_box_mut<omarcs.demo.Hunts, ()>(hunts) { h => h.look(hunt.to_u64(), piece, base.to_u64()) }
+pub fn look(hunts: u64, hunt: u32, piece: [u8], base: u32) -> u32 {
+    std.hot.with_box_mut<omarcs.demo.Hunts, u32>(hunts) { h =>
+        h.look(hunt.to_u64(), piece, base.to_u64())
+        h.end_of(hunt.to_u64()).to_u32()
+    }
 }
 
 /// Ends the hunt. Gives how many full packets there are, and where each starts
@@ -86,6 +90,10 @@ pub fn walked(walk: u64, mut places: [omarcs.demo.Spotted], mut end: [u32]) -> u
 
 // Reading the parts.
 
+/// How much of a Demo tells how the rest of it is written. Zero if `head` is too short.
+@export("omarcs_preface")
+pub fn preface(head: [u8]) -> u32 { omarcs.demo.preface(head).to_u32() }
+
 /// What is needed to read the parts of a Demo, and what helps to do so fast.
 priv struct Learned { outline: omarcs.demo.Outline, strides: omarcs.demo.Strides }
 
@@ -99,6 +107,16 @@ pub fn learn(small: [u8]) -> u64 {
     let .Some(o) = move outline else { return 0 }
     let t: omarcs.demo.Strides = omarcs.demo.Strides.new(o.known)
     std.hot.box_new(Learned { outline: move o, strides: move t })
+}
+
+/// Takes in full packets that were not in `small`. All parts need to know about
+/// all of them. Gives zero if they are broken.
+@export("omarcs_learn_tables")
+pub fn learn_tables(learned: u64, packets: [u8]) -> u32 {
+    let l: Learned = std.hot.box_take<Learned>(learned)
+    let fine: bool = try { l.outline.add_tables(packets)?; true } catch { _ => false }
+    std.hot.box_put(learned, move l)
+    if fine { 1 } else { 0 }
 }
 
 @export("omarcs_unlearn")
@@ -129,22 +147,39 @@ pub fn read(learned: u64, piece: [u8], to: u32, last: u32, flags: u32, mut rows:
     std.hot.box_new(move s)
 }
 
+/// Forgets a part nobody will ask for.
+@export("omarcs_drop_part")
+pub fn drop_part(part: u64) { std.hot.box_drop<omarcs.demo.Segment>(part) }
+
+/// Forgets the rows of a part.
+@export("omarcs_drop_rows")
+pub fn drop_rows(rows: u64) { std.hot.box_drop<omarcs.demo.Rows>(rows) }
+
 // Joining them.
 
 /// The facts, and the weapons the rows name.
 priv struct Joined { facts: omarcs.facts.MatchFacts, weapons: omarcs.demo.Names = omarcs.demo.Names {} }
 
-/// Joins the lists of all parts, and forgets them.
+/// Joins the lists of all parts as far as it takes to know the rounds, and
+/// forgets them.
 @export("omarcs_join")
 pub fn join(learned: u64, lists: [u64]) -> u64 {
     let l: Learned = std.hot.box_take<Learned>(learned)
     let parts: Vec<omarcs.demo.Segment> = Vec.with_capacity(lists.len())
     for part in lists { parts.push(std.hot.box_into_inner<omarcs.demo.Segment>(part)) }
-    let facts: omarcs.facts.MatchFacts = provide { std.tasks.PoolTasks } {
-        omarcs.facts.MatchFacts.join(l.outline.map.clone(), move parts, l.outline.known.schema)
-    }
+    let facts: omarcs.facts.MatchFacts = omarcs.facts.MatchFacts.join(l.outline.map.clone(), move parts)
     std.hot.box_put(learned, move l)
     std.hot.box_new(Joined { facts: move facts })
+}
+
+/// Finds all other facts.
+@export("omarcs_complete")
+pub fn complete(learned: u64, joined: u64) {
+    let l: Learned = std.hot.box_take<Learned>(learned)
+    let j: Joined = std.hot.box_take<Joined>(joined)
+    provide { std.tasks.PoolTasks } { j.facts.complete(l.outline.known.schema) }
+    std.hot.box_put(joined, move j)
+    std.hot.box_put(learned, move l)
 }
 
 /// Which ticks of which part lie in which round. Gives how many such spans there
@@ -206,14 +241,24 @@ pub fn weapons(joined: u64, weapons: [u32], mut numbers: [u16]) {
     std.hot.box_put(joined, move j)
 }
 
-/// Writes all facts but the values of the rows, and forgets them. `ends` gets
-/// where the rows of each column belong.
+/// Writes the columns of the facts in front of those of the rows, or the ones
+/// behind them.
 @export("omarcs_columns")
-pub fn columns(joined: u64, rows: u32, spotted: u32, mut ends: [u32]) -> u64 {
+pub fn columns(joined: u64, behind: u32) -> u64 {
+    std.hot.with_box<Joined, u64>(joined) { j =>
+        let c: omarcs.facts.Columns = if behind == 0 { omarcs.facts.Columns.before_ticks(j.facts) } else { omarcs.facts.Columns { out: [] } }
+        if behind != 0 { c.after_ticks(j.facts) }
+        std.hot.box_new(move c.out)
+    }
+}
+
+/// Writes what stands in front of the values in each column of the rows, and
+/// forgets the facts. `ends` gets where the values belong.
+@export("omarcs_heads")
+pub fn heads(joined: u64, rows: u32, spotted: u32, mut ends: [u32]) -> u64 {
     let j: Joined = std.hot.box_into_inner<Joined>(joined)
-    let c: omarcs.facts.Columns = omarcs.facts.Columns.before_ticks(j.facts)
+    let c: omarcs.facts.Columns = omarcs.facts.Columns { out: [] }
     c.tick_heads(j.weapons, rows.to_u64(), spotted.to_u64(), mut ends)
-    c.after_ticks(j.facts)
     std.hot.box_new(move c.out)
 }
 

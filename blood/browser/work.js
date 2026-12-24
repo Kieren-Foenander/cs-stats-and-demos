@@ -45,8 +45,14 @@ export class Work {
   }
 
   learn(small) {
+    // There are some left if something went wrong the last time.
+    for (const rows of this.rows.values()) this.program.dropRows(rows);
     this.rows.clear();
     this.program.learn(small);
+  }
+
+  learnTables(packets) {
+    this.program.learnTables(packets);
   }
 
   /** Reads a part. Gives its lists, or nothing if this is no part. The rows stay here. */

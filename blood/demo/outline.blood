@@ -115,6 +115,33 @@ priv fn full_tables(demo: [u8], at: u64) -> Result<Tables, Broken> {
     } catch { e => .Err(e) }
 }
 
+/// How much of a Demo comes before its first packet, or zero if `head` is too
+/// short to tell. This says how everything after it is written.
+pub fn preface(head: [u8]) -> u64 {
+    let at: u64 = HEADER_LEN
+    while at + 16 <= head.len() {
+        let f: Frame = frame_at(head, at) catch { _ => { return 0 } }
+        if f.kind() == DEM_PACKET { return at }
+        if f.kind() == DEM_FULL_PACKET || f.kind() == DEM_STOP { return 0 }
+        at = f.end()
+    }
+    0
+}
+
+/// Takes in the string tables of full packets, which stand one behind the other.
+pub fn Outline.add_tables(mut o: Outline, packets: [u8]) fails { Broken } {
+    let at: u64 = 0
+    while at < packets.len() {
+        let f: Frame = frame_at(packets, at)?
+        if f.kind() != DEM_FULL_PACKET || f.end() > packets.len() { fail Broken.Malformed }
+        match full_tables(packets, at) {
+            .Ok(t) => o.known.tables.take_over(t)
+            .Err(e) => { fail e }
+        }
+        at = f.end()
+    }
+}
+
 /// Reads what is at the start of a Demo, and finds its parts.
 pub fn Outline.read(demo: [u8]) -> Outline needs { std.tasks.Tasks } fails { Broken } {
     if demo.len() < HEADER_LEN || !std.bytes.starts_with(demo, MAGIC) { fail Broken.NotADemo }
