@@ -339,6 +339,32 @@ pub enum Camera {
     Path { points: Vec<Point> },
 }
 
+impl Camera {
+    /// The same camera with its place left to be found, if it can be.
+    pub fn anywhere(&self) -> Option<Self> {
+        match self {
+            Self::Follow { who, .. } => Some(Self::Follow {
+                who: who.clone(),
+                angle: None,
+                distance: None,
+                height: None,
+                drift: None,
+                fov: None,
+            }),
+            Self::Tripod { who, push, .. } => Some(Self::Tripod {
+                who: who.clone(),
+                angle: None,
+                distance: None,
+                height: None,
+                fov: None,
+                aim: None,
+                push: *push,
+            }),
+            _ => None,
+        }
+    }
+}
+
 fn hero() -> String {
     HERO.to_owned()
 }

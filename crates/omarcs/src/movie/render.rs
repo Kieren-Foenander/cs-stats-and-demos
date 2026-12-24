@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 
 use super::cut::{Cut, Reel, cut};
 use super::library::{self, Status};
-use super::script::Script;
+use super::montage::Film;
+use super::script::{CaptionStyle, Script};
 use super::set::Set;
 use crate::loaded::LoadedMatch;
 use crate::{config, serve};
@@ -37,6 +38,13 @@ const BROWSERS: [&str; 6] = [
 pub enum Job {
     /// The whole video; a draft is smaller and rougher, and takes far less time.
     Video { draft: bool },
+    /// A clip of a montage: its pictures and the sound of the game alone, kept
+    /// next to its script until something about it changes.
+    Clip {
+        draft: bool,
+        first: bool,
+        last: bool,
+    },
     /// One picture with `each` stills of some shots, or of all if none are named.
     Stills { shots: Vec<usize>, each: usize },
 }
@@ -56,6 +64,10 @@ pub struct Studio {
     frames: Mutex<Option<ChildStdin>>,
     news: Mutex<Sender<News>>,
 }
+
+/// What `take` writes a file for, once the page is done.
+const POSTER: &str = "poster.jpg";
+const SOUND: &str = "sound.wav";
 
 impl Studio {
     pub fn reel(&self) -> Value {
@@ -88,9 +100,9 @@ impl Studio {
                 }
                 self.tell(News::Frame(number.parse()?));
             }
-            ["sound"] => fs::write(self.folder.join("sound.wav"), body)?,
+            ["sound"] => fs::write(self.folder.join(SOUND), body)?,
             ["sheet"] => fs::write(self.folder.join("sheet.jpg"), body)?,
-            ["poster"] => fs::write(self.folder.join("poster.jpg"), body)?,
+            ["poster"] => fs::write(self.folder.join(POSTER), body)?,
             ["step"] => self.tell(News::Said(text())),
             ["done"] => self.tell(News::Done),
             ["failed"] => self.tell(News::Failed(text())),
@@ -110,6 +122,12 @@ pub fn plan(script: &Script, loaded: &LoadedMatch) -> Result<Cut> {
 /// Runs a job for a stored movie and keeps its status up to date. Returns the
 /// file it made.
 pub fn make(id: &str, job: Job, loaded: Option<&LoadedMatch>) -> Result<PathBuf> {
+    if library::is_montage(id) {
+        let Job::Video { draft } = job else {
+            bail!("{id} is a montage; look at its clips one by one, such as {id}.1");
+        };
+        return montage(id, draft);
+    }
     let script = library::open(id)?;
     let mut status = Status {
         state: "making".into(),
@@ -138,15 +156,13 @@ pub fn make(id: &str, job: Job, loaded: Option<&LoadedMatch>) -> Result<PathBuf>
         };
         let mut cut = plan(&script, loaded)?;
         if job == (Job::Video { draft: true }) {
-            let [width, height] = cut.reel.size;
-            cut.reel.size = [(width / 2) & !1, (height / 2) & !1];
-            cut.reel.fps = cut.reel.fps.min(30);
+            rougher(&mut cut.reel);
         }
         status.seconds = cut.reel.seconds;
         // One at a time: two would share the graphics card and both take longer.
         let _turn = match job {
             Job::Stills { .. } => None,
-            Job::Video { .. } => Some(turn(|| {
+            Job::Video { .. } | Job::Clip { .. } => Some(turn(|| {
                 status.step = "Waiting for another movie".into();
                 report(&status);
             })?),
@@ -162,7 +178,65 @@ pub fn make(id: &str, job: Job, loaded: Option<&LoadedMatch>) -> Result<PathBuf>
             },
         )
     })();
-    match &result {
+    if !quiet {
+        finish(id, status, &result);
+    }
+    result
+}
+
+/// Films the clips of a montage that are new or have changed, and puts them
+/// together on their music.
+fn montage(id: &str, draft: bool) -> Result<PathBuf> {
+    let mut status = Status {
+        state: "making".into(),
+        step: "Reading the matches".into(),
+        draft,
+        process: Some(std::process::id()),
+        ..library::status(id)
+    };
+    status.progress = 0.0;
+    status.message.clear();
+    let _ = library::set_status(id, &status);
+    let result = (|| {
+        let mut film = super::montage::plan(&library::open_montage(id)?)?;
+        status.seconds = film.seconds;
+        let _turn = turn(|| {
+            status.step = "Waiting for another movie".into();
+            let _ = library::set_status(id, &status);
+        })?;
+        let count = film.clips.len();
+        let mut clips = Vec::new();
+        for (index, cut) in film.clips.iter_mut().enumerate() {
+            let job = Job::Clip {
+                draft,
+                first: index == 0,
+                last: index + 1 == count,
+            };
+            if draft {
+                rougher(&mut cut.reel);
+            }
+            let (from, share) = (film.starts[index], cut.reel.seconds);
+            clips.push(clip(&cut.reel, &job, &mut |step, progress| {
+                status.step = format!("Clip {} of {count}: {step}", index + 1);
+                status.progress = 0.97 * (from + share * progress) / film.seconds;
+                let _ = library::set_status(id, &status);
+            })?);
+        }
+        status.step = "Mixing the sound".into();
+        let _ = library::set_status(id, &status);
+        let home = library::folder(id)?;
+        let made = assemble(&film, &clips, &home)?;
+        if draft {
+            return Ok(made);
+        }
+        Ok(publish(&made, id).unwrap_or(made))
+    })();
+    finish(id, status, &result);
+    result
+}
+
+fn finish(id: &str, mut status: Status, result: &Result<PathBuf>) {
+    match result {
         Ok(file) => {
             status.state = "ready".into();
             status.progress = 1.0;
@@ -175,8 +249,90 @@ pub fn make(id: &str, job: Job, loaded: Option<&LoadedMatch>) -> Result<PathBuf>
     }
     status.process = None;
     status.step.clear();
-    report(&status);
-    result
+    let _ = library::set_status(id, &status);
+}
+
+/// Films one clip, unless exactly this was filmed before. Returns the folder
+/// that `clip.mp4` and `clip.wav` are in.
+fn clip(reel: &Reel, job: &Job, report: &mut dyn FnMut(&str, f32)) -> Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let home = library::folder(&reel.id)?;
+    let mut hash = Sha256::new();
+    // The music and its beats go over all clips in the end.
+    let mut shown = serde_json::to_value(reel)?;
+    if let Some(shown) = shown.as_object_mut() {
+        shown.remove("music");
+    }
+    hash.update(shown.to_string());
+    hash.update(format!("{job:?}"));
+    hash.update(fs::read(serve::web_root().join("main.js")).unwrap_or_default());
+    let key = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let mark = home.join("clip.key");
+    if fs::read_to_string(&mark).is_ok_and(|known| known == key) {
+        return Ok(home);
+    }
+    let _ = fs::remove_file(&mark);
+    draw(reel, job, &home, report)?;
+    fs::write(&mark, key)?;
+    Ok(home)
+}
+
+/// Puts filmed clips one after another and the music over all of them.
+fn assemble(film: &Film, clips: &[PathBuf], home: &Path) -> Result<PathBuf> {
+    tidy(home);
+    let scratch = Scratch(home.join(format!("work-{}", std::process::id())));
+    fs::create_dir_all(&scratch.0)?;
+    let mut files = film
+        .score
+        .as_ref()
+        .map_or_else(Vec::new, |score| score.files.clone());
+    let songs = files.len();
+    files.extend(clips.iter().map(|clip| clip.join("clip.wav")));
+    let told = json!({
+        "job": "mix",
+        "seconds": film.seconds,
+        "parts": film.score.as_ref().map(|score| &score.parts),
+        "clips": film.clips.iter().zip(&film.starts).enumerate().map(|(index, (cut, start))| json!({
+            "file": songs + index,
+            "start": start,
+            "enter": cut.reel.shots.first().map(|shot| shot.enter),
+            "hits": cut.reel.shots.iter().flat_map(|shot| {
+                let lands = shot.caption.as_ref().filter(|caption| caption.style == CaptionStyle::Punch);
+                shot.kills.iter().map(|(second, _)| *second).chain(lands.map(|_| shot.said + 0.06))
+                    .map(move |second| start + shot.start + second)
+            }).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    });
+    let reel = &film.clips[0].reel;
+    watch(told, files, None, &scratch.0, reel, &mut |_, _| {})?;
+    let list = scratch.0.join("clips.txt");
+    let quoted = |path: PathBuf| path.display().to_string().replace('\'', "'\\''");
+    let lines = clips
+        .iter()
+        .map(|clip| format!("file '{}'\n", quoted(clip.join("clip.mp4"))));
+    fs::write(&list, lines.collect::<String>())?;
+    let movie = scratch.0.join("movie.mp4");
+    join(
+        &["-f", "concat", "-safe", "0"],
+        &list,
+        &scratch.0.join(SOUND),
+        &movie,
+    )?;
+    let _ = fs::copy(clips[clips.len() - 1].join(POSTER), home.join(POSTER));
+    let kept = home.join("movie.mp4");
+    fs::rename(&movie, &kept)?;
+    Ok(kept)
+}
+
+/// Half the size and at most 30 frames a second, for a draft.
+fn rougher(reel: &mut Reel) {
+    let [width, height] = reel.size;
+    reel.size = [(width / 2) & !1, (height / 2) & !1];
+    reel.fps = reel.fps.min(30);
 }
 
 /// Waits until no other movie is being made; the lock goes with the file.
@@ -220,7 +376,8 @@ fn draw(reel: &Reel, job: &Job, home: &Path, report: &mut dyn FnMut(&str, f32)) 
     fs::create_dir_all(&scratch.0)?;
     let silent = scratch.0.join("silent.mp4");
     let assets = serve::asset_root();
-    if matches!(job, Job::Video { .. })
+    let still = matches!(job, Job::Stills { .. });
+    if !still
         && !assets
             .join(format!("sounds/air/{}.ogg", reel.map))
             .is_file()
@@ -230,45 +387,26 @@ fn draw(reel: &Reel, job: &Job, home: &Path, report: &mut dyn FnMut(&str, f32)) 
     }
     let mut encoder = match job {
         Job::Stills { .. } => None,
-        Job::Video { .. } => Some(encode(reel, &silent, &scratch.0.join("ffmpeg.log"))?),
+        _ => Some(encode(reel, &silent, &scratch.0.join("ffmpeg.log"))?),
     };
-    let (sender, news) = mpsc::channel();
     let (only, each) = match job {
         Job::Stills { shots, each } => (shots.clone(), (*each).max(1)),
-        Job::Video { .. } => (Vec::new(), 1),
+        _ => (Vec::new(), 1),
     };
-    let studio = Arc::new(Studio {
-        reel: json!({ "reel": reel, "only": only, "each": each, "job": match job {
-            Job::Stills { .. } => "stills",
-            Job::Video { draft: true } => "draft",
-            Job::Video { draft: false } => "video",
-        }}),
-        music: reel
-            .music
-            .as_ref()
-            .map_or_else(Vec::new, |music| music.files.clone()),
-        folder: scratch.0.clone(),
-        frames: Mutex::new(encoder.as_mut().and_then(|encoder| encoder.0.stdin.take())),
-        news: Mutex::new(sender),
-    });
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let port = listener.local_addr()?.port();
-    let site = Arc::clone(&studio);
-    thread::spawn(move || serve::listen(&listener, serve::web_root(), Some(site)));
-    let mut browser = Ends(browse(
-        &format!("http://localhost:{port}/#/studio"),
-        &scratch.0,
-        reel.size,
-    )?);
-    report("Loading the map", 0.0);
-    follow(&news, &mut browser.0, reel, report)?;
-    drop(browser);
-    // Closing the pipe tells FFmpeg that this was all.
-    studio
-        .frames
-        .lock()
-        .unwrap_or_else(|lock| lock.into_inner())
-        .take();
+    let told = json!({ "reel": reel, "only": only, "each": each, "job": match job {
+        Job::Stills { .. } => "stills",
+        Job::Video { draft: true } | Job::Clip { draft: true, .. } => "draft",
+        _ => "video",
+    }, "clip": match job {
+        Job::Clip { first, last, .. } => Some(json!({ "first": first, "last": last })),
+        _ => None,
+    }});
+    let music = reel
+        .music
+        .as_ref()
+        .map_or_else(Vec::new, |music| music.files.clone());
+    let pipe = encoder.as_mut().and_then(|encoder| encoder.0.stdin.take());
+    watch(told, music, pipe, &scratch.0, reel, report)?;
     if let Job::Stills { .. } = job {
         let sheet = home.join("sheet.jpg");
         fs::rename(scratch.0.join("sheet.jpg"), &sheet).context("no stills were made")?;
@@ -282,15 +420,60 @@ fn draw(reel: &Reel, job: &Job, home: &Path, report: &mut dyn FnMut(&str, f32)) 
             last_words(&scratch.0.join("ffmpeg.log"))
         );
     }
+    if matches!(job, Job::Clip { .. }) {
+        let _ = fs::rename(scratch.0.join(POSTER), home.join(POSTER));
+        fs::rename(scratch.0.join(SOUND), home.join("clip.wav"))?;
+        let kept = home.join("clip.mp4");
+        fs::rename(&silent, &kept)?;
+        return Ok(kept);
+    }
     let movie = scratch.0.join("movie.mp4");
-    join(&silent, &scratch.0.join("sound.wav"), &movie)?;
-    let _ = fs::rename(scratch.0.join("poster.jpg"), home.join("poster.jpg"));
+    join(&[], &silent, &scratch.0.join(SOUND), &movie)?;
+    let _ = fs::rename(scratch.0.join(POSTER), home.join(POSTER));
     let kept = home.join("movie.mp4");
     fs::rename(&movie, &kept)?;
     if *job == (Job::Video { draft: true }) {
         return Ok(kept);
     }
-    Ok(publish(&kept, reel).unwrap_or(kept))
+    Ok(publish(&kept, &reel.id).unwrap_or(kept))
+}
+
+/// Has the studio page do what it is told, until it is done.
+fn watch(
+    told: Value,
+    files: Vec<PathBuf>,
+    frames: Option<ChildStdin>,
+    folder: &Path,
+    reel: &Reel,
+    report: &mut dyn FnMut(&str, f32),
+) -> Result<()> {
+    let (sender, news) = mpsc::channel();
+    let studio = Arc::new(Studio {
+        reel: told,
+        music: files,
+        folder: folder.to_owned(),
+        frames: Mutex::new(frames),
+        news: Mutex::new(sender),
+    });
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let port = listener.local_addr()?.port();
+    let site = Arc::clone(&studio);
+    thread::spawn(move || serve::listen(&listener, serve::web_root(), Some(site)));
+    let mut browser = Ends(browse(
+        &format!("http://localhost:{port}/#/studio"),
+        folder,
+        reel.size,
+    )?);
+    report("Loading the map", 0.0);
+    follow(&news, &mut browser.0, reel, report)?;
+    drop(browser);
+    // Closing the pipe tells FFmpeg that this was all.
+    studio
+        .frames
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner())
+        .take();
+    Ok(())
 }
 
 /// Waits for the page, passing on how far it is.
@@ -450,9 +633,9 @@ fn encode(reel: &Reel, target: &Path, log: &Path) -> Result<Ends> {
         .context("making movies needs FFmpeg")
 }
 
-fn join(silent: &Path, sound: &Path, target: &Path) -> Result<()> {
+fn join(how: &[&str], silent: &Path, sound: &Path, target: &Path) -> Result<()> {
     let mut command = ffmpeg();
-    command.arg("-i").arg(silent);
+    command.args(how).arg("-i").arg(silent);
     if sound.is_file() {
         command.arg("-i").arg(sound);
         command.args(["-c:a", "aac", "-b:a", "320k", "-shortest"]);
@@ -481,10 +664,10 @@ fn last_words(log: &Path) -> String {
 
 /// Puts the finished movie where people look for videos. It takes no extra
 /// space where both are on one disk.
-fn publish(kept: &Path, reel: &Reel) -> Result<PathBuf> {
+fn publish(kept: &Path, id: &str) -> Result<PathBuf> {
     let folder = config::home_dir().join("Videos/omarCS");
     fs::create_dir_all(&folder)?;
-    let target = folder.join(format!("{}.mp4", reel.id));
+    let target = folder.join(format!("{id}.mp4"));
     if target.exists() {
         fs::remove_file(&target)?;
     }

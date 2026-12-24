@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::montage::{Montage, clip_id};
 use super::script::{Music, Script};
 use super::set::safe_id;
 use crate::{config, serve};
@@ -17,13 +18,78 @@ pub fn root() -> PathBuf {
         .map_or_else(|| config::data_home().join("omarcs/movies"), PathBuf::from)
 }
 
-/// The folder of a movie, which has to exist already.
+/// Where a movie belongs. Clip 3 of the montage `best` is `best.3`.
+fn place(id: &str) -> Result<PathBuf> {
+    let clip = id
+        .rsplit_once('.')
+        .filter(|(_, clip)| !clip.is_empty() && clip.bytes().all(|byte| byte.is_ascii_digit()));
+    let whole = clip.map_or(id, |(whole, _)| whole);
+    if !safe_id(whole) {
+        bail!("there is no movie {id:?}");
+    }
+    let folder = root().join(whole);
+    Ok(clip.map_or(folder.clone(), |(_, clip)| {
+        folder.join(format!("clip-{clip}"))
+    }))
+}
+
+/// The folder of a movie or a montage, which has to exist already.
 pub fn folder(id: &str) -> Result<PathBuf> {
-    let folder = root().join(id);
-    if !safe_id(id) || !folder.join("script.json").is_file() {
+    let folder = place(id)?;
+    if !["script.json", "montage.json"]
+        .iter()
+        .any(|name| folder.join(name).is_file())
+    {
         bail!("there is no movie {id:?}");
     }
     Ok(folder)
+}
+
+pub fn is_montage(id: &str) -> bool {
+    place(id).is_ok_and(|folder| folder.join("montage.json").is_file())
+}
+
+pub fn open_montage(id: &str) -> Result<Montage> {
+    let text = fs::read_to_string(folder(id)?.join("montage.json"))
+        .with_context(|| format!("{id} is not a montage"))?;
+    serde_json::from_str(&text).with_context(|| format!("the montage {id} cannot be read"))
+}
+
+pub fn save_montage(montage: &Montage) -> Result<()> {
+    write(
+        &place(&montage.id)?.join("montage.json"),
+        &serde_json::to_vec_pretty(montage)?,
+    )
+}
+
+/// Makes room for a new montage and its clips.
+pub fn found(mut montage: Montage, clips: &mut [Script]) -> Result<Montage> {
+    montage.id = free("montage");
+    for (number, script) in montage.clips.iter().zip(clips) {
+        script.id = clip_id(&montage.id, *number);
+        save_new(script)?;
+    }
+    save_montage(&montage)?;
+    Ok(montage)
+}
+
+/// A number that no clip of a montage ever had.
+pub fn next_clip(id: &str) -> Result<usize> {
+    let taken = fs::read_dir(folder(id)?)?.flatten().filter_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        name.strip_prefix("clip-")?.parse::<usize>().ok()
+    });
+    Ok(taken.max().unwrap_or(0) + 1)
+}
+
+/// Saves a script under an id nobody has yet.
+pub fn save_new(script: &Script) -> Result<()> {
+    let folder = place(&script.id)?;
+    fs::create_dir_all(&folder)?;
+    write(
+        &folder.join("script.json"),
+        &serde_json::to_vec_pretty(script)?,
+    )
 }
 
 pub fn open(id: &str) -> Result<Script> {
@@ -35,12 +101,10 @@ pub fn open(id: &str) -> Result<Script> {
 pub fn save(script: &mut Script) -> Result<()> {
     if script.id.is_empty() {
         script.id = new_id(script);
-        fs::create_dir_all(root().join(&script.id))?;
-    } else {
-        folder(&script.id)?;
+        return save_new(script);
     }
     write(
-        &root().join(&script.id).join("script.json"),
+        &folder(&script.id)?.join("script.json"),
         &serde_json::to_vec_pretty(script)?,
     )
 }
@@ -65,11 +129,15 @@ fn new_id(script: &Script) -> String {
         .filter(|letter| letter.is_ascii_alphanumeric() || *letter == '-')
         .collect::<String>();
     let round = script.shots.first().map_or(0, |shot| shot.round);
-    let base = format!("{}-round-{round}", plain.trim_matches('-'));
+    free(&format!("{}-round-{round}", plain.trim_matches('-')))
+}
+
+/// A name with a number behind it if it is taken.
+fn free(base: &str) -> String {
     (1..)
         .map(|number| {
             if number == 1 {
-                base.clone()
+                base.to_owned()
             } else {
                 format!("{base}-{number}")
             }
@@ -131,15 +199,26 @@ fn since(file: &Path) -> Option<u64> {
 
 /// When the script was last changed, in seconds since 1970.
 pub fn changed(id: &str) -> u64 {
-    since(&root().join(id).join("script.json")).unwrap_or_default()
+    let folder = place(id).unwrap_or_default();
+    since(&folder.join("script.json"))
+        .or_else(|| since(&folder.join("montage.json")))
+        .unwrap_or_default()
 }
 
 /// When the video was made, if there is one.
 pub fn made(id: &str) -> Option<u64> {
-    since(&root().join(id).join("movie.mp4"))
+    since(&place(id).ok()?.join("movie.mp4"))
 }
 
-/// Every movie, newest first.
+/// Every montage there is.
+pub fn montages() -> Vec<Montage> {
+    let entries = fs::read_dir(root()).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| open_montage(&entry.file_name().into_string().ok()?).ok())
+        .collect()
+}
+
+/// Every movie of one match, newest first.
 pub fn all() -> Vec<(Script, Status, u64)> {
     let mut found = fs::read_dir(root())
         .into_iter()
@@ -159,6 +238,10 @@ pub fn all() -> Vec<(Script, Status, u64)> {
 pub struct Tune {
     #[serde(skip)]
     pub file: PathBuf,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub bpm: f32,
     #[serde(default)]
     pub beats: Vec<f32>,
     /// Where it opens up, in seconds.

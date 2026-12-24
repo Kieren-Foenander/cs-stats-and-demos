@@ -9,13 +9,15 @@ const RATE = 48000;
 const RISE = 0.2;
 const WHOOSH = 0.5;
 const HIT = 1.5;
+/** Seconds in which the sound of a clip comes and goes where clips meet. */
+const SEAM = 0.004;
 /** How loud music is brought to before it goes under the shots, in LUFS. */
 const UNDER = -17;
 /** And how loud the map is by itself. */
 const AIR = -37;
 
-/** All of a movie as one AudioBuffer. */
-export async function soundtrack(stage, reel, rounds) {
+/** All of a movie as one AudioBuffer; of a clip of a montage only what the game sounds like, for `montageSound`. */
+export async function soundtrack(stage, reel, rounds, clip = null) {
   const bank = await new SoundBank().open();
   const segments = reel.shots.map((shot) => {
     const round = rounds.get(shot.round);
@@ -31,8 +33,39 @@ export async function soundtrack(stage, reel, rounds) {
   });
   const mix = await mixSegments(bank, segments, { sampleRate: RATE });
   await breathe(mix, reel);
-  await dress(mix, reel, rounds);
-  return mixdown(mix, reel.music ? await music(reel) : null);
+  await dress(mix, reel, rounds, clip);
+  if (clip) return mix;
+  const duckAt = reel.shots.flatMap((shot) => [...shot.kills.map(([second]) => shot.start + second), ...(shot.caption?.text && shot.caption.style === "punch" ? [shot.start + shot.said + 0.06] : [])]);
+  return mixdown(mix, reel.music ? await music(reel.music.parts, reel.seconds, duckAt) : null);
+}
+
+/** The clips of a montage one after another, with their music over all of them. */
+export async function montageSound({ clips, parts, seconds }) {
+  const context = new OfflineAudioContext(2, Math.ceil(seconds * RATE), RATE);
+  const noise = hiss(context, WHOOSH);
+  for (const [index, { file, start, enter }] of clips.entries()) {
+    const source = new AudioBufferSourceNode(context, { buffer: await piece(file) });
+    const level = new GainNode(context, { gain: 0 });
+    const end = Math.min(clips[index + 1]?.start ?? seconds, start + source.buffer.duration);
+    // Cut, but without a click.
+    level.gain.setValueAtTime(0, start);
+    level.gain.linearRampToValueAtTime(1, start + SEAM);
+    level.gain.setValueAtTime(1, end - SEAM);
+    level.gain.linearRampToValueAtTime(0, end);
+    source.connect(level).connect(context.destination);
+    source.start(start);
+    source.stop(end);
+    // It rises over the end of the clip before.
+    if (index && (enter === "whip" || enter === "flash")) whoosh(context, noise, start - RISE, enter === "whip" ? 0.34 : 0.22);
+  }
+  const mix = await context.startRendering();
+  return mixdown(mix, parts ? await music(parts, seconds, clips.flatMap(({ hits }) => hits), true) : null);
+}
+
+async function piece(file) {
+  const reply = await fetch(`/api/studio/music/${file}`);
+  if (!reply.ok) throw new Error("The music of this movie could not be read.");
+  return decode(await reply.arrayBuffer(), RATE);
 }
 
 /** Lays what the map sounds like by itself under everything, so that quiet is never dead. */
@@ -62,16 +95,34 @@ async function breathe(mix, { map, seconds }) {
   }
 }
 
-/** The music of a movie, one stretch after another, which steps back for kills and big words. */
-async function music({ music: { parts }, seconds, shots }) {
+/** What is heard of a file, as one stretch per side. */
+function heard(buffer, file, parts, seconds) {
+  const stretches = parts.flatMap((part, index) => (part.file === file && part.volume > 0 ? [[part.from, part.from + (parts[index + 1]?.start ?? seconds) - part.start]] : []));
+  return [0, 1].map((side) => {
+    const channel = buffer.getChannelData(Math.min(side, buffer.numberOfChannels - 1));
+    const pieces = stretches.map(([from, to]) => channel.subarray(Math.round(from * RATE), Math.round(to * RATE)));
+    const all = new Float32Array(pieces.reduce((sum, { length }) => sum + length, 0));
+    let at = 0;
+    for (const one of pieces) {
+      all.set(one, at);
+      at += one.length;
+    }
+    return all;
+  });
+}
+
+/**
+ * The music of a movie, one stretch after another, which steps back at every
+ * second of `duckAt`. With `even`, songs are as loud as each other where they
+ * are heard, however quiet the rest of them is.
+ */
+async function music(parts, seconds, duckAt, even = false) {
   const context = new OfflineAudioContext(2, Math.ceil(seconds * RATE), RATE);
   const files = new Map();
   for (const { file } of parts) {
     if (files.has(file)) continue;
-    const reply = await fetch(`/api/studio/music/${file}`);
-    if (!reply.ok) throw new Error("The music of this movie could not be read.");
-    const buffer = await decode(await reply.arrayBuffer(), RATE);
-    const loud = loudness([0, 1].map((side) => buffer.getChannelData(Math.min(side, buffer.numberOfChannels - 1))), RATE);
+    const buffer = await piece(file);
+    const loud = loudness(even ? heard(buffer, file, parts, seconds) : [0, 1].map((side) => buffer.getChannelData(Math.min(side, buffer.numberOfChannels - 1))), RATE);
     files.set(file, { buffer, gain: 10 ** ((UNDER - loud) / 20) });
   }
   parts.forEach(({ file, start, from, volume, muffle, fade }, index) => {
@@ -94,7 +145,6 @@ async function music({ music: { parts }, seconds, shots }) {
     source.start(start, from, end - start);
   });
   const all = await context.startRendering();
-  const duckAt = shots.flatMap((shot) => [...shot.kills.map(([second]) => shot.start + second), ...(shot.caption?.text && shot.caption.style === "punch" ? [shot.start + shot.said + 0.06] : [])]);
   return mixMusic({ music: all, start: 0, seconds, duckAt, fadeOut: 1.6 });
 }
 
@@ -223,11 +273,13 @@ function drone(context, start, end, loud) {
 }
 
 /** Lays whooshes over the whips and deep hits under big words. */
-async function dress(mix, reel, rounds) {
+async function dress(mix, reel, rounds, clip) {
   const context = new OfflineAudioContext(2, mix.length, mix.sampleRate);
   const noise = hiss(context, WHOOSH);
-  for (const { start, enter, caption, said } of reel.shots) {
-    if (enter === "whip" || enter === "flash") whoosh(context, noise, Math.max(0, start - RISE), enter === "whip" ? 0.34 : 0.22);
+  for (const [index, { start, enter, caption, said }] of reel.shots.entries()) {
+    // The whoosh into a clip begins before it, where only the montage can put it.
+    const own = index > 0 || !clip;
+    if (own && (enter === "whip" || enter === "flash")) whoosh(context, noise, Math.max(0, start - RISE), enter === "whip" ? 0.34 : 0.22);
     if (caption?.text && ["title", "punch"].includes(caption.style)) hit(context, start + said + 0.06, caption.style === "title" ? 0.5 : 0.75);
   }
   tension(context, noise, reel, rounds);
@@ -272,27 +324,29 @@ function hit(context, start, loud) {
   source.stop(start + HIT);
 }
 
-/** An AudioBuffer as a WAV file of 16 bits. */
-export function wav(buffer) {
+/** An AudioBuffer as a WAV file of 16 bits, or of floats if it is mixed further. */
+export function wav(buffer, floats = false) {
   const { length, sampleRate, numberOfChannels: count } = buffer;
-  const view = new DataView(new ArrayBuffer(44 + length * count * 2));
+  const size = floats ? 4 : 2;
+  const view = new DataView(new ArrayBuffer(44 + length * count * size));
   const word = (at, text) => [...text].forEach((letter, index) => view.setUint8(at + index, letter.charCodeAt(0)));
   word(0, "RIFF");
-  view.setUint32(4, 36 + length * count * 2, true);
+  view.setUint32(4, 36 + length * count * size, true);
   word(8, "WAVEfmt ");
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
+  view.setUint16(20, floats ? 3 : 1, true);
   view.setUint16(22, count, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * count * 2, true);
-  view.setUint16(32, count * 2, true);
-  view.setUint16(34, 16, true);
+  view.setUint32(28, sampleRate * count * size, true);
+  view.setUint16(32, count * size, true);
+  view.setUint16(34, size * 8, true);
   word(36, "data");
-  view.setUint32(40, length * count * 2, true);
+  view.setUint32(40, length * count * size, true);
   const channels = Array.from({ length: count }, (_, channel) => buffer.getChannelData(channel));
   for (let at = 0, to = 44; at < length; at++) for (const channel of channels) {
-    view.setInt16(to, Math.max(-1, Math.min(1, channel[at])) * 32767, true);
-    to += 2;
+    if (floats) view.setFloat32(to, channel[at], true);
+    else view.setInt16(to, Math.max(-1, Math.min(1, channel[at])) * 32767, true);
+    to += size;
   }
   return view.buffer;
 }

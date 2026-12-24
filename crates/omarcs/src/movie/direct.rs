@@ -27,12 +27,38 @@ const SHORT: i32 = 40 * SECOND;
 const WAIT: i32 = 7 * SECOND;
 /// How long the shots of a wait are, in ticks: shorter and shorter.
 const PULSE: [i32; 9] = [88, 80, 72, 64, 60, 56, 52, 48, 44];
+/// How many of them a clip in the middle of a montage has time for.
+const BRIEF: usize = 5;
 /// How much of a wait at least lies between two of its shots.
 const SKIP: i32 = 40;
 /// How long before the last kill the movie goes back into the player's eyes.
 const APPROACH: i32 = 5 * SECOND / 2;
 
+/// What a movie is part of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// Nothing: it has a beginning and an end of its own.
+    #[default]
+    Alone,
+    /// A montage. Only its first clip has a title and only its last one an
+    /// end; the others go straight from their last kill into the next one.
+    First,
+    Middle,
+    Last,
+}
+
+impl Place {
+    fn opens(self) -> bool {
+        matches!(self, Self::Alone | Self::First)
+    }
+
+    fn ends(self) -> bool {
+        matches!(self, Self::Alone | Self::Last)
+    }
+}
+
 pub struct Wish {
+    pub place: Place,
     pub title: Option<String>,
     pub music: Option<Music>,
     pub look: Look,
@@ -48,6 +74,7 @@ struct Story<'a> {
     side: Side,
     /// The second of the track that belongs on the last kill after a wait.
     drop: Option<f32>,
+    place: Place,
     shots: Vec<Shot>,
 }
 
@@ -77,9 +104,10 @@ pub fn direct(set: &Set, match_id: &str, highlights: &[&Highlight], wish: Wish) 
                 .map_or(Side::Unknown, |kill| kill.attacker_side),
             kills,
             drop: wish.drop.filter(|_| last),
+            place: wish.place,
             shots: Vec::new(),
         };
-        story.tell(index == 0);
+        story.tell(index == 0 && matches!(wish.place, Place::Alone | Place::First));
         shots.append(&mut story.shots);
     }
     let what = highlights
@@ -93,11 +121,15 @@ pub fn direct(set: &Set, match_id: &str, highlights: &[&Highlight], wish: Wish) 
         });
     let place = map_title(&set.facts.map);
     let title = wish.title.unwrap_or(name);
-    if let Some(shot) = shots.first_mut() {
+    if let Some(shot) = shots
+        .first_mut()
+        .filter(|_| matches!(wish.place, Place::Alone | Place::First))
+    {
         shot.caption = Some(Caption {
             text: title.clone(),
             // Without giving away how it ends.
             small: match highlights {
+                _ if wish.place == Place::First => String::new(),
                 [only] => format!("{place} · Round {}", only.round),
                 _ => place.clone(),
             },
@@ -184,7 +216,9 @@ impl Story<'_> {
             self.impact(run[run.len() - 1], last);
             before = end + 38;
         }
-        self.close(before);
+        if self.place.ends() {
+            self.close(before);
+        }
     }
 
     fn first_tick(&self) -> i32 {
@@ -256,12 +290,14 @@ impl Story<'_> {
 
     /// Where they are, who with, and the name of the movie.
     fn open(&mut self, until: i32, first: bool) {
-        // A teammate falling says at once what is going on.
+        // A teammate falling says at once what is going on. Between other clips
+        // it only takes the eye off the player.
         let lost = self
             .set
             .facts
             .kills
             .iter()
+            .filter(|_| self.place.opens())
             .filter(|kill| kill.victim_side == self.side && kill.attacker_side != self.side)
             .filter(|kill| (until - 5 * SECOND..until - 3 * SECOND / 2).contains(&kill.tick))
             .filter_map(|kill| Some((kill.tick, kill.victim?)))
@@ -421,8 +457,13 @@ impl Story<'_> {
         let moments = self.moments(enemy, before, end);
         let mut count = 0;
         let mut long = 0;
-        while count < PULSE.len() && long + PULSE[count] + SKIP <= end - before {
-            long += PULSE[count];
+        let pulse = &PULSE[if self.place.ends() {
+            0
+        } else {
+            PULSE.len() - BRIEF
+        }..];
+        while count < pulse.len() && long + pulse[count] + SKIP <= end - before {
+            long += pulse[count];
             count += 1;
         }
         let Some(turns) = i32::try_from(count).ok().filter(|count| *count > 0) else {
@@ -431,7 +472,7 @@ impl Story<'_> {
         let spare = (end - before - long) / turns;
         let first = self.shots.len();
         let mut now = before;
-        for (turn, length) in PULSE[..count].iter().copied().enumerate() {
+        for (turn, length) in pulse[..count].iter().copied().enumerate() {
             let from = now + spare;
             // It begins with who is still out there, and ends with the player.
             let hero = (count - turn) % 2 == 1 && turn > 0;
@@ -534,15 +575,51 @@ impl Story<'_> {
         } else {
             "The kill as the player saw it"
         };
-        if let Some(shot) = self.shot(from, end + 38, Camera::Eyes { who: HERO.into() }, 1.0, note)
-            && slow
-        {
+        let hidden = match run {
+            [only] => self.hidden(only),
+            _ => None,
+        };
+        let Some(shot) = self.shot(from, end + 38, Camera::Eyes { who: HERO.into() }, 1.0, note)
+        else {
+            return;
+        };
+        if let Some((victim, zoom)) = hidden {
+            shot.xray = Some(victim);
+            shot.zoom = Some(zoom);
+            shot.to = shot.to.min(end + 25);
+            shot.ramps = [(end, end + 6, 0.3), (end + 6, end + 25, 0.55)]
+                .map(|(from, to, speed)| Ramp { from, to, speed })
+                .into();
+        } else if slow {
             shot.ramps = vec![Ramp {
                 from: end + 1,
                 to: end + 26,
                 speed: 0.35,
             }];
         }
+    }
+
+    /// Whom a kill hit that nobody would see happen, because they were far away
+    /// or behind something, and how many times closer it has to be.
+    fn hidden(&self, kill: &KillFact) -> Option<(String, f32)> {
+        const FAR: f32 = 26.0;
+        const PLAIN: f32 = 9.0;
+        let victim = kill.victim?;
+        let at = |who| Some(self.set.stance(who, kill.tick as f32 - 1.0)?.eyes());
+        let away = apart(at(self.set.hero)?, at(victim)?) / METRE;
+        let scoped = ["awp", "ssg08", "scar20", "g3sg1"]
+            .iter()
+            .any(|gun| kill.weapon.contains(gun))
+            && !kill.no_scope;
+        let covered = kill.through_smoke || kill.through_wall;
+        (covered || kill.no_scope || (away > FAR && !scoped)).then(|| {
+            let zoom = if scoped {
+                1.0
+            } else {
+                (away / PLAIN).clamp(1.0, 4.0)
+            };
+            (victim.0.to_string(), zoom)
+        })
     }
 
     /// A kill once more from where it hit, very slowly: the last one along with
@@ -562,7 +639,8 @@ impl Story<'_> {
                 0.2,
                 "With the bullet",
             )
-            .filter(|_| last),
+            // There is nothing to see from inside a wall.
+            .filter(|_| last && !kill.through_wall),
             self.plan(from, to, follow(&victim, None), 0.3, note),
             self.plan(from, to, tripod(&victim), 0.3, note),
         ]);
@@ -572,7 +650,8 @@ impl Story<'_> {
                 // Lands as the bullet does.
                 shot.caption = match self.kills.len() {
                     5.. => Some("ACE".to_owned()),
-                    count @ 3.. => Some(format!("{count}K")),
+                    // One after another they would only count.
+                    count @ 3.. if self.place == Place::Alone => Some(format!("{count}K")),
                     _ => None,
                 }
                 .map(|text| Caption {
@@ -827,6 +906,7 @@ mod tests {
             music: None,
             look: Look::default(),
             drop: Some(60.0),
+            place: Place::Alone,
         };
         let script = direct(&set, "match", &[&highlight], wish).unwrap();
         for kill in KILLS {

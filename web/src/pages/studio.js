@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { clock } from "../clock.js";
 import { FilmStage, knock } from "../movie/film.js";
 import { Lens } from "../movie/lens.js";
-import { soundtrack, wav } from "../movie/sound.js";
+import { montageSound, soundtrack, wav } from "../movie/sound.js";
 import { sideColor, Titles } from "../movie/titles.js";
 import { loadMatch, loadRound } from "../round.js";
 import { api, h, prepare } from "../ui.js";
@@ -42,7 +42,8 @@ export async function studioPage() {
 }
 
 async function film(page) {
-  const { reel, job, only, each } = await api("studio/reel");
+  const { reel, job, only, each, clip = null, ...montage } = await api("studio/reel");
+  if (job === "mix") return send("sound", wav(await montageSound(montage)));
   const match = await loadMatch(reel.matchId);
   const numbers = [...new Set(reel.shots.map(({ round }) => round))];
   const rounds = new Map();
@@ -65,10 +66,10 @@ async function film(page) {
   stage.resize();
   const titles = new Titles(reel, match, rounds);
   await titles.ready();
-  const camera = new Camera(stage, new Lens(stage.renderer, reel.size, reel.look), titles, reel, LAYERS[job]);
+  const camera = new Camera(stage, new Lens(stage.renderer, reel.size, reel.look), titles, reel, LAYERS[job], clip);
   if (job === "stills") return sheet(camera, rounds, only, each);
   await send("step", "Mixing the sound");
-  await send("sound", wav(await soundtrack(stage, reel, rounds)));
+  await send("sound", wav(await soundtrack(stage, reel, rounds, clip), clip !== null));
   await video(camera, rounds);
 }
 
@@ -81,8 +82,8 @@ function shape(stage, seat) {
 
 /** Takes single frames of a movie. */
 class Camera {
-  constructor(stage, lens, titles, reel, layers) {
-    Object.assign(this, { stage, lens, titles, reel, layers });
+  constructor(stage, lens, titles, reel, layers, clip) {
+    Object.assign(this, { stage, lens, titles, reel, layers, ends: clip?.last ?? true });
   }
 
   /** Gets ready for a shot, so that nothing appears late in it. */
@@ -124,7 +125,7 @@ class Camera {
     }
     stage.game.repeats = false;
     const words = titles.paint(written ? shot : { ...shot, caption: null, clock: null }, second, { stage, hero: stage.across(shot), blind: shot.seat === null ? 0 : stage.round.blind(shot.seat, stage.tick) * 0.92 });
-    const last = index === reel.shots.length - 1;
+    const last = this.ends && index === reel.shots.length - 1;
     const flash = shot.enter === "flash" ? Math.max(0, 1 - second / FLASH) ** 2 * 0.8 : 0;
     const fade = Math.min(shot.enter === "fade" ? second / FADE : 1, last ? (shot.seconds - second) / FADE : 1);
     lens.finish(words, { knock: written ? knock(shot, second) : 0, flash: written ? flash : 0, fade: written ? Math.max(0, Math.min(1, fade)) : 1, seed, gain: this.gain, ghost: ghost === null ? null : shape(stage, ghost) });

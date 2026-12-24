@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::library;
+use super::montage::{Montage, clip_id};
 use super::render;
 use super::script::{Look, Music};
 use super::{Order, highlights as find, order};
@@ -39,10 +40,12 @@ pub fn highlights(query: &str) -> Result<Value> {
 }
 
 pub fn list() -> Result<Value> {
-    let movies = library::all()
+    let mut movies = library::all()
         .into_iter()
         .map(|(script, status, when)| card(&script, &status, when))
+        .chain(library::montages().iter().filter_map(|it| of(it).ok()))
         .collect::<Vec<_>>();
+    movies.sort_by_key(|movie| std::cmp::Reverse(movie["changed"].as_u64()));
     Ok(json!({ "movies": movies, "music": library::music().ok() }))
 }
 
@@ -57,7 +60,43 @@ fn card(script: &super::script::Script, status: &library::Status, when: u64) -> 
     })
 }
 
+/// A montage as a movie among others, with the map of its best clip, the last.
+fn of(montage: &Montage) -> Result<Value> {
+    let best = montage.clips.last().context("the montage has no clips")?;
+    let id = &montage.id;
+    let script = library::open(&clip_id(id, *best))?;
+    let mut about = card(&script, &library::status(id), library::changed(id));
+    about["id"] = json!(id);
+    about["title"] = json!(montage.title);
+    about["subtitle"] = json!(format!("Montage of {} highlights", montage.clips.len()));
+    about["clips"] = json!(montage.clips.len());
+    for (what, file) in [("poster", "poster.jpg"), ("ready", "movie.mp4")] {
+        about[what] = json!(folder(id)?.join(file).is_file());
+    }
+    about["made"] = json!(library::made(id));
+    Ok(about)
+}
+
 pub fn one(id: &str) -> Result<Value> {
+    if library::is_montage(id) {
+        let montage = library::open_montage(id)?;
+        let mut about = of(&montage)?;
+        about["clips"] = montage
+            .clips
+            .iter()
+            .map(|clip| {
+                let clip = clip_id(id, *clip);
+                let script = library::open(&clip)?;
+                Ok(card(
+                    &script,
+                    &library::status(&clip),
+                    library::changed(&clip),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .into();
+        return Ok(about);
+    }
     let script = library::open(id)?;
     let mut about = card(&script, &library::status(id), library::changed(id));
     about["script"] = json!(script);

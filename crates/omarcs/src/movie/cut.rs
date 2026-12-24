@@ -160,7 +160,19 @@ pub fn cut(set: &Set, script: &Script) -> Result<Cut> {
     let mut now = 0.0;
     for (index, shot) in script.shots.iter_mut().enumerate() {
         let clock = Clock::new(shot);
-        let take = rig::film(set, shot, &clock).with_context(|| format!("shot {}", index + 1))?;
+        let take = match (rig::film(set, shot, &clock), shot.camera.anywhere()) {
+            // Its times moved onto the beat, and there it does not fit.
+            (Err(_), Some(camera)) => {
+                shot.camera = camera;
+                notes.push(format!(
+                    "Shot {} had no room for its camera, so another was chosen.",
+                    index + 1
+                ));
+                rig::film(set, shot, &clock)
+            }
+            (take, _) => take,
+        }
+        .with_context(|| format!("shot {}", index + 1))?;
         if take.seen < 0.75 {
             notes.push(format!(
                 "Shot {} shows who it is about only {:.0}% of the time; try another camera or other ticks.",

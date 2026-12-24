@@ -1,8 +1,10 @@
 //! Lets an AI agent look for highlights and make movies of them: the Model
 //! Context Protocol over standard input and output, one message a line.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use super::script::{Look, Music, Script};
 use super::set::{RATE, Set};
-use super::{Order, cut, highlights, keep, library, render, web, write_script};
+use super::{Order, cut, highlights, keep, library, montage, render, web, write_script};
 use crate::loaded::LoadedMatch;
 use crate::match_facts::{PlayerId, Side};
 use crate::replay::BombMoment;
@@ -41,7 +43,31 @@ kill in the picture, is it varied, does anything block the view?
 6. render_movie films it in the background; movie_status with `wait` tells when it is ready and where the \
 video is. Rendering takes minutes, so look at stills first, and tell the user the path of the video.
 
-What makes one good is what makes a montage good:
+To make a montage of many highlights, such as five minutes of the user's best:
+1. make_montage with `minutes`, or with `highlights` you picked yourself from find_highlights; a clip lasts about 16 \
+seconds, so 18 make five minutes. Without `songs` it gets music that fits. It answers with the clips, when each one \
+and every kill comes, and what plays.
+2. Every clip is a movie of its own with the id `<montage>.<number>`: use look_at_movie on every single one, and \
+edit_movie, just as with other movies. Look at all of them before filming; a montage is as good as its worst clip. \
+Replace shots that show nothing, and take out clips that stay weak.
+3. edit_montage changes the order, the songs, and adds clips.
+4. render_movie with the id of the montage, first with `draft`. Only clips that changed are filmed again.
+Some calls take longer than an agent may wait; they answer with `working`, a number for wait_for.
+
+What makes a montage good:
+- Choose for variety: different maps, guns and kinds of kills next to each other, AWP between rifles, a pistol ace, a \
+wallbang. Three great kills beat a messy four. Never the same match twice in a row.
+- Begin with something explosive that needs no build-up, end with the very best one, and give that one the most time. \
+Clutches with a clock on the walls are the slow burn between fast ones; never two of those after another.
+- Music never stops and never gets quiet by accident. Songs follow each other best at the same tempo; list_music has \
+the beats a minute and the drops. A new song begins together with a clip, and `lands` puts its drop on a kill of it, \
+so the change feels like it was meant. Change songs before the one that plays sags, about every 40 to 75 seconds.
+- One quiet passage is worth a lot: put the single most beautiful shot there, alone, such as a no-scope or a flick, \
+right before the next drop.
+- One title, at the very start. No \"3K\" or \"4K\" on clips: one after another they only count. ACE stays, \"1 vs 3\" too.
+- No fades between clips: cut on the beat, with a flash or a whip.
+
+What makes every movie good:
 - Music drives it from the first second to the last and never stops. Cuts and kills land on its beat; `sync` does \
 that. Pick a track that is full and loud, not a sparse one, and put its biggest drop on the hardest kill.
 - Every shot is somebody doing something. Cut out whatever is not; never speed through it.
@@ -66,7 +92,7 @@ their left, 180 behind; metres; drift is how many degrees it goes round them.
 - tripod {who, angle, distance, height, aim, fov, push}: stands still and turns after them; aim is how many metres \
 above the ground it points; push slides it so many metres nearer.
 - duel {near, far}: past one person onto another; with xray on `far` it also works through walls.
-- bullet {tick}: rides along with the bullet of the kill at that tick.
+- bullet {tick}: rides along with the bullet of the kill at that tick. Not for a kill through a wall.
 - descend {who, height}: from high above the map down to someone; needs open sky.
 - path {points:[{tick, at:[x,y,z], pitch, yaw, roll, fov, focus, open}]}: exact, in game units.
 Whatever is left out is chosen by trying what is free at that place on the map, so leave numbers out unless a \
@@ -91,9 +117,15 @@ music of the movie: {track: \"kit/piece\" from list_music or the absolute path o
 
 type Loaded = Arc<LoadedMatch>;
 
+/// Work that takes longer than an agent waits for an answer, by number.
+type Later = HashMap<u64, mpsc::Receiver<Result<Value>>>;
+
+#[derive(Default)]
 struct Server {
     /// The match last worked on; reading one takes seconds.
     loaded: Mutex<Option<(String, Loaded)>>,
+    later: Mutex<Later>,
+    count: AtomicU64,
 }
 
 /// What a tool answers with.
@@ -104,9 +136,7 @@ enum Answer {
 }
 
 pub fn run() -> Result<u8> {
-    let server = Arc::new(Server {
-        loaded: Mutex::new(None),
-    });
+    let server = Arc::new(Server::default());
     let mut working = Vec::new();
     for line in io::stdin().lock().lines() {
         let line = line?;
@@ -218,6 +248,39 @@ impl Server {
         Ok(loaded)
     }
 
+    /// Does something that may take minutes, and answers with it or with the
+    /// number to ask for it by.
+    fn slowly(&self, work: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<Value> {
+        let number = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tell, told) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tell.send(work());
+        });
+        self.wait_for(number, told, LONGEST_WAIT)
+    }
+
+    fn wait_for(
+        &self,
+        number: u64,
+        told: mpsc::Receiver<Result<Value>>,
+        seconds: u64,
+    ) -> Result<Value> {
+        match told.recv_timeout(Duration::from_secs(seconds)) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Disconnected) => bail!("that went wrong; try it again"),
+            Err(RecvTimeoutError::Timeout) => {
+                self.later
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(number, told);
+                Ok(json!({
+                    "working": number,
+                    "next": "This is not finished yet. Call wait_for with this number.",
+                }))
+            }
+        }
+    }
+
     fn call(&self, name: &str, given: Value) -> Result<Answer> {
         Ok(Answer::Facts(match name {
             "list_matches" => list_matches(&read(given)?)?,
@@ -250,8 +313,44 @@ impl Server {
                 )?;
                 about(&made)
             }
+            "make_montage" => {
+                let wish: MakeMontage = read(given)?;
+                self.slowly(move || {
+                    let picks = if wish.highlights.is_empty() {
+                        let found = highlights(wish.map.as_deref(), None, 2, 400)?;
+                        montage::choose(&found, wish.minutes.unwrap_or(2.0).clamp(0.2, 15.0) * 60.0)
+                    } else {
+                        wish.highlights
+                    };
+                    let look = wish.look.unwrap_or_default();
+                    montage::write(wish.title, &picks, wish.songs, &look)
+                        .and_then(|film| montage::told(&film))
+                })?
+            }
+            "edit_montage" => {
+                let edit: montage::Edit = read(given)?;
+                self.slowly(move || montage::change(edit).and_then(|film| montage::told(&film)))?
+            }
+            "wait_for" => {
+                let number = read::<WaitFor>(given)?.working;
+                let told = self
+                    .later
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&number)
+                    .with_context(|| format!("nothing with the number {number} is being done"))?;
+                self.wait_for(number, told, LONGEST_WAIT)?
+            }
             "get_movie" => {
-                let script = library::open(&read::<Named>(given)?.id)?;
+                let id = read::<Named>(given)?.id;
+                if library::is_montage(&id) {
+                    return Ok(Answer::Facts(self.slowly(move || {
+                        let montage = library::open_montage(&id)?;
+                        montage::known(&montage)
+                            .map_or_else(|| montage::told(&montage::plan(&montage)?), Ok)
+                    })?));
+                }
+                let script = library::open(&id)?;
                 about(&render::plan(&script, &*self.load(&script.match_id)?)?)
             }
             "edit_movie" => {
@@ -339,6 +438,24 @@ struct MakeMovie {
     title: Option<String>,
     music: Option<Music>,
     look: Option<Look>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MakeMontage {
+    #[serde(default)]
+    highlights: Vec<montage::Pick>,
+    minutes: Option<f32>,
+    map: Option<String>,
+    title: Option<String>,
+    songs: Option<Vec<montage::Song>>,
+    look: Option<Look>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitFor {
+    working: u64,
 }
 
 #[derive(Deserialize)]
@@ -440,8 +557,9 @@ fn list_music(all: &Value) -> Value {
         .collect::<Vec<_>>();
     json!({
         "recommended": all["recommended"],
+        "forMontages": montage::suited(),
         "tracks": tracks,
-        "note": "An audio file of the user works as well: give its absolute path as the track.",
+        "note": "forMontages follow each other well in this order: `lands` is the drop, `until` where it gets quiet. An audio file of the user works as well: give its absolute path as the track.",
     })
 }
 
@@ -631,8 +749,7 @@ fn status(id: &str, wait: u64) -> Result<Value> {
 }
 
 fn tools() -> Value {
-    let id =
-        json!({ "type": "string", "description": "Id of a movie, from make_movie or list_movies" });
+    let id = json!({ "type": "string", "description": "Id of a movie, from make_movie or list_movies, of a montage, or of a clip of one such as montage.3" });
     let match_id = json!({ "type": "string", "description": "Id of a match, from list_matches or find_highlights" });
     let map =
         json!({ "type": "string", "description": "Only this map, such as cache or de_mirage" });
@@ -647,6 +764,27 @@ fn tools() -> Value {
             "sync": { "type": "boolean", "description": "Move cuts and kills onto the beat" },
         },
         "required": ["track"],
+    });
+    let pick = json!({
+        "type": "object",
+        "properties": { "match": match_id, "highlight": { "type": "string", "description": "From find_highlights" } },
+        "required": ["match", "highlight"],
+    });
+    let songs = json!({
+        "type": "array",
+        "description": "Every song plays from its clip until the next one begins. Chosen if left out.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "track": { "type": "string", "description": "kit/piece from list_music, or the absolute path of an audio file" },
+                "clip": { "type": "integer", "description": "The number of the clip it begins with; they count from 1" },
+                "lands": { "type": "number", "description": "The second of the track, such as its drop, that falls on a kill of that clip" },
+                "kill": { "type": "integer", "description": "Which kill of the clip that is; 1 if left out" },
+                "start": { "type": "number", "description": "Instead of lands: the second of the track the clip begins with" },
+                "volume": { "type": "number", "description": "1 is normal" },
+            },
+            "required": ["track", "clip"],
+        },
     });
     let tool = |name: &str,
                 title: &str,
@@ -698,9 +836,41 @@ fn tools() -> Value {
             &["match"]
         ),
         tool(
+            "make_montage",
+            "Write a montage",
+            "Writes a montage of highlights from any number of matches on music that never stops. Every clip is a movie `<id>.<number>` that look_at_movie, get_movie and edit_movie work on. Does not film it yet.",
+            false,
+            json!({
+                "highlights": { "type": "array", "items": pick, "description": "In order; chosen by `minutes` if left out" },
+                "minutes": { "type": "number", "description": "How long it should be when the highlights are chosen for you; 2 if left out" },
+                "map": map, "title": { "type": "string", "description": "The user's name if left out" }, "songs": songs, "look": look,
+            }),
+            &[]
+        ),
+        tool(
+            "edit_montage",
+            "Change a montage",
+            "Changes the order of the clips, the songs, or adds clips. To change what is in a clip use edit_movie with its id.",
+            false,
+            json!({
+                "id": id, "songs": songs,
+                "order": { "type": "array", "items": { "type": "integer" }, "description": "Numbers of all clips that stay, in their new order. Without `songs` the music stays as it is and only the clips under it move. The one that was last has the ending, so keep it last or change its closing shots." },
+                "add": { "type": "array", "items": pick, "description": "More highlights; they go before the last clip and get the next free numbers" },
+            }),
+            &["id"]
+        ),
+        tool(
+            "wait_for",
+            "Wait for an answer",
+            "Waits for something that answered with `working`, up to 50 seconds at a time.",
+            true,
+            json!({ "working": { "type": "integer" } }),
+            &["working"]
+        ),
+        tool(
             "get_movie",
-            "Read a movie",
-            "The script of a movie, and when each shot and kill happens in the film.",
+            "Read a movie or a montage",
+            "The script of a movie, and when each shot and kill happens in the film; for a montage its clips and songs.",
             true,
             json!({ "id": id }),
             &["id"]
@@ -736,7 +906,7 @@ fn tools() -> Value {
         tool(
             "render_movie",
             "Film a movie",
-            "Starts making the video in the background. A draft has half the size and half the frames and takes a fraction of the time.",
+            "Starts making the video of a movie or a whole montage in the background. A draft has half the size and half the frames and takes a fraction of the time. Of a montage only the clips that changed are filmed again.",
             false,
             json!({ "id": id, "draft": { "type": "boolean" } }),
             &["id"]
@@ -773,9 +943,7 @@ mod tests {
     use super::*;
 
     fn server() -> Server {
-        Server {
-            loaded: Mutex::new(None),
-        }
+        Server::default()
     }
 
     #[test]

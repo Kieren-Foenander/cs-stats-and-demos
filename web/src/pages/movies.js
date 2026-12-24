@@ -29,7 +29,7 @@ function card(movie) {
   const { id, title, subtitle, map, status, ready } = movie;
   const box = videoCard({
     href: `#/movies/${id}`, title: subtitle || title, thumbnail: poster(movie), map, view: viewOf(movie.matchId, movie.round), seconds: ready ? status.seconds : null,
-    detail: ready ? `Made ${dated(movie.made)}` : plural(movie.shots, "shot"), fresh: ready && Date.now() / 1000 - movie.made < FRESH, tools: ready && status.state !== "making" ? [] : [render(movie, () => box.replaceWith(card(movie)))],
+    detail: ready ? `Made ${dated(movie.made)}` : movie.clips ? plural(movie.clips, "clip") : plural(movie.shots, "shot"), fresh: ready && Date.now() / 1000 - movie.made < FRESH, tools: ready && status.state !== "making" ? [] : [render(movie, () => box.replaceWith(card(movie)))],
   });
   return box;
 }
@@ -75,7 +75,7 @@ export async function moviePage(id) {
 }
 
 function content(movie, again) {
-  const { id, title, subtitle, map, status, ready, script } = movie;
+  const { id, title, subtitle, map, status, ready, script, clips } = movie;
   document.title = `${subtitle || title} · omarCS`;
   const making = status.state === "making";
   const screen = ready
@@ -85,12 +85,14 @@ function content(movie, again) {
   return [
     h("div", { class: ready ? "movie-stage" : "" }, screen),
     h("section", { class: "wrap movie-head" },
-      h("div", {}, h("h1", {}, subtitle || title), h("p", { class: "soft" }, [title, mapName(map), `round ${movie.round}`, ready && `made ${dated(movie.made)}${status.draft ? " as a draft" : ""}`].filter(Boolean).join(", ")), step),
+      h("div", {}, h("h1", {}, subtitle || title), h("p", { class: "soft" }, [title, !clips && mapName(map), !clips && `round ${movie.round}`, ready && `made ${dated(movie.made)}${status.draft ? " as a draft" : ""}`].filter(Boolean).join(", ")), step),
       h("div", { class: "actions" },
         render(movie, () => again(), ready ? "Film it again" : "Film it"),
         ready && h("a", { class: "button", href: `/api/movies/${id}/movie.mp4`, download: `${id}.mp4` }, glyph("down"), "Save"),
-        h("a", { class: "button", href: `#/match/${movie.matchId}/round/${movie.round}/${script.shots[0].from}` }, "Open the replay"))),
-    h("section", { class: "wrap band" },
+        !clips && h("a", { class: "button", href: `#/match/${movie.matchId}/round/${movie.round}/${script.shots[0].from}` }, "Open the replay"))),
+    clips ? h("section", { class: "wrap band" },
+      h("div", { class: "section-head" }, h("h2", {}, plural(clips.length, "clip")), h("p", { class: "note" }, "To change them or their order, ask an agent that is connected to omarCS.")),
+      h("ol", { class: "movie-shots" }, clips.map((clip) => h("li", {}, h("a", { href: `#/match/${clip.matchId}/round/${clip.round}` }, h("b", {}, clip.subtitle)), h("span", { class: "soft" }, plural(clip.shots, "shot")))))) : h("section", { class: "wrap band" },
       h("div", { class: "section-head" }, h("h2", {}, plural(script.shots.length, "shot")), h("p", { class: "note" }, "To change them, ask an agent that is connected to omarCS.")),
       h("ol", { class: "movie-shots" }, script.shots.map((shot) => h("li", {}, h("b", {}, shot.note || CAMERAS[shot.camera.kind]), h("span", { class: "soft" }, [CAMERAS[shot.camera.kind], shot.speed !== 1 || shot.ramps?.length ? "slow motion" : null].filter(Boolean).join(", ")))))),
   ];

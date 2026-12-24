@@ -10,6 +10,7 @@ pub mod cut;
 pub mod direct;
 pub mod library;
 pub mod mcp;
+pub mod montage;
 pub mod render;
 pub mod rig;
 pub mod script;
@@ -47,6 +48,18 @@ pub enum Action {
         /// `kit/piece` from the game, an audio file, or `none`.
         #[arg(long)]
         music: Option<String>,
+    },
+    /// Write a montage of highlights from any number of matches.
+    Montage {
+        /// The highlights in order, each as MATCH/HIGHLIGHT.
+        #[arg(required = true)]
+        highlights: Vec<String>,
+        #[arg(long)]
+        title: Option<String>,
+        /// A song as CLIP=TRACK@SECOND: from that clip on, with that second of
+        /// the track on the first kill of it. Chosen if left out.
+        #[arg(long)]
+        song: Vec<String>,
     },
     /// Print the script of a movie and what its shots come to.
     Show { id: String },
@@ -95,6 +108,38 @@ pub fn run(action: Action) -> Result<u8> {
             })?;
             print(&json!({ "id": made.script.id, "movie": cut::describe(&made) }))?;
         }
+        Action::Montage {
+            highlights,
+            title,
+            song,
+        } => {
+            let picks = highlights
+                .iter()
+                .map(|pick| {
+                    let (match_id, highlight) = pick
+                        .split_once('/')
+                        .with_context(|| format!("{pick} is not MATCH/HIGHLIGHT"))?;
+                    Ok(montage::Pick {
+                        match_id: match_id.into(),
+                        highlight: highlight.into(),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let songs = song
+                .iter()
+                .map(|song| {
+                    a_song(song).with_context(|| format!("{song} is not CLIP=TRACK@SECOND"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let songs = (!songs.is_empty()).then_some(songs);
+            let film = montage::write(title, &picks, songs, &Look::default())?;
+            print(&montage::about(&film))?;
+        }
+        Action::Show { id } if library::is_montage(&id) => {
+            let montage = library::open_montage(&id)?;
+            let known = montage::known(&montage);
+            print(&known.map_or_else(|| montage::told(&montage::plan(&montage)?), Ok)?)?;
+        }
         Action::Show { id } => {
             let script = library::open(&id)?;
             let cut = render::plan(&script, &LoadedMatch::open(&script.match_id)?)?;
@@ -113,6 +158,19 @@ pub fn run(action: Action) -> Result<u8> {
         Action::List => print(&web::list()?)?,
     }
     Ok(0)
+}
+
+fn a_song(told: &str) -> Option<montage::Song> {
+    let (clip, rest) = told.split_once('=')?;
+    let (track, lands) = rest.rsplit_once('@')?;
+    Some(montage::Song {
+        track: track.into(),
+        clip: clip.parse().ok()?,
+        lands: Some(lands.parse().ok()?),
+        kill: 1,
+        start: None,
+        volume: 1.0,
+    })
 }
 
 /// What a new movie should be about.
@@ -164,6 +222,7 @@ pub fn write_script(order: &Order, loaded: &LoadedMatch) -> Result<cut::Cut> {
             drop: music.as_ref().and_then(library::drop),
             music,
             look: order.look.clone(),
+            place: direct::Place::Alone,
         },
     )?;
     keep(script, loaded)
