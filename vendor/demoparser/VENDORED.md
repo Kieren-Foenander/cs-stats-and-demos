@@ -34,6 +34,8 @@ compressed patch.
 - The second pass also keeps a log of the networked changes a replay needs, such
   as grenades, fires, the bomb, guns and their finishes. See
   `src/parser/src/second_pass/replay.rs`.
+- That log also has every sound the server had players hear, from
+  `GE_SosStartSoundEvent`: which one, when, whose and where.
 - Crate-local profile and build dependencies are removed where the containing
   omarCS workspace supplies or no longer needs them.
 - Upstream protobuf generators, their Python wrapper and input checkout,
@@ -48,7 +50,7 @@ SHA-256 digests:
 
 ```text
 a3185b123408deb44304b2c7d2927e4b38ba6aac70b49727d7a75ec6dac769ef  demoparser-upstream.tar.gz
-ce094b9201e30a16acc37357b4c39819c28be4dedde53ff60532bf362bcfc226  OMARCS.patch.gz
+162cba4eb6224789444d25e4f458ecd520ec285cfae4e1d55f5877f73afa37de  OMARCS.patch.gz
 ```
 
 A reviewer can download the source archive for the pinned commit, verify the

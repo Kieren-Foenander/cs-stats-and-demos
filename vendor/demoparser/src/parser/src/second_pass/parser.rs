@@ -11,6 +11,7 @@ use crate::maps::demo_cmd_type_from_int;
 use crate::second_pass::collect_data::ProjectileRecord;
 use crate::second_pass::compact::CompactTicks;
 use crate::second_pass::replay::ReplayLog;
+use crate::second_pass::replay::SoundStart;
 use crate::second_pass::entities::Entity;
 use crate::second_pass::game_events::GameEvent;
 use crate::second_pass::parser_settings::SecondPassParser;
@@ -278,6 +279,10 @@ impl<'a> SecondPassParser<'a> {
                 svc_UserCmds => self.parse_user_cmd(msg_bytes),
                 GE_FireBulletsId => self.create_custom_event_fire_bullets(msg_bytes),
                 GE_PlayerBulletHitId => self.create_custom_event_player_bullet_hit(msg_bytes),
+                GE_SosStartSoundEvent => {
+                    self.replay.sounds.extend(SoundStart::new(self.tick, msg_bytes));
+                    Ok(())
+                }
                 _ => Ok(()),
             };
             ok?

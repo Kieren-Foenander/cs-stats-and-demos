@@ -187,6 +187,16 @@ impl Entities {
             .copied()
     }
 
+    /// The player whose body is in a slot at a tick.
+    pub fn player_in(&self, slot: i32, tick: i32) -> Option<PlayerId> {
+        let lives = self.slots.get(&slot)?;
+        let life = lives
+            .iter()
+            .rev()
+            .find(|index| self.lives[**index].from <= tick)?;
+        self.pawn_player(*life)
+    }
+
     pub fn player(&self, handle: u32, tick: i32) -> Option<PlayerId> {
         self.pawn_player(self.resolve(handle, tick)?)
     }

@@ -18,6 +18,8 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
 use crate::duels::{self, Timeline};
@@ -197,6 +199,7 @@ impl Site {
             ["api", "matches", id] => self.report(id).map(json_reply),
             ["api", "matches", id, "duels"] => self.duels(id).map(json_reply),
             ["api", "matches", id, "ticks"] => self.ticks(id, query),
+            ["api", "matches", id, "walls", between] => self.walls(id, between),
             ["api", "matches", id, "replay"] => self.load(id).map(|loaded| {
                 json_reply(loaded.facts.replay.overview(&loaded.facts, loaded.player))
             }),
@@ -339,6 +342,34 @@ impl Site {
             round,
             loaded.mesh.as_ref(),
         )))
+    }
+
+    /// How much walls muffle sounds, one byte each. `between` is base64 of where every
+    /// sound is and who hears it: six whole numbers of two bytes.
+    fn walls(&self, id: &str, between: &str) -> Result<Reply> {
+        let places = BASE64_URL_SAFE_NO_PAD
+            .decode(between)
+            .context("cannot read the places")?;
+        let loaded = self.load(id)?;
+        let muffled = places
+            .chunks_exact(12)
+            .map(|place| {
+                let value = |index: usize| {
+                    f32::from(i16::from_le_bytes([place[index * 2], place[index * 2 + 1]]))
+                };
+                let [source, ear] = [0, 3].map(|first| [0, 1, 2].map(|axis| value(first + axis)));
+                loaded
+                    .mesh
+                    .as_ref()
+                    .map_or(0.0, |mesh| mesh.muffled(source, ear))
+            })
+            .map(|share| (share * 255.0) as u8)
+            .collect();
+        Ok(Reply {
+            status: "200 OK",
+            kind: "application/octet-stream",
+            body: Body::Bytes(muffled),
+        })
     }
 
     /// Player state for a tick range: per tick, per player in `players` order,
