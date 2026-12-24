@@ -52,6 +52,6 @@
 .movie-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem 2rem; padding-block: 1.75rem 0; }
 .movie-head h1 { font-size: clamp(2rem, 3.4vw, 3.2rem); line-height: 1; }
 .movie-step:empty { display: none; }
-.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 0 2rem; padding: 0; list-style: none; counter-reset: shot; }
-.shots li { counter-increment: shot; display: grid; grid-template-columns: 2.4rem 1fr; padding: .8rem 0; border-top: 1px solid var(--line); line-height: 1.35; }
-.shots li::before { content: counter(shot); grid-row: span 2; font-size: 1.4rem; line-height: 1; font-weight: 750; color: var(--soft); }
+.movie-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 0 2rem; padding: 0; list-style: none; counter-reset: shot; }
+.movie-shots li { counter-increment: shot; display: grid; grid-template-columns: 2.4rem 1fr; padding: .8rem 0; border-top: 1px solid var(--line); line-height: 1.35; }
+.movie-shots li::before { content: counter(shot); grid-row: span 2; font-size: 1.4rem; line-height: 1; font-weight: 750; color: var(--soft); }

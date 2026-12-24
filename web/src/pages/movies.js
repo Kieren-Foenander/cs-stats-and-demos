@@ -92,6 +92,6 @@ function content(movie, again) {
         h("a", { class: "button", href: `#/match/${movie.matchId}/round/${movie.round}/${script.shots[0].from}` }, "Open the replay"))),
     h("section", { class: "wrap band" },
       h("div", { class: "section-head" }, h("h2", {}, plural(script.shots.length, "shot")), h("p", { class: "note" }, "To change them, ask an agent that is connected to omarCS.")),
-      h("ol", { class: "shots" }, script.shots.map((shot) => h("li", {}, h("b", {}, shot.note || CAMERAS[shot.camera.kind]), h("span", { class: "soft" }, [CAMERAS[shot.camera.kind], shot.speed !== 1 || shot.ramps?.length ? "slow motion" : null].filter(Boolean).join(", ")))))),
+      h("ol", { class: "movie-shots" }, script.shots.map((shot) => h("li", {}, h("b", {}, shot.note || CAMERAS[shot.camera.kind]), h("span", { class: "soft" }, [CAMERAS[shot.camera.kind], shot.speed !== 1 || shot.ramps?.length ? "slow motion" : null].filter(Boolean).join(", ")))))),
   ];
 }

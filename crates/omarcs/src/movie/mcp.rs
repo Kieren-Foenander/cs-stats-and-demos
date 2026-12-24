@@ -241,7 +241,7 @@ impl Server {
                 status(&wish.id, wish.wait.min(LONGEST_WAIT))?
             }
             "list_movies" => web::list()?["movies"].take(),
-            "list_music" => library::music()?,
+            "list_music" => list_music(&library::music()?),
             _ => bail!("there is no tool {name:?}"),
         }))
     }
@@ -396,6 +396,23 @@ fn list_matches(wish: &ListMatches) -> Result<Value> {
         })
         .collect::<Vec<_>>();
     Ok(json!({ "matches": found }))
+}
+
+/// The long pieces of every kit; the short ones are too short for a movie.
+fn list_music(all: &Value) -> Value {
+    let kits = all["kits"].as_array().into_iter().flatten();
+    let tracks = kits
+        .filter_map(|kit| {
+            let seconds = kit["pieces"]["mainmenu"].as_f64()?;
+            let name = kit["kit"].as_str()?;
+            Some(json!({ "track": format!("{name}/mainmenu"), "name": kit["name"], "seconds": seconds.round() }))
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "recommended": all["recommended"],
+        "tracks": tracks,
+        "note": "An audio file of the user works as well: give its absolute path as the track.",
+    })
 }
 
 /// What happened in a round, in order, for writing shots about it.
@@ -681,7 +698,7 @@ fn tools() -> Value {
         tool(
             "list_music",
             "List music",
-            "Music from the game that movies can use, with how long and how fast each piece is.",
+            "Music from the game that movies can use, with a few that suit frag movies best.",
             true,
             json!({}),
             &[]
