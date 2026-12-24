@@ -188,6 +188,7 @@ priv fn read_given(d: [u8], key: Proto) -> Given fails { Broken } {
 }
 
 /// Somebody an event is about, as far as the map knows them at that moment.
+@repr(C)
 @derive(Copy)
 pub struct Somebody {
     pub steam_id: u64 = 0
@@ -195,6 +196,7 @@ pub struct Somebody {
     pawn: u32 = NO_ENTITY
 }
 
+@repr(C)
 @derive(Copy)
 pub struct Marker {
     pub tick: i32
@@ -204,6 +206,7 @@ pub struct Marker {
     pub reason: u32 = NO_NAME
 }
 
+@repr(C)
 @derive(Copy)
 pub struct Kill {
     pub tick: i32
@@ -219,15 +222,19 @@ pub struct Kill {
     pub flash_assist: bool
 }
 
+@repr(C)
 @derive(Copy)
 pub struct Damage { pub tick: i32, pub attacker: Somebody, pub victim: Somebody, pub weapon: u32, pub health: i32 }
 
+@repr(C)
 @derive(Copy)
 pub struct Blind { pub tick: i32, pub attacker: Somebody, pub victim: Somebody, pub seconds: f32 }
 
+@repr(C)
 @derive(Copy)
 pub struct Shot { pub tick: i32, pub player: Somebody, pub weapon: u32 }
 
+@repr(C)
 @derive(Copy)
 pub struct Bullet {
     pub tick: i32
@@ -249,6 +256,7 @@ pub const KNOWS_SEED: u32 = 2
 pub const KNOWS_ATTACK_TICK: u32 = 4
 pub const KNOWS_REWIND: u32 = 8
 
+@repr(C)
 @derive(Copy)
 pub struct BulletHit {
     pub tick: i32
@@ -262,26 +270,33 @@ pub struct BulletHit {
 }
 
 /// What the server says about a hit in a message of its own.
+@repr(C)
 @derive(Copy)
 pub struct HitDetail { pub tick: i32, pub group: i32 = 0, pub damage: i32 = 0, pub kill: bool = false }
 
+@repr(C)
 @derive(Copy)
 pub struct Rank { pub player: u64, pub kind: i32 = 0, pub before: i32 = 0, pub after: i32 = 0, pub wins: i32 = 0 }
 
 /// A grenade that went off.
+@repr(C)
 @derive(Copy)
 pub struct Pop { pub tick: i32, pub known: bool, pub entity: i32, pub at: [f32; 3] }
 
+@repr(C)
 @derive(Copy)
 pub struct BombMoment { pub tick: i32, pub moment: u8, pub player: u64 }
 
+@repr(C)
 @derive(Copy)
 pub struct Purchase { pub tick: i32, pub player: u64, pub place: u32, pub item: u32, pub cost: i32 }
 
 /// Something taken back to the shop.
+@repr(C)
 @derive(Copy)
 pub struct Return { pub tick: i32, pub player: u64, pub place: u32 }
 
+@repr(C)
 @derive(Copy)
 pub struct Sound { pub tick: i32, pub name: u32, pub entity: i32, pub known: bool = false, pub at: [f32; 3] = [0.0, 0.0, 0.0] }
 

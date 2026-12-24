@@ -28,29 +28,42 @@ pub struct Outline {
     pub guessed: bool = false
 }
 
+/// Where a frame is, and what it holds.
+@repr(C)
+@derive(Copy)
+pub struct Spotted { pub kind: u32, pub from: u32, pub to: u32 }
+
 /// The frames of one piece of a Demo.
-struct Walk {
+pub struct Walk {
     /// Where the first one starts, and where the first one behind the piece does.
-    from: u64
-    to: u64
-    /// Those that do not just hold a packet, as places in the Demo.
-    special: Vec<u64> = []
+    from: u64 = HEADER_LEN
+    pub to: u64 = HEADER_LEN
+    /// Those that do not just hold a packet.
+    pub special: Vec<Spotted> = []
     /// Whether a frame said that this is the end.
-    stopped: bool = false
+    pub stopped: bool = false
+}
+
+/// Goes from frame to frame up to the first one at or after `until`. `piece` is
+/// what is at `base` in the Demo.
+@overflow(wrap)
+pub fn Walk.go(mut w: Walk, piece: [u8], base: u64, until: u64) fails { Broken } {
+    while !w.stopped && w.to < until && w.to + 3 <= base + piece.len() {
+        let f: Frame = frame_at(piece, w.to - base)?
+        if f.kind() == DEM_STOP {
+            w.stopped = true
+            break
+        }
+        let end: u64 = base + f.end()
+        if f.kind() != DEM_PACKET { w.special.push(Spotted { kind: f.kind(), from: w.to.to_u32(), to: end.to_u32() }) }
+        w.to = end
+    }
 }
 
 /// Goes from the frame at `from` to the first one at or after `until`.
 fn walk(demo: [u8], from: u64, until: u64) -> Walk fails { Broken } {
     let w: Walk = Walk { from, to: from }
-    while w.to < until && w.to + 3 <= demo.len() {
-        let f: Frame = frame_at(demo, w.to)?
-        if f.kind() == DEM_STOP {
-            w.stopped = true
-            break
-        }
-        if f.kind() != DEM_PACKET { w.special.push(f.start) }
-        w.to = f.end()
-    }
+    w.go(demo, 0, until)?
     w
 }
 
@@ -106,7 +119,8 @@ priv fn full_tables(demo: [u8], at: u64) -> Result<Tables, Broken> {
 pub fn Outline.read(demo: [u8]) -> Outline needs { std.tasks.Tasks } fails { Broken } {
     if demo.len() < HEADER_LEN || !std.bytes.starts_with(demo, MAGIC) { fail Broken.NotADemo }
     if find_parts(demo) is .Some(parts) {
-        let special: Vec<u64> = walk(demo, HEADER_LEN, parts[0])?.special
+        let special: Vec<u64> = []
+        for place in walk(demo, HEADER_LEN, parts[0])?.special { special.push(place.from.to_u64()) }
         for at in parts { special.push(at) }
         let o: Outline = Outline.gather(demo, special.view_of(), demo.len())?
         o.guessed = true
@@ -129,7 +143,7 @@ pub fn Outline.walked(demo: [u8]) -> Outline needs { std.tasks.Tasks } fails { B
         let from: u64 = if walks[i] is .Ok(w) { w.from } else { demo.len() }
         if from != at { walks[i] = .Ok(walk(demo, at, starts[i] + piece)?) }
         let .Ok(w) = walks[i] else { fail Broken.CutShort }
-        for f in w.special { special.push(f) }
+        for place in w.special { special.push(place.from.to_u64()) }
         at = w.to
         if w.stopped { break }
     }

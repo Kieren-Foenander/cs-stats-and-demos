@@ -5,18 +5,21 @@ namespace omarcs.facts
 
 pub struct Columns { pub out: Vec<u8> }
 
-/// Starts a column of `count` values of `width` bytes and returns where they go.
-priv fn Columns.begin(mut c: Columns, name: str, kind: u8, count: u64, bytes: u64) -> u64 {
-    let n: u64 = name.len()
-    c.out.push((n & 255).to_u8())
-    c.out.push((n >> 8).to_u8())
+/// What stands in front of the values of a column.
+priv fn Columns.head(mut c: Columns, name: str, kind: u8, count: u64, bytes: u64) {
+    c.out.push_u16_le(name.len().to_u16())
     c.out.push_bytes(name)
     c.out.push(kind)
+    c.out.push_u64_le(count)
+    c.out.push_u64_le(bytes)
+}
+
+/// Starts a column whose values take so many bytes, and returns where they go.
+priv fn Columns.begin(mut c: Columns, name: str, kind: u8, count: u64, bytes: u64) -> u64 {
+    c.head(name, kind, count, bytes)
     let at: u64 = c.out.len()
-    c.out.resize_u8(at + 16 + bytes, 0)
-    put_u64(mut c.out, at, count)
-    put_u64(mut c.out, at + 8, bytes)
-    at + 16
+    c.out.resize_u8(at + bytes, 0)
+    at
 }
 
 priv fn put_u64(mut out: [u8], at: u64, v: u64) { std.bytes.store_u64_le_slice(mut out, at, v) }
@@ -128,16 +131,25 @@ priv fn Columns.six_track(mut c: Columns, name: str, t: Track<[f32; 6]>) {
 
 /// All facts of a Demo.
 pub fn Columns.of(f: MatchFacts) -> Columns {
+    let c: Columns = Columns.before_ticks(f)
+    c.add_ticks(f)
+    c.after_ticks(f)
+    c
+}
+
+pub fn Columns.before_ticks(f: MatchFacts) -> Columns {
     let c: Columns = Columns { out: [] }
     c.out.push_bytes("OCFACTS1")
     c.add_match(f)
     c.add_events(f)
-    c.add_ticks(f)
+    c
+}
+
+pub fn Columns.after_ticks(mut c: Columns, f: MatchFacts) {
     c.add_players(f)
     c.add_items(f)
     c.add_grenades(f)
     c.add_rest(f)
-    c
 }
 
 priv fn Columns.add_match(mut c: Columns, f: MatchFacts) {
@@ -372,67 +384,35 @@ priv fn Columns.add_hits(mut c: Columns, f: MatchFacts) {
     c.signed("ranks.wins", ranks[3])
 }
 
-/// The rows of the players, one column after the other.
-priv struct TickColumns {
-    tick: Vec<i32> = []
-    round: Vec<u16> = []
-    player: Vec<u64> = []
-    side: Vec<u8> = []
-    health: Vec<u8> = []
-    x: Vec<f32> = []
-    y: Vec<f32> = []
-    z: Vec<f32> = []
-    pitch: Vec<f32> = []
-    yaw: Vec<f32> = []
-    duck: Vec<f32> = []
-    velocity: Vec<f32> = []
-    shots: Vec<u16> = []
-    weapon: Vec<u16> = []
-    /// Names of weapons in the order they were first seen.
-    weapon_names: Vec<u32> = []
-    spotted_count: Vec<u8> = []
-    spotted_by: Vec<u64> = []
-}
+priv struct TickColumn { name: str, kind: u8, width: u64 }
 
-priv fn TickColumns.add(mut t: TickColumns, rows: omarcs.demo.Rows, span: Span, mut weapons: omarcs.demo.Names) {
-    let stretch: u64 = 0
-    for at in span.from..span.to {
-        while stretch + 1 < rows.stretches.len() && rows.stretches[stretch + 1].tick <= at { stretch += 1 }
-        let s: omarcs.demo.Stretch = rows.stretches[stretch]
-        let first: u64 = (s.row + (at - s.tick) * s.count).to_u64()
-        for i in 0..s.count.to_u64() {
-            let row: u64 = first + i
-            t.tick.push(rows.ticks[at.to_u64()])
-            t.round.push(span.round.to_u16())
-            t.player.push(rows.lanes[s.lane.to_u64() + i].steam_id)
-            t.side.push(rows.lanes[s.lane.to_u64() + i].side)
-            t.health.push(rows.health[row])
-            t.x.push(rows.x[row])
-            t.y.push(rows.y[row])
-            t.z.push(rows.z[row])
-            t.pitch.push(rows.pitch[row])
-            t.yaw.push(rows.yaw[row])
-            t.duck.push(rows.duck[row])
-            t.velocity.push(rows.velocity[row])
-            t.shots.push(rows.shots[row])
-            t.weapon.push(weapons.add(item_name(rows.weapon[row].to_u32())).to_u16())
-            let seen: u8 = 0
-            for bit in 0..16u64 {
-                if (rows.spotted[row] >> bit.to_u16()) & 1 == 0 { continue }
-                let by: u64 = rows.seen_by[s.seen.to_u64() + bit]
-                if by == 0 { continue }
-                t.spotted_by.push(by)
-                seen += 1
-            }
-            t.spotted_count.push(seen)
-        }
+/// The columns of the ticks before the names of the weapons, which have a row's
+/// width, and those after them.
+priv const TICK_COLUMNS: [TickColumn; 16] = [
+    TickColumn { name: "ticks.tick", kind: 105, width: 4 }, TickColumn { name: "ticks.round", kind: 104, width: 2 },
+    TickColumn { name: "ticks.player", kind: 113, width: 8 }, TickColumn { name: "ticks.side", kind: 98, width: 1 },
+    TickColumn { name: "ticks.health", kind: 98, width: 1 }, TickColumn { name: "ticks.x", kind: 102, width: 4 },
+    TickColumn { name: "ticks.y", kind: 102, width: 4 }, TickColumn { name: "ticks.z", kind: 102, width: 4 },
+    TickColumn { name: "ticks.pitch", kind: 102, width: 4 }, TickColumn { name: "ticks.yaw", kind: 102, width: 4 },
+    TickColumn { name: "ticks.duck", kind: 102, width: 4 }, TickColumn { name: "ticks.velocity", kind: 102, width: 4 },
+    TickColumn { name: "ticks.shots_fired", kind: 104, width: 2 }, TickColumn { name: "ticks.weapon", kind: 104, width: 2 },
+    TickColumn { name: "ticks.spotted_count", kind: 98, width: 1 }, TickColumn { name: "ticks.spotted_by", kind: 113, width: 8 },
+]
+
+/// Leaves out the values of the ticks, for those who have them elsewhere. `ends`
+/// gets where the values of each column belong.
+pub fn Columns.tick_heads(mut c: Columns, weapons: omarcs.demo.Names, rows: u64, spotted: u64, mut ends: [u32]) {
+    for i in 0..TICK_COLUMNS.len() {
+        if i == 14 { c.weapon_names(weapons) }
+        let count: u64 = if i == 15 { spotted } else { rows }
+        c.head(TICK_COLUMNS[i].name, TICK_COLUMNS[i].kind, count, count * TICK_COLUMNS[i].width)
+        ends[i] = c.out.len().to_u32()
     }
 }
 
 priv fn Columns.add_ticks(mut c: Columns, f: MatchFacts) {
-    let t: TickColumns = TickColumns {}
     let weapons: omarcs.demo.Names = omarcs.demo.Names {}
-    for span in f.spans { t.add(f.history.parts[span.part.to_u64()].rows, span, mut weapons) }
+    let t: TickColumns = f.all_ticks(mut weapons)
     c.signed("ticks.tick", t.tick)
     c.small("ticks.round", t.round)
     c.wide("ticks.player", t.player)
@@ -447,10 +427,15 @@ priv fn Columns.add_ticks(mut c: Columns, f: MatchFacts) {
     c.floats("ticks.velocity", t.velocity)
     c.small("ticks.shots_fired", t.shots)
     c.small("ticks.weapon", t.weapon)
-    for i in 0..weapons.len().to_u32() { t.weapon_names.push(i) }
-    c.texts("ticks.weapon_names", weapons, t.weapon_names)
+    c.weapon_names(weapons)
     c.bytes("ticks.spotted_count", t.spotted_count)
     c.wide("ticks.spotted_by", t.spotted_by)
+}
+
+pub fn Columns.weapon_names(mut c: Columns, weapons: omarcs.demo.Names) {
+    let numbers: Vec<u32> = []
+    for i in 0..weapons.len().to_u32() { numbers.push(i) }
+    c.texts("ticks.weapon_names", weapons, numbers)
 }
 
 /// Finishes: number, pattern and wear, each with whether it is there.

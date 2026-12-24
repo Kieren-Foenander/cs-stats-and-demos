@@ -14,6 +14,7 @@ pub struct Round {
 }
 
 /// Ticks of one part that lie in one round: positions in `Rows.ticks`.
+@repr(C)
 @derive(Copy)
 pub struct Span { pub part: u32, pub round: u32, pub from: u32, pub to: u32 }
 

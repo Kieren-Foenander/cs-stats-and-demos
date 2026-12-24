@@ -40,6 +40,7 @@ pub struct Player {
 }
 
 /// What has to survive when a player leaves the map and comes back.
+@repr(C)
 @derive(Copy)
 pub struct Person {
     pub steam_id: u64
@@ -90,6 +91,7 @@ struct Lanes {
 }
 
 /// Ticks in a row with the same players.
+@repr(C)
 @derive(Copy)
 pub struct Stretch {
     /// Its first tick in `Rows.ticks`, and that tick's first row.
@@ -102,6 +104,7 @@ pub struct Stretch {
     pub seen: u32
 }
 
+@repr(C)
 @derive(Copy)
 pub struct Lane {
     pub steam_id: u64

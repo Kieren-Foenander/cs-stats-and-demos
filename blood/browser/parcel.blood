@@ -1,0 +1,186 @@
+namespace omarcs.browser
+
+// A part of a Demo on its way from the instance that read it to the one that
+// joins all parts. Both run the same program, so a list can go as it lies in
+// memory. The rows of the players stay behind: nobody needs them for joining, and
+// they are most of what there is.
+
+/// Says how many values each list has and how many bytes one of them takes, and
+/// then the few numbers that belong to no list.
+@export("omarcs_shape")
+pub fn shape(part: u64, mut counts: [u32], mut sizes: [u32], mut numbers: [u32]) {
+    let s: omarcs.demo.Segment = std.hot.box_take<omarcs.demo.Segment>(part)
+    let all: [(u64, u64); 29] = [
+        (s.names.text.len(), std.mem.size_of<u8>()),
+        (s.names.ends.len(), std.mem.size_of<u32>()),
+        (s.rows.ticks.len(), std.mem.size_of<i32>()),
+        (s.rows.stretches.len(), std.mem.size_of<omarcs.demo.Stretch>()),
+        (s.rows.lanes.len(), std.mem.size_of<omarcs.demo.Lane>()),
+        (s.persons.len(), std.mem.size_of<omarcs.demo.Person>()),
+        (s.markers.len(), std.mem.size_of<omarcs.demo.Marker>()),
+        (s.kills.len(), std.mem.size_of<omarcs.demo.Kill>()),
+        (s.damages.len(), std.mem.size_of<omarcs.demo.Damage>()),
+        (s.blinds.len(), std.mem.size_of<omarcs.demo.Blind>()),
+        (s.shots.len(), std.mem.size_of<omarcs.demo.Shot>()),
+        (s.bullets.len(), std.mem.size_of<omarcs.demo.Bullet>()),
+        (s.hits.len(), std.mem.size_of<omarcs.demo.BulletHit>()),
+        (s.hit_details.len(), std.mem.size_of<omarcs.demo.HitDetail>()),
+        (s.ranks.len(), std.mem.size_of<omarcs.demo.Rank>()),
+        (s.pops.len(), std.mem.size_of<omarcs.demo.Pop>()),
+        (s.bomb_moments.len(), std.mem.size_of<omarcs.demo.BombMoment>()),
+        (s.purchases.len(), std.mem.size_of<omarcs.demo.Purchase>()),
+        (s.returns.len(), std.mem.size_of<omarcs.demo.Return>()),
+        (s.sounds.len(), std.mem.size_of<omarcs.demo.Sound>()),
+        (s.listings.len(), std.mem.size_of<i32>()),
+        (s.lives.len(), std.mem.size_of<omarcs.demo.Life>()),
+        (s.cells.len(), std.mem.size_of<omarcs.demo.Cell>()),
+        (s.changes.len(), std.mem.size_of<omarcs.demo.Change>()),
+        (s.vectors.len(), std.mem.size_of<[f32; 3]>()),
+        (s.wides.len(), std.mem.size_of<u64>()),
+        (s.spots.len(), std.mem.size_of<omarcs.demo.Spot>()),
+        (s.voxels.len(), std.mem.size_of<u32>()),
+        (s.voxel_runs.len(), std.mem.size_of<omarcs.demo.Voxels>()),
+    ]
+    for i in 0..all.len() {
+        counts[i] = all[i].0.to_u32()
+        sizes[i] = all[i].1.to_u32()
+    }
+    numbers[0] = s.tick_rows.to_u32()
+    numbers[1] = s.rows.len.to_u32()
+    numbers[2] = if s.logged { 1 } else { 0 }
+    numbers[3] = s.last_logged.to_u32()
+    std.hot.box_put(part, move s)
+}
+
+/// Copies all lists out and forgets the part. Each needs the room `shape` said.
+@export("omarcs_give")
+pub fn give(
+    part: u64,
+    mut text: [u8],
+    mut ends: [u32],
+    mut ticks: [i32],
+    mut stretches: [omarcs.demo.Stretch],
+    mut lanes: [omarcs.demo.Lane],
+    mut persons: [omarcs.demo.Person],
+    mut markers: [omarcs.demo.Marker],
+    mut kills: [omarcs.demo.Kill],
+    mut damages: [omarcs.demo.Damage],
+    mut blinds: [omarcs.demo.Blind],
+    mut shots: [omarcs.demo.Shot],
+    mut bullets: [omarcs.demo.Bullet],
+    mut hits: [omarcs.demo.BulletHit],
+    mut hit_details: [omarcs.demo.HitDetail],
+    mut ranks: [omarcs.demo.Rank],
+    mut pops: [omarcs.demo.Pop],
+    mut bomb_moments: [omarcs.demo.BombMoment],
+    mut purchases: [omarcs.demo.Purchase],
+    mut returns: [omarcs.demo.Return],
+    mut sounds: [omarcs.demo.Sound],
+    mut listings: [i32],
+    mut lives: [omarcs.demo.Life],
+    mut cells: [omarcs.demo.Cell],
+    mut changes: [omarcs.demo.Change],
+    mut vectors: [[f32; 3]],
+    mut wides: [u64],
+    mut spots: [omarcs.demo.Spot],
+    mut voxels: [u32],
+    mut voxel_runs: [omarcs.demo.Voxels],
+) {
+    let s: omarcs.demo.Segment = std.hot.box_into_inner<omarcs.demo.Segment>(part)
+    let _ = std.slice.copy_from(mut text, s.names.text.view_of())
+    let _ = std.slice.copy_from(mut ends, s.names.ends.view_of())
+    let _ = std.slice.copy_from(mut ticks, s.rows.ticks.view_of())
+    let _ = std.slice.copy_from(mut stretches, s.rows.stretches.view_of())
+    let _ = std.slice.copy_from(mut lanes, s.rows.lanes.view_of())
+    let _ = std.slice.copy_from(mut persons, s.persons.view_of())
+    let _ = std.slice.copy_from(mut markers, s.markers.view_of())
+    let _ = std.slice.copy_from(mut kills, s.kills.view_of())
+    let _ = std.slice.copy_from(mut damages, s.damages.view_of())
+    let _ = std.slice.copy_from(mut blinds, s.blinds.view_of())
+    let _ = std.slice.copy_from(mut shots, s.shots.view_of())
+    let _ = std.slice.copy_from(mut bullets, s.bullets.view_of())
+    let _ = std.slice.copy_from(mut hits, s.hits.view_of())
+    let _ = std.slice.copy_from(mut hit_details, s.hit_details.view_of())
+    let _ = std.slice.copy_from(mut ranks, s.ranks.view_of())
+    let _ = std.slice.copy_from(mut pops, s.pops.view_of())
+    let _ = std.slice.copy_from(mut bomb_moments, s.bomb_moments.view_of())
+    let _ = std.slice.copy_from(mut purchases, s.purchases.view_of())
+    let _ = std.slice.copy_from(mut returns, s.returns.view_of())
+    let _ = std.slice.copy_from(mut sounds, s.sounds.view_of())
+    let _ = std.slice.copy_from(mut listings, s.listings.view_of())
+    let _ = std.slice.copy_from(mut lives, s.lives.view_of())
+    let _ = std.slice.copy_from(mut cells, s.cells.view_of())
+    let _ = std.slice.copy_from(mut changes, s.changes.view_of())
+    let _ = std.slice.copy_from(mut vectors, s.vectors.view_of())
+    let _ = std.slice.copy_from(mut wides, s.wides.view_of())
+    let _ = std.slice.copy_from(mut spots, s.spots.view_of())
+    let _ = std.slice.copy_from(mut voxels, s.voxels.view_of())
+    let _ = std.slice.copy_from(mut voxel_runs, s.voxel_runs.view_of())
+}
+
+/// Makes a part of what `give` and `shape` gave elsewhere.
+@export("omarcs_take")
+pub fn take(
+    numbers: [u32],
+    text: [u8],
+    ends: [u32],
+    ticks: [i32],
+    stretches: [omarcs.demo.Stretch],
+    lanes: [omarcs.demo.Lane],
+    persons: [omarcs.demo.Person],
+    markers: [omarcs.demo.Marker],
+    kills: [omarcs.demo.Kill],
+    damages: [omarcs.demo.Damage],
+    blinds: [omarcs.demo.Blind],
+    shots: [omarcs.demo.Shot],
+    bullets: [omarcs.demo.Bullet],
+    hits: [omarcs.demo.BulletHit],
+    hit_details: [omarcs.demo.HitDetail],
+    ranks: [omarcs.demo.Rank],
+    pops: [omarcs.demo.Pop],
+    bomb_moments: [omarcs.demo.BombMoment],
+    purchases: [omarcs.demo.Purchase],
+    returns: [omarcs.demo.Return],
+    sounds: [omarcs.demo.Sound],
+    listings: [i32],
+    lives: [omarcs.demo.Life],
+    cells: [omarcs.demo.Cell],
+    changes: [omarcs.demo.Change],
+    vectors: [[f32; 3]],
+    wides: [u64],
+    spots: [omarcs.demo.Spot],
+    voxels: [u32],
+    voxel_runs: [omarcs.demo.Voxels],
+) -> u64 {
+    std.hot.box_new(omarcs.demo.Segment {
+        tick_rows: numbers[0].to_u64(), logged: numbers[2] != 0, last_logged: numbers[3].to_i32(),
+        names: omarcs.demo.Names { text: text.to_vec(), ends: ends.to_vec() },
+        rows: omarcs.demo.Rows {
+            len: numbers[1].to_u64(), ticks: ticks.to_vec(), stretches: stretches.to_vec(), lanes: lanes.to_vec(),
+        },
+        persons: persons.to_vec(),
+        markers: markers.to_vec(),
+        kills: kills.to_vec(),
+        damages: damages.to_vec(),
+        blinds: blinds.to_vec(),
+        shots: shots.to_vec(),
+        bullets: bullets.to_vec(),
+        hits: hits.to_vec(),
+        hit_details: hit_details.to_vec(),
+        ranks: ranks.to_vec(),
+        pops: pops.to_vec(),
+        bomb_moments: bomb_moments.to_vec(),
+        purchases: purchases.to_vec(),
+        returns: returns.to_vec(),
+        sounds: sounds.to_vec(),
+        listings: listings.to_vec(),
+        lives: lives.to_vec(),
+        cells: cells.to_vec(),
+        changes: changes.to_vec(),
+        vectors: vectors.to_vec(),
+        wides: wides.to_vec(),
+        spots: spots.to_vec(),
+        voxels: voxels.to_vec(),
+        voxel_runs: voxel_runs.to_vec(),
+    })
+}

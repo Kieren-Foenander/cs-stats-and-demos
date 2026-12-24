@@ -8,6 +8,7 @@ namespace omarcs.demo
 // those that turn out to be no change when it joins the parts.
 
 /// An entity from its creation to its removal.
+@repr(C)
 @derive(Copy)
 pub struct Life {
     pub entity: u32
@@ -25,9 +26,11 @@ pub struct Life {
 }
 
 /// The changes of one value: the first and the last, each plus one.
+@repr(C)
 @derive(Copy)
 pub struct Cell { pub first: u32 = 0, pub last: u32 = 0 }
 
+@repr(C)
 @derive(Copy)
 pub struct Change {
     pub tick: i32
@@ -42,6 +45,7 @@ pub struct Change {
 pub const LENGTH: u32 = 0xffff
 
 /// Where a thing is: the block of the map and the place inside it.
+@repr(C)
 @derive(Copy)
 pub struct Spot {
     pub tick: i32
@@ -53,6 +57,7 @@ pub struct Spot {
 }
 
 /// Bytes of a smoke's grid that came together.
+@repr(C)
 @derive(Copy)
 pub struct Voxels { pub life: u32, pub from: u32, pub to: u32 }
 
