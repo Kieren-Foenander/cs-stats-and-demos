@@ -4,11 +4,11 @@ import poses from "../../crates/omarcs/src/player_poses.json";
 export const GROUPS = { 0: "body", 1: "head", 2: "chest", 3: "stomach", 4: "left arm", 5: "right arm", 6: "left leg", 7: "right leg", 8: "neck" };
 
 export const VERDICTS = {
-  hit: { color: "#7fd15f", label: "Hit", detail: "aim was on" },
-  luckyHit: { color: "#3fc4b4", label: "Lucky hit", detail: "aim was off, spread saved it" },
-  spreadMiss: { color: "#f0b23e", label: "Unlucky miss", detail: "aim was on, spread pulled it off" },
-  aimMiss: { color: "#ee6a58", label: "Miss", detail: "aim was off" },
-  blocked: { color: "#8c939b", label: "Blocked", detail: "aim was on, but something was in the way" },
+  hit: { color: "#62d9a0", label: "Hit", detail: "aim was on" },
+  luckyHit: { color: "#3fb7d6", label: "Lucky hit", detail: "aim was off, spread saved it" },
+  spreadMiss: { color: "#f0c04e", label: "Unlucky miss", detail: "aim was on, spread pulled it off" },
+  aimMiss: { color: "#ee6a5f", label: "Miss", detail: "aim was off" },
+  blocked: { color: "#8d9a9c", label: "Blocked", detail: "aim was on, but something was in the way" },
 };
 
 const mix = (a, b, t) => a.map((value, axis) => value + (b[axis] - value) * t);

@@ -10,6 +10,15 @@ const ICONS = {
   512: "knife_falchion", 514: "knife_survival_bowie", 515: "knife_butterfly", 516: "knife_push", 517: "knife_cord", 518: "knife_canis", 519: "knife_ursus", 520: "knife_gypsy_jackknife",
   521: "knife_outdoor", 522: "knife_stiletto", 523: "knife_widowmaker", 525: "knife_skeleton", 526: "knife_kukri",
 };
+/** Icon names by what Demos call the guns people shoot each other with. */
+const NAMED = {
+  "Desert Eagle": "deagle", "Dual Berettas": "elite", "Five-SeveN": "fiveseven", "Glock-18": "glock", "AK-47": "ak47", AUG: "aug", AWP: "awp", FAMAS: "famas", G3SG1: "g3sg1", "Galil AR": "galilar",
+  M249: "m249", M4A4: "m4a1", "MAC-10": "mac10", P90: "p90", "MP5-SD": "mp5sd", "UMP-45": "ump45", XM1014: "xm1014", "PP-Bizon": "bizon", "MAG-7": "mag7", Negev: "negev", "Sawed-Off": "sawedoff",
+  "Tec-9": "tec9", "Zeus x27": "taser", P2000: "hkp2000", MP7: "mp7", MP9: "mp9", Nova: "nova", P250: "p250", "SCAR-20": "scar20", "SG 553": "sg556", "SSG 08": "ssg08", "M4A1-S": "m4a1_silencer",
+  "USP-S": "usp_silencer", "CZ75-Auto": "cz75a", "R8 Revolver": "revolver", "High Explosive Grenade": "hegrenade", Flashbang: "flashbang", "Smoke Grenade": "smokegrenade", Molotov: "molotov",
+  "Incendiary Grenade": "incgrenade", "Decoy Grenade": "decoy", "C4 Explosive": "c4",
+};
+export const iconNamed = (name) => NAMED[name] ?? "knife";
 export const BOMB = 49;
 const PISTOLS = new Set([1, 2, 3, 4, 30, 32, 36, 61, 63, 64]);
 const GRENADES = new Set([43, 44, 45, 46, 47, 48]);
