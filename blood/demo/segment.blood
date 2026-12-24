@@ -1,0 +1,500 @@
+namespace omarcs.demo
+
+// Reads one part of a Demo: from its start, or from a full packet, to the next
+// full packet. A full packet lists everything there is once more, so parts can
+// be read in any order, or side by side.
+
+/// What every part of a Demo has to know.
+pub struct Known {
+    pub schema: Schema
+    pub codes: Codes
+    pub events: EventList
+    /// The string tables of the last full packet. A part that lacks an entry in
+    /// its own takes it from here, since the Rust parser starts every part with
+    /// the tables of the whole Demo, where later entries win.
+    pub last: Tables
+}
+
+/// An entity as the server numbers them.
+@derive(Copy)
+struct Slot {
+    fields: Below = Below {}
+    /// Its class plus one, zero for nobody.
+    class: u32 = 0
+    role: u32 = 0
+    /// Its life plus one, for entities the replay follows.
+    life: u32 = 0
+    /// Its lane if it is a body, or its number among the controllers.
+    place: u32 = 0
+}
+
+/// A value of an update that still has to be read.
+@derive(Copy)
+struct Work { entry: u32, index: u16, outer: u16 }
+
+/// A part of what a player bought. The parts of a purchase follow each other.
+@derive(Copy)
+struct Buy { act: u8, known: bool, entity: u32, place: u32, number: u32 }
+
+/// Entities of the rules, which there is one of.
+@derive(Copy)
+struct Rules {
+    entity: u32 = NO_NAME
+    ends: Option<u32> = .None
+    played: Option<i32> = .None
+}
+
+/// What one message said about the round.
+@derive(Copy)
+struct RoundNotes {
+    ended: bool = false
+    /// Whether the count of rounds went up by exactly one.
+    counted: bool = false
+    reason: Option<i32> = .None
+    started: bool = false
+}
+
+pub const NOT_KNOWN: u16 = 0xffff
+
+pub struct Segment {
+    /// The tick of the current frame.
+    tick: i32 = 0
+
+    // Entities.
+    slots: Vec<Slot> = []
+    work: Vec<Work> = []
+    text: Vec<u8> = []
+    /// Item definition of every entity a handle in a player's hand can mean.
+    definitions: [u16; 2048] = [0xffff; 2048]
+    /// Who threw an entity: the handle plus one.
+    throwers: Vec<u32> = []
+
+    // Players.
+    lanes: Lanes = Lanes {}
+    arranged: u64 = 0
+    kept: u64 = 0
+    people_changed: bool = true
+    weapons_changed: bool = true
+    players: Vec<Player> = []
+    controllers: Vec<Controller> = []
+    /// Controllers the current message changed.
+    connects: Vec<u32> = []
+
+    // Rounds and purchases of the current message.
+    rules: Rules = Rules {}
+    round: RoundNotes = RoundNotes {}
+    buys: Vec<Buy> = []
+    decoys: Vec<Event> = []
+
+    // What the string tables did not have.
+    missed_classes: Vec<u32> = []
+    missed_users: [bool; 256] = [false; 256]
+
+    // The facts.
+    pub names: Names = Names {}
+    pub rows: Rows = Rows {}
+    pub tick_rows: u64 = 0
+    pub persons: Vec<Person> = []
+    pub markers: Vec<Marker> = []
+    pub kills: Vec<Kill> = []
+    pub damages: Vec<Damage> = []
+    pub blinds: Vec<Blind> = []
+    pub shots: Vec<Shot> = []
+    pub bullets: Vec<Bullet> = []
+    pub hits: Vec<BulletHit> = []
+    pub hit_details: Vec<HitDetail> = []
+    pub ranks: Vec<Rank> = []
+    pub pops: Vec<Pop> = []
+    pub bomb_moments: Vec<BombMoment> = []
+    pub purchases: Vec<Purchase> = []
+    pub returns: Vec<Return> = []
+    pub sounds: Vec<Sound> = []
+
+    // The replay.
+    pub logged: bool = false
+    pub last_logged: i32 = 0
+    pub listings: Vec<i32> = []
+    /// The life an entity number has now, plus one. It outlives an entity whose
+    /// number goes to a class nobody follows.
+    open: Vec<u32> = []
+    pub lives: Vec<Life> = []
+    pub cells: Vec<Cell> = []
+    pub changes: Vec<Change> = []
+    pub vectors: Vec<[f32; 3]> = []
+    pub wides: Vec<u64> = []
+    pub spots: Vec<Spot> = []
+    pub voxels: Vec<u32> = []
+    pub voxel_runs: Vec<Voxels> = []
+}
+
+fn Segment.is_body(s: Segment, entity: u64) -> bool { entity < s.slots.len() && s.slots[entity].role == PAWN }
+
+/// How an update came. The facts treat them differently.
+priv const LIVE: u32 = 0
+/// In a full packet: the values count, but nothing happened.
+priv const LISTED: u32 = 1
+/// The values an entity starts with.
+priv const BASELINE: u32 = 2
+
+/// The server numbers fewer entities than this.
+priv const MOST_ENTITIES: u64 = 100_000
+priv const SERIAL_BITS: u64 = 17
+
+/// Reads a `CSVCMsg_PacketEntities`.
+@overflow(wrap)
+fn Segment.read_entities(mut s: Segment, k: Known, own: Tables, d: [u8], e: EntityData, mode: u32) fails { Broken } {
+    let b: Bits = e.bits
+    let entity: u64 = 0xffff_ffff_ffff_ffff
+    for _ in 0..e.updates {
+        entity += 1 + b.ubit_var(d).to_u64()
+        let how: u32 = b.bits(d, 2)
+        if how & 1 != 0 {
+            s.remove(entity)
+            continue
+        }
+        if how == 2 {
+            s.create(k, own, d, mut b, entity)?
+        } else if e.vis_bits && b.bits(d, 2) & 1 != 0 {
+            continue
+        }
+        s.update(k, d, mut b, entity, mode)?
+    }
+    s.after_entities(mode)
+}
+
+priv fn Segment.remove(mut s: Segment, entity: u64) {
+    if entity >= s.slots.len() || s.slots[entity].class == 0 { return }
+    s.forget(entity)
+    if s.slots[entity].life != 0 { s.end_life(entity.to_u32()) }
+    s.slots[entity] = Slot {}
+}
+
+/// Drops what the rest knows about an entity.
+priv fn Segment.forget(mut s: Segment, entity: u64) {
+    let slot: Slot = s.slots[entity]
+    if slot.role == PAWN { s.remove_body(slot.place.to_u64()) }
+    if slot.role == RULES && s.rules.entity.to_u64() == entity { s.rules = Rules { entity: s.rules.entity } }
+    if entity < 2048 && s.definitions[entity] != NOT_KNOWN {
+        s.definitions[entity] = NOT_KNOWN
+        s.weapons_changed = true
+    }
+    if entity < s.throwers.len() { s.throwers[entity] = 0 }
+}
+
+@overflow(wrap)
+priv fn Segment.create(mut s: Segment, k: Known, own: Tables, d: [u8], mut b: Bits, entity: u64) fails { Broken } {
+    let class: u32 = b.bits(d, k.schema.class_bits)
+    let serial: u32 = b.bits(d, SERIAL_BITS)
+    b.skip_varint(d)
+    if class.to_u64() >= k.schema.classes.len() || entity > MOST_ENTITIES { fail Broken.Malformed }
+    let c: Class = k.schema.classes[class.to_u64()]
+    while s.slots.len() <= entity { s.slots.push(Slot {}) }
+    if s.slots[entity].class != 0 { s.forget(entity) }
+    let slot: Slot = Slot { fields: c.fields, class: class + 1, role: c.role }
+    if is_followed(c.role) { slot.life = s.begin_life(entity.to_u32(), class, serial, c.role) + 1 }
+    s.slots[entity] = slot
+    if c.role == PAWN { s.slots[entity].place = s.add_body(entity.to_u32())? }
+    if c.role == CONTROLLER { s.slots[entity].place = s.add_controller(entity.to_u32()) }
+    if c.role == RULES { s.rules = Rules { entity: entity.to_u32() } }
+    if c.role == 0 { return }
+    let at: u64 = class.to_u64()
+    if own.has_baseline(at) {
+        let (from, to) = own.baseline(at)
+        let start: Bits = Bits { at: from * 8, end: to * 8 }
+        s.update(k, own.bytes.view_of(), mut start, entity, BASELINE)?
+    } else if k.last.has_baseline(at) {
+        let (from, to) = k.last.baseline(at)
+        let start: Bits = Bits { at: from * 8, end: to * 8 }
+        s.update(k, k.last.bytes.view_of(), mut start, entity, BASELINE)?
+    } else if !s.missed_classes.contains(class) {
+        s.missed_classes.push(class)
+    }
+}
+
+priv fn Segment.add_controller(mut s: Segment, entity: u32) -> u32 {
+    for i in 0..s.controllers.len() {
+        if s.controllers[i].entity == entity {
+            s.controllers[i] = Controller { entity }
+            return i.to_u32()
+        }
+    }
+    s.controllers.push(Controller { entity })
+    s.controllers.len().to_u32() - 1
+}
+
+/// Reads the values an entity got.
+@overflow(wrap)
+priv fn Segment.update(mut s: Segment, k: Known, d: [u8], mut b: Bits, entity: u64, mode: u32) fails { Broken } {
+    if entity >= s.slots.len() || s.slots[entity].class == 0 { fail Broken.Malformed }
+    let slot: Slot = s.slots[entity]
+    let p: Path = Path {}
+    s.work.clear()
+    loop {
+        let code: u32 = k.codes.at(b.peek(d))
+        b.at += (code >> 8).to_u64()
+        if code & 255 == OP_STOP.to_u32() { break }
+        p.apply(code & 255, d, mut b)?
+        let entry: u64 = k.schema.entry_at(slot.fields, p)?
+        let outer: i32 = if p.last > 0 { p.at[p.last - 1] } else { 0 }
+        s.work.push(Work { entry: entry.to_u32(), index: p.at[p.last].to_u16(), outer: outer.to_u16() })
+        if b.at > b.end { fail Broken.CutShort }
+    }
+    for i in 0..s.work.len() {
+        let w: Work = s.work[i]
+        let entry: u64 = w.entry.to_u64()
+        let step: u32 = k.schema.steps[entry]
+        let action: u32 = step >> 16
+        if action == 0 {
+            k.schema.skip(entry, step, d, mut b)?
+            continue
+        }
+        let act: u8 = (action & 255).to_u8()
+        if act >= FIRST_LOGGED {
+            s.logged = true
+            s.last_logged = s.tick
+            if act == TOUCH {
+                k.schema.skip(entry, step, d, mut b)?
+                continue
+            }
+        }
+        let v: Value = k.schema.read(entry, step, d, mut b, mut s.text)?
+        match slot.role {
+            PAWN => s.take_body(entity, slot, action, w, v, mode)
+            CONTROLLER => s.take_controller(entity, slot, act, v, mode)
+            RULES => s.take_rules(entity, act, v, mode)
+            _ => s.take_thing(entity, slot, action, w, v)
+        }
+    }
+    if b.at > b.end { fail Broken.CutShort }
+    if slot.role == CONTROLLER && s.work.len() > 0 { s.meet(slot.place.to_u64()) }
+}
+
+/// The number of a value for a cell. Everything but wide numbers fits.
+@inline(always)
+priv fn bits_of(v: Value) -> u32 { v.number.to_u32() }
+
+/// The cell of a value in the life of an entity.
+@inline(always)
+@overflow(wrap)
+priv fn Segment.cell(s: Segment, slot: Slot, act: u8, first: u8) -> u64 {
+    (s.lives[(slot.life - 1).to_u64()].cells + (act - first).to_u32()).to_u64()
+}
+
+/// Where a list's element goes: the length has a place of its own.
+@inline(always)
+priv fn element(action: u32, index: u16) -> u32 { if action & LENGTH_OF != 0 { LENGTH } else { index.to_u32() } }
+
+@overflow(wrap)
+priv fn Segment.take_body(mut s: Segment, entity: u64, slot: Slot, action: u32, w: Work, v: Value, mode: u32) {
+    let act: u8 = (action & 255).to_u8()
+    let lane: u64 = slot.place.to_u64()
+    if act <= P_CELL_Z { return s.move_body(lane, (act - P_CELL_X).to_u64(), false, corner(bits_of(v))) }
+    if act <= P_VEC_Z { return s.move_body(lane, (act - P_VEC_X).to_u64(), true, v.f32()) }
+    if act >= FIRST_LOGGED {
+        let cell: u64 = s.cell(slot, act, FIRST_BODY)
+        match act {
+            P_TEAM => {
+                s.body_team(lane, bits_of(v))
+                s.note(cell, bits_of(v))
+            }
+            P_HEALTH => s.body_health(lane, v.i32() ?? 0)
+            P_ACTIVE => {
+                s.body_holds(lane, bits_of(v))
+                s.note(cell, bits_of(v))
+            }
+            P_FLASH => s.note_float(cell, v.f32())
+            P_VIEW_FOV => s.note_float(cell, v.f32())
+            P_VIEW_X => s.note_float(cell, v.f32())
+            P_VIEW_Y => s.note_float(cell, v.f32())
+            P_VIEW_Z => s.note_float(cell, v.f32())
+            P_PLACE => {
+                let name: u32 = s.names.add(s.text.view_of())
+                s.note(cell, name)
+            }
+            P_MODEL => s.note_wide(cell, v.number)
+            P_PUNCH => s.note_vector(cell, v.vector)
+            P_PUNCH_SPEED => s.note_vector(cell, v.vector)
+            P_WEAPONS => s.note_element(cell, element(action, w.index), bits_of(v))
+            P_ATTRIBUTE => s.note_element(cell, element(action, w.outer), bits_of(v))
+            P_ATTRIBUTE_VALUE => s.note_element(cell, element(action, w.outer), if action & LENGTH_OF != 0 { bits_of(v) } else { v.f32().to_bits() })
+            _ => s.note(cell, bits_of(v))
+        }
+        return
+    }
+    match act {
+        P_EYES => {
+            s.lanes.pitch[lane] = v.vector[0]
+            s.lanes.yaw[lane] = v.vector[1]
+        }
+        P_DUCK => { s.lanes.duck[lane] = v.f32() }
+        P_SHOTS => {
+            let shots: i32 = v.i32() ?? 0
+            s.lanes.shots[lane] = (if shots < 0 { 0 } else if shots > 0xffff { 0xffff } else { shots }).to_u16()
+        }
+        // The mask has two halves, but the Rust parser keeps them in one place,
+        // so whichever came last is the one that counts.
+        P_SPOTTED => { s.lanes.spotted[lane] = bits_of(v).to_u16() }
+        _ => {
+            if mode != LIVE { return }
+            let place: u32 = if action & ALWAYS_FIRST != 0 { 0 } else { w.outer.to_u32() }
+            let known: bool = v.form == (if act == P_BUY_COST { IS_I32 } else { IS_U32 })
+            s.buys.push(Buy { act, known, entity: entity.to_u32(), place, number: bits_of(v) })
+        }
+    }
+}
+
+priv fn Segment.take_controller(mut s: Segment, entity: u64, slot: Slot, act: u8, v: Value, mode: u32) {
+    let i: u64 = slot.place.to_u64()
+    let known: u32 = 0
+    match act {
+        C_TEAM => {
+            s.controllers[i].team = bits_of(v)
+            known = KNOWS_TEAM
+        }
+        C_NAME => {
+            s.controllers[i].name = s.names.add(s.text.view_of())
+            known = KNOWS_NAME
+        }
+        C_STEAM_ID => {
+            s.controllers[i].steam_id = v.number
+            known = KNOWS_STEAM_ID
+            s.note_wide(s.cell(slot, act, FIRST_CONTROLLER), v.number)
+        }
+        C_PAWN => {
+            s.controllers[i].pawn = bits_of(v) & NO_ENTITY
+            known = KNOWS_PAWN
+        }
+        C_CROSSHAIR => {
+            let name: u32 = s.names.add(s.text.view_of())
+            s.note(s.cell(slot, act, FIRST_CONTROLLER), name)
+        }
+        _ => s.note(s.cell(slot, act, FIRST_CONTROLLER), bits_of(v))
+    }
+    if known == 0 { return }
+    s.controllers[i].knows |= known
+    s.controllers[i].settled = false
+    if mode != BASELINE { s.connects.push(entity.to_u32()) }
+}
+
+@overflow(wrap)
+priv fn Segment.take_rules(mut s: Segment, entity: u64, act: u8, v: Value, mode: u32) {
+    match act {
+        R_ROUND_STARTS => { if mode == LIVE { s.round.started = true } }
+        R_ROUND_ENDS => {
+            let now: Option<u32> = if v.form == IS_U32 { .Some(bits_of(v)) } else { .None }
+            if mode == LIVE && !s.round.ended {
+                s.round.ended = true
+                if s.rules.ends is .Some(old) && now is .Some(new) { s.round.counted = new - old == 1 }
+            }
+            s.rules.ends = now
+        }
+        R_WIN_REASON => { if mode == LIVE && s.round.reason is .None && v.form == IS_I32 { s.round.reason = .Some(v.number.to_i32()) } }
+        R_ROUNDS_PLAYED => { s.rules.played = if v.form == IS_I32 { .Some(v.number.to_i32()) } else { .None } }
+        _ => {}
+    }
+}
+
+priv fn Segment.take_thing(mut s: Segment, entity: u64, slot: Slot, action: u32, w: Work, v: Value) {
+    let act: u8 = (action & 255).to_u8()
+    if act == T_ITEM || act == I_ITEM {
+        if entity < 2048 {
+            s.definitions[entity] = if v.form == IS_U32 { bits_of(v).to_u16() } else { NOT_KNOWN }
+            s.weapons_changed = true
+        }
+        if act == I_ITEM { return }
+    }
+    if act == T_THROWER_ID || act == I_THROWER_ID {
+        while s.throwers.len() <= entity { s.throwers.push(0) }
+        s.throwers[entity] = if v.form == IS_U32 { (bits_of(v) & NO_ENTITY) + 1 } else { 0 }
+        return
+    }
+    if slot.life == 0 { return }
+    if act <= T_VEC_Z {
+        let cell: u64 = s.cell(slot, T_CELL_X, FIRST_THING)
+        if act <= T_CELL_Z { return s.note_cell(cell, (act - T_CELL_X).to_u64(), bits_of(v)) }
+        return s.note_inside(cell, (act - T_VEC_X).to_u64(), v.f32())
+    }
+    let cell: u64 = s.cell(slot, act, FIRST_THING)
+    match act {
+        T_ROTATION => s.note_vector(cell, v.vector)
+        T_ORIGIN => s.note_vector(cell, v.vector)
+        T_VELOCITY => s.note_vector(cell, v.vector)
+        T_VOXELS => { if action & LENGTH_OF == 0 { s.note_voxel(slot.life - 1, w.index.to_u32(), bits_of(v)) } }
+        T_FIRE_AT => {
+            if action & LENGTH_OF != 0 { return }
+            s.vectors.push(v.vector)
+            s.note_element(cell, w.index.to_u32(), s.vectors.len().to_u32() - 1)
+        }
+        T_BURNING => s.note_element(cell, element(action, w.index), bits_of(v))
+        T_RESERVE => s.note_element(cell, element(action, w.index), bits_of(v))
+        T_TIMER => s.note_float(cell, v.f32())
+        T_NAME_TAG => {
+            let name: u32 = s.names.add(s.text.view_of())
+            s.note(cell, name)
+        }
+        T_ATTRIBUTE => s.note_element(cell, element(action, w.outer), bits_of(v))
+        T_ATTRIBUTE_VALUE => s.note_element(cell, element(action, w.outer), if action & LENGTH_OF != 0 { bits_of(v) } else { v.f32().to_bits() })
+        _ => s.note(cell, bits_of(v))
+    }
+}
+
+/// What follows from a whole message: who plays, how the round goes, purchases.
+@overflow(wrap)
+priv fn Segment.after_entities(mut s: Segment, mode: u32) {
+    for i in 0..s.connects.len() {
+        let slot: Slot = s.slots[(s.connects[i] & NO_ENTITY).to_u64()]
+        if slot.role == CONTROLLER { s.meet(slot.place.to_u64()) }
+    }
+    s.connects.clear()
+    if mode != LIVE { return }
+    let round: RoundNotes = s.round
+    s.round = RoundNotes {}
+    if round.counted {
+        let winner: u8 = 0
+        let reason: u32 = NO_NAME
+        if round.reason is .Some(r) {
+            winner = winner_of(r)
+            reason = s.names.add_reason(r)
+        }
+        s.markers.push(Marker { tick: s.tick, kind: E_ROUND_END, winner, reason })
+    }
+    if round.started {
+        // No round ends where the first one starts.
+        let first: bool = if s.rules.played is .Some(n) { n + 1 <= 1 } else { false }
+        if !first { s.markers.push(Marker { tick: s.tick, kind: E_OFFICIAL_END }) }
+        s.markers.push(Marker { tick: s.tick, kind: E_ROUND_START })
+    }
+    if s.buys.len() > 0 { s.purchase() }
+}
+
+/// Finds the purchases and returns among the changes of the shop's lists.
+priv fn Segment.purchase(mut s: Segment) {
+    let at: u64 = 0
+    let n: u64 = 0
+    for i in 0..s.buys.len() { if s.buys[i].act != P_BOUGHT { n += 1 } }
+    let parts: Vec<Buy> = Vec.with_capacity(n)
+    for i in 0..s.buys.len() { if s.buys[i].act != P_BOUGHT { parts.push(s.buys[i]) } }
+    while at + 1 < n {
+        let item: Buy = parts[at]
+        let cost: Buy = parts[at + 1]
+        if item.act != P_BUY_ITEM || !item.known || cost.act != P_BUY_COST || !cost.known {
+            at += 1
+            continue
+        }
+        if s.player_at(item.entity) is .Some(i) {
+            s.purchases.push(Purchase {
+                tick: s.tick, player: s.players[i].steam_id, place: item.place,
+                item: item.number, cost: cost.number.to_i32(),
+            })
+        }
+        at += 2
+    }
+    for i in 0..s.buys.len() {
+        let b: Buy = s.buys[i]
+        if b.act != P_BOUGHT || !b.known || b.number != 0 { continue }
+        if s.player_at(b.entity) is .Some(p) {
+            s.returns.push(Return { tick: s.tick, player: s.players[p].steam_id, place: b.place })
+        }
+    }
+    s.buys.clear()
+}

@@ -1,0 +1,435 @@
+namespace omarcs.demo
+
+// Who plays and in which body. A controller stands for a person, a pawn for the
+// body they are in. The Rust parser keeps a map from bodies to players, sorted
+// by the body's entity, and writes a row for each of them on every tick.
+
+/// The part of a handle that names an entity when all of it is set.
+pub const NO_ENTITY: u32 = 2047
+pub const NO_TEAM: u32 = 0xffff_ffff
+pub const NO_WEAPON: u16 = 0xffff
+
+priv const SPECTATORS: u32 = 1
+
+// What a controller has told about itself so far.
+pub const KNOWS_TEAM: u32 = 1
+pub const KNOWS_NAME: u32 = 2
+pub const KNOWS_STEAM_ID: u32 = 4
+pub const KNOWS_PAWN: u32 = 8
+
+@derive(Copy)
+pub struct Controller {
+    pub entity: u32
+    pub knows: u32 = 0
+    pub team: u32 = 0
+    pub name: u32 = NO_NAME
+    pub pawn: u32 = 0
+    pub steam_id: u64 = 0
+    /// Meeting it again would change nothing.
+    pub settled: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct Player {
+    pub pawn: u32
+    pub controller: u32
+    /// Zero when not known.
+    pub steam_id: u64
+    pub name: u32
+    pub team: u32
+}
+
+/// What has to survive when a player leaves the map and comes back.
+@derive(Copy)
+pub struct Person {
+    pub steam_id: u64
+    /// Name in the first row that had one.
+    pub row_name: u32 = NO_NAME
+    /// Name in the last event that had one.
+    pub event_name: u32 = NO_NAME
+    moved: bool = false
+    last_x: f32 = 0.0
+    last_y: f32 = 0.0
+    velocity: f32 = 0.0
+}
+
+/// Room for this many bodies. A server has 64 players at most.
+pub const LANES: u64 = 128
+
+// Which parts of a body's position are known.
+priv const KNOWS_CELL_X: u32 = 1
+priv const KNOWS_INSIDE_X: u32 = 8
+priv const KNOWS_HEALTH: u32 = 64
+priv const KNOWS_ACTIVE: u32 = 128
+
+/// The state of all bodies, each in its own lane. Those with rows come first,
+/// in the order of the rows, so that writing a tick copies the start of each array.
+@derive(Copy)
+struct Lanes {
+    used: u64 = 0
+    entity: [u32; 128] = [0; 128]
+    knows: [u32; 128] = [0; 128]
+    cell: [[f32; 128]; 3] = [[0.0; 128]; 3]
+    inside: [[f32; 128]; 3] = [[0.0; 128]; 3]
+    at: [[f32; 128]; 3] = [[0.0; 128]; 3]
+    pitch: [f32; 128] = [0.0; 128]
+    yaw: [f32; 128] = [0.0; 128]
+    duck: [f32; 128] = [0.0; 128]
+    /// Speed between the last two rows, which the next row gets.
+    velocity: [f32; 128] = [0.0; 128]
+    last_x: [f32; 128] = [0.0; 128]
+    last_y: [f32; 128] = [0.0; 128]
+    moved: [bool; 128] = [false; 128]
+    person: [u32; 128] = [0; 128]
+    team: [u32; 128] = [0; 128]
+    health: [i32; 128] = [0; 128]
+    shots: [u16; 128] = [0; 128]
+    spotted: [u16; 128] = [0; 128]
+    active: [u32; 128] = [0; 128]
+    weapon: [u16; 128] = [0xffff; 128]
+}
+
+/// Ticks in a row with the same players.
+@derive(Copy)
+pub struct Stretch {
+    /// Its first tick in `Rows.ticks`, and that tick's first row.
+    pub tick: u32
+    pub row: u32
+    /// Rows a tick, and where their players are in `Rows.lanes`.
+    pub count: u32
+    pub lane: u32
+    /// Where the sixteen players a spotted mask refers to are in `Rows.seen_by`.
+    pub seen: u32
+}
+
+@derive(Copy)
+pub struct Lane {
+    pub steam_id: u64
+    pub side: u8
+}
+
+/// The players on every tick, each value in an array of its own.
+pub struct Rows {
+    pub ticks: Vec<i32> = []
+    pub stretches: Vec<Stretch> = []
+    pub lanes: Vec<Lane> = []
+    pub seen_by: Vec<u64> = []
+    pub len: u64 = 0
+    pub x: Vec<f32> = []
+    pub y: Vec<f32> = []
+    pub z: Vec<f32> = []
+    pub pitch: Vec<f32> = []
+    pub yaw: Vec<f32> = []
+    pub duck: Vec<f32> = []
+    pub velocity: Vec<f32> = []
+    pub health: Vec<u8> = []
+    pub shots: Vec<u16> = []
+    /// Item definition of the weapon in hand, `NO_WEAPON` for none.
+    pub weapon: Vec<u16> = []
+    /// Which of the first sixteen controllers see the player, one bit each.
+    pub spotted: Vec<u16> = []
+}
+
+/// Rows are written this many at a time, whether needed or not.
+priv const AT_ONCE: u64 = 16
+
+/// Makes room for a tick with `count` rows.
+@overflow(wrap)
+priv fn Rows.room(mut r: Rows, count: u64) {
+    let need: u64 = r.len + count + AT_ONCE
+    if need <= r.x.len() { return }
+    let size: u64 = if r.x.len() == 0 { 49152 } else { r.x.len() * 2 }
+    if size < need { size = need }
+    grow(mut r.x, size)
+    grow(mut r.y, size)
+    grow(mut r.z, size)
+    grow(mut r.pitch, size)
+    grow(mut r.yaw, size)
+    grow(mut r.duck, size)
+    grow(mut r.velocity, size)
+    grow(mut r.health, size)
+    grow(mut r.shots, size)
+    grow(mut r.weapon, size)
+    grow(mut r.spotted, size)
+}
+
+priv fn grow<T: std.Copy + std.Default>(mut v: Vec<T>, size: u64) {
+    let bigger: Vec<T> = Vec.filled(size, std.Default.default<T>())
+    let _ = std.slice.copy_from(mut bigger.slice_mut(0, v.len()), v.view_of())
+    v = bigger
+}
+
+/// Copies the sixteen lanes from `from` on. What is too much gets overwritten later.
+@inline(always)
+priv fn put<T: std.Copy>(mut to: Vec<T>, at: u64, lanes: [T; 128], from: u64) {
+    for i in 0..AT_ONCE { to[at + i] = lanes[from + i] }
+}
+
+/// Copies what lane `j` of `from` holds into lane `i`.
+priv fn Lanes.take(mut l: Lanes, i: u64, from: Lanes, j: u64) {
+    l.entity[i] = from.entity[j]
+    l.knows[i] = from.knows[j]
+    for axis in 0..3u64 {
+        l.cell[axis][i] = from.cell[axis][j]
+        l.inside[axis][i] = from.inside[axis][j]
+        l.at[axis][i] = from.at[axis][j]
+    }
+    l.pitch[i] = from.pitch[j]
+    l.yaw[i] = from.yaw[j]
+    l.duck[i] = from.duck[j]
+    l.team[i] = from.team[j]
+    l.health[i] = from.health[j]
+    l.shots[i] = from.shots[j]
+    l.spotted[i] = from.spotted[j]
+    l.active[i] = from.active[j]
+}
+
+/// The lane of a body, or that of a player whose body is not there yet.
+priv fn Lanes.find(l: Lanes, entity: u32) -> u64 {
+    for i in 0..l.used { if l.entity[i] == entity { return i } }
+    NO_NAME.to_u64()
+}
+
+/// Gives a new body a lane without any state.
+fn Segment.add_body(mut s: Segment, entity: u32) -> u32 fails { Broken } {
+    let lane: u64 = s.lanes.find(entity)
+    if lane >= LANES {
+        if s.lanes.used >= LANES { fail Broken.Malformed }
+        lane = s.lanes.used
+        s.lanes.used += 1
+    }
+    s.lanes.take(lane, Lanes { entity: [entity; 128] }, 0)
+    s.people_changed = true
+    lane.to_u32()
+}
+
+/// A body that is gone counts as one that knows nothing.
+fn Segment.remove_body(mut s: Segment, lane: u64) {
+    let entity: u32 = s.lanes.entity[lane]
+    s.lanes.take(lane, Lanes { entity: [entity; 128] }, 0)
+    s.people_changed = true
+}
+
+/// Notes one part of a body's position. The position counts once the block and
+/// the place inside it are known.
+@inline(always)
+@overflow(wrap)
+fn Segment.move_body(mut s: Segment, lane: u64, axis: u64, inside: bool, value: f32) {
+    let l: u64 = lane & 127
+    if inside {
+        s.lanes.inside[axis][l] = value
+        s.lanes.knows[l] |= KNOWS_INSIDE_X << axis.to_u32()
+    } else {
+        s.lanes.cell[axis][l] = value
+        s.lanes.knows[l] |= KNOWS_CELL_X << axis.to_u32()
+    }
+    let both: u32 = (KNOWS_CELL_X | KNOWS_INSIDE_X) << axis.to_u32()
+    if s.lanes.knows[l] & both == both { s.lanes.at[axis][l] = s.lanes.cell[axis][l] + s.lanes.inside[axis][l] }
+}
+
+/// The corner of a block of the map.
+@inline(always)
+pub fn corner(cell: u32) -> f32 { cell.to_f32() * 512.0 - 16384.0 }
+
+fn Segment.body_team(mut s: Segment, lane: u64, team: u32) {
+    if s.lanes.team[lane] == team { return }
+    s.lanes.team[lane] = team
+    s.people_changed = true
+}
+
+fn Segment.body_health(mut s: Segment, lane: u64, health: i32) {
+    s.lanes.health[lane] = health
+    s.lanes.knows[lane] |= KNOWS_HEALTH
+}
+
+fn Segment.body_holds(mut s: Segment, lane: u64, handle: u32) {
+    s.lanes.active[lane] = handle
+    s.lanes.knows[lane] |= KNOWS_ACTIVE
+    s.weapons_changed = true
+}
+
+/// The place of a player in the map, by the entity of their body.
+fn Segment.player_at(s: Segment, pawn: u32) -> Option<u64> {
+    if pawn == NO_ENTITY { return .None }
+    for i in 0..s.players.len() { if s.players[i].pawn == pawn { return .Some(i) } }
+    .None
+}
+
+/// The first player in the map with a steam id.
+fn Segment.player_with(s: Segment, steam_id: u64) -> Option<u64> {
+    for i in 0..s.players.len() { if s.players[i].steam_id == steam_id { return .Some(i) } }
+    .None
+}
+
+/// The health a body has now, if it has told.
+fn Segment.health_of(s: Segment, pawn: u32) -> Option<i32> {
+    let lane: u64 = s.lanes.find(pawn)
+    if lane >= LANES || s.lanes.knows[lane] & KNOWS_HEALTH == 0 { return .None }
+    .Some(s.lanes.health[lane])
+}
+
+/// Puts the player of a controller into the map, the way the Rust parser does
+/// after every update of a controller.
+fn Segment.meet(mut s: Segment, which: u64) {
+    let c: Controller = s.controllers[which]
+    if c.settled { return }
+    s.controllers[which].settled = true
+    if c.knows & KNOWS_PAWN == 0 || c.pawn == NO_ENTITY { return }
+    if c.knows & KNOWS_STEAM_ID != 0 && c.steam_id == 0 { return }
+    if c.knows & KNOWS_TEAM != 0 && c.team == SPECTATORS { return }
+    let player: Player = Player {
+        pawn: c.pawn, controller: c.entity,
+        steam_id: if c.knows & KNOWS_STEAM_ID != 0 { c.steam_id } else { 0 },
+        name: if c.knows & KNOWS_NAME != 0 { c.name } else { NO_NAME },
+        team: if c.knows & KNOWS_TEAM != 0 { c.team } else { NO_TEAM },
+    }
+    if s.player_with(player.steam_id) is .Some(i) {
+        if s.players[i] == player { return }
+        let _ = s.players.try_remove(i)
+    }
+    let at: u64 = 0
+    while at < s.players.len() && s.players[at].pawn < player.pawn { at += 1 }
+    if at < s.players.len() && s.players[at].pawn == player.pawn {
+        s.players[at] = player
+    } else {
+        s.players.push(player)
+        for i in at..s.players.len() - 1 { s.players.swap(i, s.players.len() - 1) }
+    }
+    // Any other controller may now put things back the way it sees them.
+    for i in 0..s.controllers.len() { if i != which { s.controllers[i].settled = false } }
+    s.people_changed = true
+}
+
+/// What is kept about a person, by steam id.
+fn Segment.person(mut s: Segment, steam_id: u64) -> u64 {
+    for i in 0..s.persons.len() { if s.persons[i].steam_id == steam_id { return i } }
+    s.persons.push(Person { steam_id })
+    s.persons.len() - 1
+}
+
+/// Lets the lanes follow the map: players with rows first, then the other
+/// players, then bodies without a player.
+priv fn Segment.arrange(mut s: Segment) fails { Broken } {
+    s.people_changed = false
+    let old: Lanes = s.lanes
+    for i in 0..s.arranged {
+        let p: u64 = old.person[i].to_u64()
+        s.persons[p].moved = old.moved[i]
+        s.persons[p].last_x = old.last_x[i]
+        s.persons[p].last_y = old.last_y[i]
+        s.persons[p].velocity = old.velocity[i]
+    }
+    let count: u64 = s.players.len()
+    if count > LANES { fail Broken.Malformed }
+    let new: Lanes = Lanes {}
+    let first_lane: u64 = s.rows.lanes.len()
+    s.kept = 0
+    for pass in 0..2u32 {
+        for i in 0..count {
+            let p: Player = s.players[i]
+            let j: u64 = old.find(p.pawn)
+            let team: u32 = if j < LANES { old.team[j] } else { 0 }
+            let keep: bool = p.steam_id != 0 && (team == 2 || team == 3)
+            if keep != (pass == 0) { continue }
+            let lane: u64 = new.used
+            new.used += 1
+            if j < LANES { new.take(lane, old, j) } else { new.entity[lane] = p.pawn }
+            let who: u64 = s.person(p.steam_id)
+            if s.persons[who].row_name == NO_NAME && p.name != NO_NAME && s.names.at(p.name.to_u64()).len() > 0 {
+                s.persons[who].row_name = p.name
+            }
+            new.person[lane] = who.to_u32()
+            new.moved[lane] = s.persons[who].moved
+            new.last_x[lane] = s.persons[who].last_x
+            new.last_y[lane] = s.persons[who].last_y
+            new.velocity[lane] = s.persons[who].velocity
+            if keep {
+                s.kept += 1
+                s.rows.lanes.push(Lane { steam_id: p.steam_id, side: team.to_u8() })
+            }
+        }
+    }
+    s.arranged = count
+    // Bodies without a player keep their state in case one gets into them.
+    for j in 0..old.used {
+        let entity: u64 = old.entity[j].to_u64()
+        if new.find(old.entity[j]) < LANES || !s.is_body(entity) { continue }
+        if new.used >= LANES { fail Broken.Malformed }
+        new.take(new.used, old, j)
+        new.used += 1
+    }
+    for i in 0..new.used { if s.is_body(new.entity[i].to_u64()) { s.slots[new.entity[i].to_u64()].place = i.to_u32() } }
+    s.lanes = new
+    s.weapons_changed = true
+    let seen: u64 = s.rows.seen_by.len()
+    for bit in 0..16u32 {
+        let steam_id: u64 = 0
+        for i in 0..count {
+            if s.players[i].controller == bit + 1 {
+                steam_id = s.players[i].steam_id
+                break
+            }
+        }
+        s.rows.seen_by.push(steam_id)
+    }
+    s.rows.stretches.push(Stretch {
+        tick: s.rows.ticks.len().to_u32(), row: s.rows.len.to_u32(),
+        count: s.kept.to_u32(), lane: first_lane.to_u32(), seen: seen.to_u32(),
+    })
+}
+
+/// Looks up what every player holds. The Rust parser takes a weapon's name from
+/// the entity the low bits of the handle refer to, whatever it is by then.
+priv fn Segment.look_at_weapons(mut s: Segment) {
+    s.weapons_changed = false
+    for i in 0..s.arranged {
+        s.lanes.weapon[i] = if s.lanes.knows[i] & KNOWS_ACTIVE != 0 {
+            s.definitions[(s.lanes.active[i] & 0x7ff).to_u64()]
+        } else {
+            NO_WEAPON
+        }
+    }
+}
+
+/// Writes a row for each player.
+@overflow(wrap)
+fn Segment.write_tick(mut s: Segment) fails { Broken } {
+    if s.people_changed { s.arrange()? }
+    if s.weapons_changed { s.look_at_weapons() }
+    s.tick_rows += s.arranged
+    if s.kept > 0 {
+        s.rows.room(s.kept)
+        s.rows.ticks.push(s.tick)
+        let from: u64 = 0
+        while from < s.kept {
+            let at: u64 = s.rows.len + from
+            put(mut s.rows.x, at, s.lanes.at[0], from)
+            put(mut s.rows.y, at, s.lanes.at[1], from)
+            put(mut s.rows.z, at, s.lanes.at[2], from)
+            put(mut s.rows.pitch, at, s.lanes.pitch, from)
+            put(mut s.rows.yaw, at, s.lanes.yaw, from)
+            put(mut s.rows.duck, at, s.lanes.duck, from)
+            put(mut s.rows.velocity, at, s.lanes.velocity, from)
+            put(mut s.rows.shots, at, s.lanes.shots, from)
+            put(mut s.rows.weapon, at, s.lanes.weapon, from)
+            put(mut s.rows.spotted, at, s.lanes.spotted, from)
+            for i in 0..AT_ONCE {
+                let h: i32 = s.lanes.health[from + i]
+                s.rows.health[at + i] = (if h < 0 { 0 } else if h > 255 { 255 } else { h }).to_u8()
+            }
+            from += AT_ONCE
+        }
+        s.rows.len += s.kept
+    }
+    // The next row gets the speed between this one and the one before.
+    for i in 0..s.arranged {
+        let x: f32 = s.lanes.at[0][i]
+        let y: f32 = s.lanes.at[1][i]
+        let dx: f32 = (x - s.lanes.last_x[i]) * 64.0
+        let dy: f32 = (y - s.lanes.last_y[i]) * 64.0
+        s.lanes.velocity[i] = if s.lanes.moved[i] { (dx * dx + dy * dy).sqrt() } else { 0.0 }
+        s.lanes.moved[i] = true
+        s.lanes.last_x[i] = x
+        s.lanes.last_y[i] = y
+    }
+}

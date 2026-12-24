@@ -1,0 +1,193 @@
+namespace omarcs.demo
+
+// Two string tables matter to the facts: the baselines, which are the values
+// entities of a class start with, and the user infos, which turn the user ids
+// in game events into steam ids.
+
+/// Baselines and users as one part of a Demo knows them.
+pub struct Tables {
+    /// Holds the baselines, with room for a whole load after the last.
+    pub bytes: Vec<u8> = []
+    /// By class number: where its baseline starts and ends in `bytes`. The end
+    /// is zero for a class without one.
+    priv from: Vec<u32> = []
+    priv to: Vec<u32> = []
+    /// Steam ids by user id, zero for nobody.
+    pub users: [u64; 256] = [0; 256]
+}
+
+/// What a string table holds, as far as anybody cares.
+pub const HOLDS_NOTHING: u8 = 0
+pub const HOLDS_BASELINES: u8 = 1
+pub const HOLDS_USERS: u8 = 2
+
+pub fn holds(name: [u8]) -> u8 {
+    if std.bytes.eq(name, "instancebaseline") { return HOLDS_BASELINES }
+    if std.bytes.eq(name, "userinfo") { return HOLDS_USERS }
+    HOLDS_NOTHING
+}
+
+/// How the entries of a string table are written. Updates only refer to it.
+@derive(Copy)
+pub struct TableKind {
+    pub holds: u8 = 0
+    /// Every value has `size` bits.
+    pub fixed: bool = false
+    pub size: u32 = 0
+    pub flags: u32 = 0
+    pub varints: bool = false
+}
+
+pub fn Tables.has_baseline(t: Tables, class: u64) -> bool { class < t.to.len() && t.to[class] != 0 }
+
+/// Where the baseline of a class lies in `bytes`.
+pub fn Tables.baseline(t: Tables, class: u64) -> (u64, u64) { (t.from[class].to_u64(), t.to[class].to_u64()) }
+
+pub fn Tables.set_baseline(mut t: Tables, class: u64, from: u64, to: u64) {
+    // Class numbers are small. Anything else is a name of another kind.
+    if class > 0xffff { return }
+    while t.to.len() <= class {
+        t.from.push(0)
+        t.to.push(0)
+    }
+    t.from[class] = from.to_u32()
+    t.to[class] = to.to_u32()
+}
+
+/// A class number in digits, or `NO_NAME`.
+@overflow(wrap)
+pub fn number_of(d: [u8]) -> u64 {
+    let at: u64 = if d.len() > 1 && d[0] == 43 { 1 } else { 0 }
+    if at == d.len() { return NO_NAME.to_u64() }
+    let value: u64 = 0
+    while at < d.len() {
+        if d[at] < 48 || d[at] > 57 { return NO_NAME.to_u64() }
+        value = value * 10 + (d[at] - 48).to_u64()
+        if value > 0xffff_ffff { return NO_NAME.to_u64() }
+        at += 1
+    }
+    value
+}
+
+/// Notes the steam id in a `CMsgPlayerInfo`. Bots have none.
+pub fn Tables.add_user(mut t: Tables, d: [u8], from: u64, to: u64) {
+    let steam_id: u64 = 0
+    let user: u64 = 0
+    let p: Proto = Proto.over(from, to)
+    loop {
+        // The Rust parser passes over entries it cannot read.
+        let more: bool = p.next(d) catch { _ => { return } }
+        if !more { break }
+        if p.field == 2 { steam_id = p.value }
+        if p.field == 3 { user = p.value & 0xff }
+    }
+    if steam_id != 0 { t.users[user] = steam_id }
+}
+
+/// Takes the tables of a full packet, which lie in `d` between `from` and `to`.
+/// Baselines stay where they are, so `bytes` has to be that same buffer.
+pub fn Tables.read_full(mut t: Tables, d: [u8], from: u64, to: u64) fails { Broken } {
+    let p: Proto = Proto.over(from, to)
+    while p.next(d)? {
+        if p.field != 1 || p.wire != 2 { continue }
+        let table: Proto = p.inner()
+        let kind: u8 = HOLDS_NOTHING
+        while table.next(d)? {
+            if table.field == 1 { kind = holds(d[table.from..table.to]) }
+            if table.field != 2 || kind == HOLDS_NOTHING { continue }
+            let item: Proto = table.inner()
+            let class: u64 = NO_NAME.to_u64()
+            let value_from: u64 = 0
+            let value_to: u64 = 0
+            while item.next(d)? {
+                if item.field == 1 { class = number_of(d[item.from..item.to]) }
+                if item.field == 2 {
+                    value_from = item.from
+                    value_to = item.to
+                }
+            }
+            if kind == HOLDS_BASELINES { t.set_baseline(class, value_from, value_to) }
+            if kind == HOLDS_USERS { t.add_user(d, value_from, value_to) }
+        }
+    }
+}
+
+/// Copies bytes that start at any bit.
+@overflow(wrap)
+priv fn copy_bits(mut out: Vec<u8>, d: [u8], b: Bits, count: u64) {
+    let at: Bits = b
+    out.reserve(count)
+    for _ in 0..count {
+        out.push((at.peek(d) & 255).to_u8())
+        at.at += 8
+    }
+}
+
+/// Nothing in a Demo unpacks to more than this.
+pub const MOST_BYTES: u64 = 1 << 30
+
+/// Entries refer back to this many names before them.
+priv const NAMES_BACK: u64 = 32
+
+/// Reads the entries of a table the server creates or updates.
+///
+/// `d` holds them from its start and has room for a load after `len`.
+@overflow(wrap)
+pub fn Tables.read_entries(mut t: Tables, kind: TableKind, d: [u8], len: u64, count: u32) fails { Broken } {
+    if kind.holds == HOLDS_NOTHING { return }
+    let b: Bits = Bits { at: 0, end: len * 8 }
+    let names: Vec<u8> = []
+    let starts: Vec<u32> = [0]
+    let value: Vec<u8> = []
+    for _ in 0..count {
+        if b.at > b.end { fail Broken.CutShort }
+        if b.bits(d, 1) == 0 { b.skip_varint(d) }
+        if b.bits(d, 1) == 0 { continue }
+        let known: u64 = starts.len() - 1
+        if b.bits(d, 1) != 0 {
+            let back: u64 = b.bits(d, 5).to_u64()
+            let shared: u64 = b.bits(d, 5).to_u64()
+            // Positions count from the oldest name still remembered.
+            let oldest: u64 = if known > NAMES_BACK { known - NAMES_BACK } else { 0 }
+            if oldest + back < known {
+                let from: u64 = starts[oldest + back].to_u64()
+                let to: u64 = starts[oldest + back + 1].to_u64()
+                if to - from > shared { to = from + shared }
+                for i in from..to {
+                    let c: u8 = names[i]
+                    names.push(c)
+                }
+            }
+        }
+        loop {
+            if b.at > b.end { fail Broken.CutShort }
+            let c: u32 = b.bits(d, 8)
+            if c == 0 { break }
+            names.push(c.to_u8())
+        }
+        starts.push(names.len().to_u32())
+        if b.bits(d, 1) == 0 { continue }
+        let packed: bool = false
+        let size: u64 = (kind.size / 8).to_u64()
+        if !kind.fixed {
+            if kind.flags & 1 != 0 { packed = b.bits(d, 1) != 0 }
+            size = if kind.varints { b.ubit_var(d).to_u64() } else { b.bits(d, 17).to_u64() }
+        }
+        if size * 8 > b.left() { fail Broken.CutShort }
+        value.clear()
+        copy_bits(mut value, d, b, size)
+        b.at += size * 8
+        if packed {
+            value = snappy.decompress(value.view_of(), MOST_BYTES) catch { _ => { fail Broken.Malformed } }
+        }
+        if kind.holds == HOLDS_USERS {
+            t.add_user(value.view_of(), 0, value.len())
+        } else {
+            let class: u64 = number_of(names.view_of()[starts[known].to_u64()..names.len()])
+            let from: u64 = t.bytes.len()
+            t.bytes.push_bytes(value.view_of())
+            t.set_baseline(class, from, t.bytes.len())
+            for _ in 0..SLACK { t.bytes.push(0) }
+        }
+    }
+}

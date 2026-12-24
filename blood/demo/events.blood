@@ -1,0 +1,577 @@
+namespace omarcs.demo
+
+// Game events. The Demo lists every event with the names of its keys once; after
+// that an event is its number and the values of those keys in order.
+
+// Events the facts are made of.
+pub const E_NONE: u8 = 0
+pub const E_ROUND_START: u8 = 1
+pub const E_FREEZE_END: u8 = 2
+pub const E_ROUND_END: u8 = 3
+pub const E_OFFICIAL_END: u8 = 4
+pub const E_DEATH: u8 = 5
+pub const E_HURT: u8 = 6
+pub const E_BLIND: u8 = 7
+pub const E_FIRE: u8 = 8
+pub const E_BULLET_HIT: u8 = 9
+pub const E_POP: u8 = 10
+/// Its players are looked up after the packet it came in.
+pub const E_DECOY: u8 = 11
+/// The bomb's moments follow from here, in the order of `BombMoment` in Rust.
+pub const E_BOMB: u8 = 12
+
+priv struct EventName { name: str, kind: u8 }
+
+priv const EVENTS: [EventName; 21] = [
+    EventName { name: "round_start", kind: E_ROUND_START },
+    EventName { name: "round_freeze_end", kind: E_FREEZE_END },
+    EventName { name: "round_end", kind: E_ROUND_END },
+    EventName { name: "round_officially_ended", kind: E_OFFICIAL_END },
+    EventName { name: "player_death", kind: E_DEATH },
+    EventName { name: "player_hurt", kind: E_HURT },
+    EventName { name: "player_blind", kind: E_BLIND },
+    EventName { name: "weapon_fire", kind: E_FIRE },
+    EventName { name: "bullet_damage", kind: E_BULLET_HIT },
+    EventName { name: "flashbang_detonate", kind: E_POP },
+    EventName { name: "hegrenade_detonate", kind: E_POP },
+    EventName { name: "smokegrenade_detonate", kind: E_POP },
+    EventName { name: "decoy_started", kind: E_DECOY },
+    EventName { name: "bomb_pickup", kind: 12 },
+    EventName { name: "bomb_dropped", kind: 13 },
+    EventName { name: "bomb_beginplant", kind: 14 },
+    EventName { name: "bomb_planted", kind: 15 },
+    EventName { name: "bomb_begindefuse", kind: 16 },
+    EventName { name: "bomb_abortdefuse", kind: 17 },
+    EventName { name: "bomb_defused", kind: 18 },
+    EventName { name: "bomb_exploded", kind: 19 },
+]
+
+// Keys of those events that anything is read from.
+pub const K_ATTACKER: u64 = 0
+pub const K_USER: u64 = 1
+pub const K_ASSISTER: u64 = 2
+pub const K_VICTIM: u64 = 3
+pub const K_ENTITY: u64 = 4
+pub const K_USER_BODY: u64 = 5
+pub const K_WEAPON: u64 = 6
+pub const K_HEADSHOT: u64 = 7
+pub const K_THROUGH_SMOKE: u64 = 8
+pub const K_PENETRATED: u64 = 9
+pub const K_NO_SCOPE: u64 = 10
+pub const K_ATTACKER_BLIND: u64 = 11
+pub const K_FLASH_ASSIST: u64 = 12
+pub const K_DAMAGE: u64 = 13
+pub const K_DURATION: u64 = 14
+pub const K_ATTACK_TICK: u64 = 15
+pub const K_DIRECTION: u64 = 16
+pub const K_DISTANCE: u64 = 19
+pub const K_PENETRATIONS: u64 = 20
+pub const K_AT: u64 = 21
+pub const K_WINNER: u64 = 24
+pub const K_REASON: u64 = 25
+pub const KEYS: u64 = 26
+priv const K_NONE: u8 = 255
+
+priv const KEY_NAMES: [str; 26] = [
+    "attacker", "userid", "assister", "victim", "entityid", "userid_pawn", "weapon", "headshot",
+    "thrusmoke", "penetrated", "noscope", "attackerblind", "assistedflash", "dmg_health",
+    "blind_duration", "attack_tick_count", "damage_dir_x", "damage_dir_y", "damage_dir_z",
+    "distance", "num_penetrations", "x", "y", "z", "winner", "reason",
+]
+
+@derive(Copy)
+priv struct EventKind { kind: u8 = 0, keys: u32 = 0, count: u32 = 0 }
+
+/// The events a Demo knows, by number.
+pub struct EventList {
+    kinds: Vec<EventKind> = []
+    /// Which of the `KEYS` a key is, for the keys of all events.
+    keys: Vec<u8> = []
+    pub known: bool = false
+}
+
+pub fn EventList.kind_of(l: EventList, id: u64) -> EventKind {
+    if id < l.kinds.len() { l.kinds[id] } else { EventKind {} }
+}
+
+/// Reads a `CSVCMsg_GameEventList`.
+pub fn EventList.read(d: [u8]) -> EventList fails { Broken } {
+    let l: EventList = EventList { known: true }
+    let p: Proto = Proto.over(0, d.len())
+    while p.next(d)? {
+        if p.field != 1 || p.wire != 2 { continue }
+        let id: u64 = 0
+        let e: EventKind = EventKind { keys: l.keys.len().to_u32() }
+        let event: Proto = p.inner()
+        while event.next(d)? {
+            if event.field == 1 { id = event.value }
+            if event.field == 2 {
+                for x in EVENTS { if std.bytes.eq(d[event.from..event.to], x.name) { e.kind = x.kind } }
+            }
+            if event.field == 3 {
+                let key: Proto = event.inner()
+                let which: u8 = K_NONE
+                while key.next(d)? {
+                    if key.field != 2 { continue }
+                    for i in 0..KEYS { if std.bytes.eq(d[key.from..key.to], KEY_NAMES[i]) { which = i.to_u8() } }
+                }
+                l.keys.push(which)
+                e.count += 1
+            }
+        }
+        if id > 0xffff { continue }
+        while l.kinds.len() <= id { l.kinds.push(EventKind {}) }
+        l.kinds[id] = e
+    }
+    l
+}
+
+/// What an event says for one key.
+@derive(Copy)
+priv struct Given {
+    form: u8 = 0
+    number: u64 = 0
+    float: f32 = 0.0
+    from: u32 = 0
+    to: u32 = 0
+}
+
+priv fn Given.flag(g: Given) -> bool { (g.form == IS_BOOL || g.form == IS_I32) && g.number != 0 }
+
+priv fn Given.i32(g: Given) -> Option<i32> { if g.form == IS_I32 { .Some(g.number.to_i32()) } else { .None } }
+
+priv fn Given.f32(g: Given) -> f32 {
+    if g.form == IS_F32 { return g.float }
+    if g.form == IS_I32 { return g.number.to_i32().to_f32() }
+    0.0
+}
+
+/// Reads one key's value the way the Rust parser does.
+@overflow(wrap)
+priv fn read_given(d: [u8], key: Proto) -> Given fails { Broken } {
+    let p: Proto = key
+    let type_number: u32 = 0
+    let long: i32 = 0
+    let short: i32 = 0
+    let byte: i32 = 0
+    let g: Given = Given {}
+    let is: bool = false
+    let wide: u64 = 0
+    while p.next(d)? {
+        match p.field {
+            1 => { type_number = p.u32() }
+            2 => { g.from = p.from.to_u32(); g.to = p.to.to_u32() }
+            3 => { g.float = p.f32() }
+            4 => { long = p.i32() }
+            5 => { short = p.i32() }
+            6 => { byte = p.i32() }
+            7 => { is = p.value != 0 }
+            8 => { wide = p.value }
+            _ => {}
+        }
+    }
+    let number: i32 = 0
+    match type_number {
+        1 => { g.form = IS_TEXT }
+        2 => { g.form = IS_F32 }
+        3 => { g.form = IS_I32; number = long }
+        4 => { g.form = IS_I32; number = short }
+        5 => { g.form = IS_I32; number = byte }
+        6 => { g.form = IS_BOOL; number = if is { 1 } else { 0 } }
+        7 => { g.form = IS_U64 }
+        8 => { g.form = IS_I32; number = long }
+        9 => { g.form = IS_I32; number = short }
+        _ => {}
+    }
+    g.number = if g.form == IS_U64 { wide } else { number.to_i64().to_u64() }
+    g
+}
+
+/// Somebody an event is about, as far as the map knows them at that moment.
+@derive(Copy)
+pub struct Somebody {
+    pub steam_id: u64 = 0
+    pub side: u8 = 0
+    pawn: u32 = NO_ENTITY
+}
+
+@derive(Copy)
+pub struct Marker {
+    pub tick: i32
+    pub kind: u8
+    pub winner: u8 = 0
+    /// Number of the reason in `names`, `NO_NAME` for none.
+    pub reason: u32 = NO_NAME
+}
+
+@derive(Copy)
+pub struct Kill {
+    pub tick: i32
+    pub attacker: Somebody
+    pub victim: Somebody
+    pub assister: u64
+    pub weapon: u32
+    pub headshot: bool
+    pub through_smoke: bool
+    pub through_wall: bool
+    pub no_scope: bool
+    pub attacker_blind: bool
+    pub flash_assist: bool
+}
+
+@derive(Copy)
+pub struct Damage { pub tick: i32, pub attacker: Somebody, pub victim: Somebody, pub weapon: u32, pub health: i32 }
+
+@derive(Copy)
+pub struct Blind { pub tick: i32, pub attacker: Somebody, pub victim: Somebody, pub seconds: f32 }
+
+@derive(Copy)
+pub struct Shot { pub tick: i32, pub player: Somebody, pub weapon: u32 }
+
+@derive(Copy)
+pub struct Bullet {
+    pub tick: i32
+    pub player: u64
+    /// Which of the optional numbers below are there.
+    pub knows: u32 = 0
+    pub item: i32 = 0
+    pub seed: u32 = 0
+    pub attack_tick: i32 = 0
+    pub rewind: f32 = 0.0
+    pub origin: [f32; 3] = [0.0, 0.0, 0.0]
+    pub angles: [f32; 3] = [0.0, 0.0, 0.0]
+    pub inaccuracy: f32 = 0.0
+    pub spread: f32 = 0.0
+    pub recoil_index: f32 = 0.0
+}
+pub const KNOWS_ITEM: u32 = 1
+pub const KNOWS_SEED: u32 = 2
+pub const KNOWS_ATTACK_TICK: u32 = 4
+pub const KNOWS_REWIND: u32 = 8
+
+@derive(Copy)
+pub struct BulletHit {
+    pub tick: i32
+    pub attacker: u64
+    pub victim: u64
+    pub has_attack_tick: bool
+    pub attack_tick: i32
+    pub direction: [f32; 3]
+    pub distance: f32
+    pub penetrations: i32
+}
+
+/// What the server says about a hit in a message of its own.
+@derive(Copy)
+pub struct HitDetail { pub tick: i32, pub group: i32 = 0, pub damage: i32 = 0, pub kill: bool = false }
+
+@derive(Copy)
+pub struct Rank { pub player: u64, pub kind: i32 = 0, pub before: i32 = 0, pub after: i32 = 0, pub wins: i32 = 0 }
+
+/// A grenade that went off.
+@derive(Copy)
+pub struct Pop { pub tick: i32, pub known: bool, pub entity: i32, pub at: [f32; 3] }
+
+@derive(Copy)
+pub struct BombMoment { pub tick: i32, pub moment: u8, pub player: u64 }
+
+@derive(Copy)
+pub struct Purchase { pub tick: i32, pub player: u64, pub place: u32, pub item: u32, pub cost: i32 }
+
+/// Something taken back to the shop.
+@derive(Copy)
+pub struct Return { pub tick: i32, pub player: u64, pub place: u32 }
+
+@derive(Copy)
+pub struct Sound { pub tick: i32, pub name: u32, pub entity: i32, pub known: bool = false, pub at: [f32; 3] = [0.0, 0.0, 0.0] }
+
+/// Why a round ended, by the number the server gives.
+priv const REASONS: [str; 21] = [
+    "still_in_progress", "bomb_exploded", "vip_escaped", "vip_killed", "t_saved", "ct_stopped_escape",
+    "RoundEndReasonTerroristsStopped", "bomb_defused", "t_killed", "ct_killed", "draw", "hostage_rescued",
+    "time_ran_out", "RoundEndReasonHostagesNotRescued", "terrorists_not_escaped", "vip_not_escaped",
+    "game_start", "t_surrender", "ct_surrender", "t_planted", "ct_reached_hostage",
+]
+
+/// The side that wins for each of them, zero for neither.
+priv const WINNERS: [u8; 21] = [0, 2, 0, 0, 3, 3, 3, 3, 3, 2, 0, 3, 3, 2, 3, 0, 0, 3, 2, 3, 3]
+
+fn winner_of(reason: i32) -> u8 { if reason >= 0 && reason < 21 { WINNERS[reason.to_u64()] } else { 0 } }
+
+/// The name of a reason, or its number when it has none.
+fn Names.add_reason(mut n: Names, reason: i32) -> u32 {
+    if reason >= 0 && reason < 21 { return n.add(REASONS[reason.to_u64()]) }
+    n.add("$reason")
+}
+
+pub fn side_of(team: u32) -> u8 { if team == 2 || team == 3 { team.to_u8() } else { 0 } }
+
+/// The player whose body has the entity `pawn`.
+priv fn Segment.somebody(mut s: Segment, pawn: u32) -> Somebody {
+    let who: Somebody = Somebody { pawn }
+    if s.player_at(pawn) is .Some(i) {
+        let p: Player = s.players[i]
+        who.steam_id = p.steam_id
+        who.side = side_of(p.team)
+        // The facts call a player what they were called in the last event.
+        if p.steam_id != 0 && p.name != NO_NAME && s.names.at(p.name.to_u64()).len() > 0 {
+            let person: u64 = s.person(p.steam_id)
+            s.persons[person].event_name = p.name
+        }
+    }
+    who
+}
+
+/// The player a user id in an event refers to.
+priv fn Segment.user(mut s: Segment, own: Tables, last: Tables, g: Given) -> Somebody {
+    if g.form != IS_I32 { return Somebody {} }
+    let id: i32 = g.number.to_i32()
+    // The Rust parser compares the whole id with the low byte of the known ones.
+    if id < 0 || id > 255 { return Somebody {} }
+    let steam_id: u64 = own.users[id.to_u64()]
+    if steam_id == 0 { steam_id = last.users[id.to_u64()] }
+    if steam_id == 0 {
+        s.missed_users[id.to_u64()] = true
+        return Somebody {}
+    }
+    if s.player_with(steam_id) is .Some(i) { return s.somebody(s.players[i].pawn) }
+    Somebody {}
+}
+
+/// A `CSVCMsg_GameEvent`.
+fn Segment.game_event(mut s: Segment, own: Tables, k: Known, d: [u8]) fails { Broken } {
+    let id: u64 = 0
+    let p: Proto = Proto.over(0, d.len())
+    let keys: u32 = 0
+    while p.next(d)? {
+        if p.field == 2 { id = p.value }
+        if p.field == 3 { keys += 1 }
+    }
+    let kind: EventKind = k.events.kind_of(id)
+    if kind.kind == E_NONE { return }
+    if keys > kind.count { fail Broken.Malformed }
+    let given: [Given; 26] = [Given {}; 26]
+    let named: [bool; 26] = [false; 26]
+    let at: u64 = kind.keys.to_u64()
+    p = Proto.over(0, d.len())
+    while p.next(d)? {
+        if p.field != 3 { continue }
+        let which: u64 = k.events.keys[at].to_u64()
+        at += 1
+        if which >= KEYS || named[which] { continue }
+        named[which] = true
+        given[which] = read_given(d, p.inner())?
+    }
+    let weapon: u32 = NO_NAME
+    if given[K_WEAPON].form == IS_TEXT {
+        weapon = s.names.add(d[given[K_WEAPON].from.to_u64()..given[K_WEAPON].to.to_u64()])
+    }
+    let e: Event = Event { kind: kind.kind, given, named, weapon }
+    if kind.kind == E_DECOY { s.decoys.push(e) } else { s.happen(own, k.last, e) }
+}
+
+/// An event with everything it says.
+@derive(Copy)
+struct Event {
+    kind: u8
+    given: [Given; 26]
+    named: [bool; 26]
+    weapon: u32
+}
+
+/// Turns an event into facts.
+fn Segment.happen(mut s: Segment, own: Tables, last: Tables, e: Event) {
+    let attacker: Somebody = s.user(own, last, e.given[K_ATTACKER])
+    let assister: Somebody = s.user(own, last, e.given[K_ASSISTER])
+    let user: Somebody = Somebody {}
+    if e.named[K_USER] {
+        user = s.user(own, last, e.given[K_USER])
+    } else if e.named[K_ENTITY] {
+        // Some events only name the grenade, which knows its thrower.
+        if e.given[K_ENTITY].i32() is .Some(id) {
+            if id >= 0 && id.to_u64() < s.throwers.len() && s.throwers[id.to_u64()] != 0 {
+                user = s.somebody((s.throwers[id.to_u64()] - 1) & 0x7ff)
+            }
+        }
+    } else if e.given[K_USER_BODY].i32() is .Some(handle) {
+        user = s.somebody(handle.to_u32() & 0x7ff)
+    }
+    let victim: Somebody = s.user(own, last, e.given[K_VICTIM])
+    let tick: i32 = s.tick
+    match e.kind {
+        E_ROUND_START => s.markers.push(Marker { tick, kind: e.kind })
+        E_FREEZE_END => s.markers.push(Marker { tick, kind: e.kind })
+        E_OFFICIAL_END => s.markers.push(Marker { tick, kind: e.kind })
+        E_ROUND_END => {
+            let side: u8 = 0
+            if e.given[K_WINNER].i32() is .Some(w) { side = side_of(w.to_u32()) }
+            s.markers.push(Marker { tick, kind: e.kind, winner: side })
+        }
+        E_DEATH => s.kills.push(Kill {
+            tick, attacker, victim: user, assister: assister.steam_id, weapon: e.weapon,
+            headshot: e.given[K_HEADSHOT].flag(), through_smoke: e.given[K_THROUGH_SMOKE].flag(),
+            through_wall: (e.given[K_PENETRATED].i32() ?? 0) > 0, no_scope: e.given[K_NO_SCOPE].flag(),
+            attacker_blind: e.given[K_ATTACKER_BLIND].flag(), flash_assist: e.given[K_FLASH_ASSIST].flag(),
+        })
+        E_HURT => {
+            // A hit counts for no more than the health that was left.
+            let damage: i32 = e.given[K_DAMAGE].i32() ?? 0
+            if damage < 0 { damage = 0 }
+            let health: i32 = s.health_of(user.pawn) ?? damage
+            if user.steam_id == 0 && s.player_at(user.pawn) is .None { health = damage }
+            if health < 0 { health = 0 }
+            s.damages.push(Damage {
+                tick, attacker, victim: user, weapon: e.weapon, health: if damage < health { damage } else { health },
+            })
+        }
+        E_BLIND => s.blinds.push(Blind { tick, attacker, victim: user, seconds: e.given[K_DURATION].f32() })
+        E_FIRE => s.shots.push(Shot { tick, player: user, weapon: e.weapon })
+        E_BULLET_HIT => {
+            let attack: Option<i32> = e.given[K_ATTACK_TICK].i32()
+            s.hits.push(BulletHit {
+                tick, attacker: attacker.steam_id, victim: victim.steam_id,
+                has_attack_tick: attack is .Some(_), attack_tick: attack ?? 0,
+                direction: [e.given[K_DIRECTION].f32(), e.given[K_DIRECTION + 1].f32(), e.given[K_DIRECTION + 2].f32()],
+                distance: e.given[K_DISTANCE].f32(), penetrations: e.given[K_PENETRATIONS].i32() ?? 0,
+            })
+        }
+        E_POP => s.pop(e)
+        E_DECOY => s.pop(e)
+        _ => s.bomb_moments.push(BombMoment { tick, moment: e.kind - E_BOMB, player: user.steam_id })
+    }
+}
+
+priv fn Segment.pop(mut s: Segment, e: Event) {
+    let entity: Option<i32> = e.given[K_ENTITY].i32()
+    s.pops.push(Pop {
+        tick: s.tick, known: entity is .Some(_), entity: entity ?? 0,
+        at: [e.given[K_AT].f32(), e.given[K_AT + 1].f32(), e.given[K_AT + 2].f32()],
+    })
+}
+
+/// Up to three floats of a nested vector message.
+priv fn three(d: [u8], message: Proto) -> [f32; 3] fails { Broken } {
+    let p: Proto = message
+    let v: [f32; 3] = [0.0, 0.0, 0.0]
+    while p.next(d)? { if p.field >= 1 && p.field <= 3 { v[(p.field - 1).to_u64()] = p.f32() } }
+    v
+}
+
+/// A `CMsgTEFireBullets`.
+@overflow(wrap)
+fn Segment.fire_bullets(mut s: Segment, d: [u8]) fails { Broken } {
+    let b: Bullet = Bullet { tick: s.tick, player: 0 }
+    let player: u32 = 0
+    let shot: Option<i32> = .None
+    let seen: Option<i32> = .None
+    let part: Option<f32> = .None
+    let p: Proto = Proto.over(0, d.len())
+    while p.next(d)? {
+        match p.field {
+            1 => { b.origin = three(d, p.inner())? }
+            2 => { b.angles = three(d, p.inner())? }
+            5 => { b.seed = p.u32(); b.knows |= KNOWS_SEED }
+            6 => { player = p.u32() }
+            7 => { b.inaccuracy = p.f32() }
+            8 => { b.recoil_index = p.f32() }
+            9 => { b.spread = p.f32() }
+            11 => { if p.u32() < 0x8000_0000 { b.item = p.i32(); b.knows |= KNOWS_ITEM } }
+            16 => {
+                let extra: Proto = p.inner()
+                while extra.next(d)? {
+                    if extra.field == 2 { b.attack_tick = extra.i32(); b.knows |= KNOWS_ATTACK_TICK }
+                    if extra.field == 4 { seen = .Some(extra.i32()) }
+                    if extra.field == 5 { part = .Some(extra.f32()) }
+                }
+            }
+            19 => { shot = .Some(p.i32()) }
+            _ => {}
+        }
+    }
+    if shot is .Some(a) && seen is .Some(z) && part is .Some(f) {
+        // Servers rewind a few hundred milliseconds at most.
+        let rewind: f32 = (a - z).to_f32() - f
+        if rewind >= -2.0 && rewind <= 24.0 { b.rewind = rewind; b.knows |= KNOWS_REWIND }
+    }
+    b.player = s.somebody(player & 0x7ff).steam_id
+    s.bullets.push(b)
+}
+
+/// A `CMsgPlayerBulletHit`.
+fn Segment.bullet_hit(mut s: Segment, d: [u8]) fails { Broken } {
+    let h: HitDetail = HitDetail { tick: s.tick }
+    let p: Proto = Proto.over(0, d.len())
+    while p.next(d)? {
+        if p.field == 4 { h.group = p.i32() }
+        if p.field == 5 { h.damage = p.i32() }
+        if p.field == 7 { h.kill = p.value != 0 }
+    }
+    s.hit_details.push(h)
+}
+
+/// The first steam id of a person. The low half is their account number.
+priv const FIRST_STEAM_ID: u64 = 0x0110_0001_0000_0000
+
+/// A `CCSUsrMsg_ServerRankUpdate`.
+@overflow(wrap)
+fn Segment.rank_update(mut s: Segment, d: [u8]) fails { Broken } {
+    let p: Proto = Proto.over(0, d.len())
+    while p.next(d)? {
+        if p.field != 1 || p.wire != 2 { continue }
+        let account: i32 = -1
+        let r: Rank = Rank { player: 0 }
+        let update: Proto = p.inner()
+        while update.next(d)? {
+            match update.field {
+                1 => { account = update.i32() }
+                2 => { r.before = update.i32() }
+                3 => { r.after = update.i32() }
+                4 => { r.wins = update.i32() }
+                6 => { r.kind = update.i32() }
+                _ => {}
+            }
+        }
+        for i in 0..s.players.len() {
+            let steam_id: u64 = s.players[i].steam_id
+            if steam_id == 0 || steam_id - FIRST_STEAM_ID != account.to_i64().to_u64() { continue }
+            r.player = s.somebody(s.players[i].pawn).steam_id
+            s.ranks.push(r)
+            break
+        }
+    }
+}
+
+/// The hashed name of a sound's position among its parameters.
+priv const POSITION: u32 = 0x5a7c_ce4d
+
+/// A `CMsgSosStartSoundEvent`.
+@overflow(wrap)
+fn Segment.sound(mut s: Segment, d: [u8]) {
+    let name: Option<u32> = .None
+    let sound: Sound = Sound { tick: s.tick, name: 0, entity: -1 }
+    let from: u64 = 0
+    let to: u64 = 0
+    let p: Proto = Proto.over(0, d.len())
+    loop {
+        // The Rust parser passes over sounds it cannot read.
+        let more: bool = p.next(d) catch { _ => { return } }
+        if !more { break }
+        if p.field == 2 { name = .Some(p.u32()) }
+        if p.field == 3 { sound.entity = p.i32() }
+        if p.field == 5 { from = p.from; to = p.to }
+    }
+    let .Some(hash) = name else { return }
+    sound.name = hash
+    // Parameters follow each other as a hashed name, a type, a length and the value.
+    while to - from >= 7 {
+        let length: u64 = d[from + 5].to_u64() | (d[from + 6].to_u64() << 8)
+        if to - from - 7 < length { break }
+        if std.bytes.load_u32_le(d, from) == POSITION && length == 12 {
+            sound.known = true
+            for i in 0..3u64 { sound.at[i] = std.f32.from_bits(std.bytes.load_u32_le(d, from + 7 + i * 4)) }
+            break
+        }
+        from += 7 + length
+    }
+    s.sounds.push(sound)
+}

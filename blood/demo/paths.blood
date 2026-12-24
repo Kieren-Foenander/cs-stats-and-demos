@@ -111,12 +111,13 @@ pub fn Bits.bits(mut b: Bits, d: [u8], n: u64) -> u32 {
     w.to_u32()
 }
 
-/// A varint that keeps small negative numbers short.
+/// A varint that keeps small negative numbers short. Like the Rust parser it
+/// keeps the sign of a value that fills all 32 bits.
 @inline(always)
 @overflow(wrap)
 pub fn Bits.signed(mut b: Bits, d: [u8]) -> i32 {
-    let v: u32 = b.varint(d)
-    (v >> 1).to_i32() ^ -((v & 1).to_i32())
+    let v: i32 = b.varint(d).to_i32()
+    (v >> 1) ^ -(v & 1)
 }
 
 priv fn Path.push(mut p: Path, at: i32) fails { Broken } {

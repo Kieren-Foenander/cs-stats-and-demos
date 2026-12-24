@@ -1,0 +1,236 @@
+namespace omarcs.demo
+
+// What the replay follows: the lives of bodies, controllers, weapons, grenades,
+// fires and bombs, with every change of the values it shows.
+//
+// Parts of a Demo are read side by side, so a part does not know what a value
+// was before it. It notes the first value of everything, and `facts` drops
+// those that turn out to be no change when it joins the parts.
+
+/// An entity from its creation to its removal.
+@derive(Copy)
+pub struct Life {
+    pub entity: u32
+    pub class: u32
+    pub serial: u32
+    pub role: u32
+    pub from: i32
+    /// The last time the server listed it as new.
+    pub created: i32
+    /// When it was removed, if that happened in this part.
+    pub to: i32
+    pub ended: bool = false
+    /// Its first cell. It has one for each action of its role.
+    pub cells: u32
+}
+
+/// The changes of one value: the first and the last, each plus one.
+@derive(Copy)
+pub struct Cell { pub first: u32 = 0, pub last: u32 = 0 }
+
+@derive(Copy)
+pub struct Change {
+    pub tick: i32
+    /// The next change of the same value plus one, zero after the last.
+    pub next: u32 = 0
+    /// The value, or where it is in `vectors`, `wides` or `names`.
+    pub value: u32
+    /// Place in the list, for values that are lists. `LENGTH` for its length.
+    pub index: u32 = 0
+}
+
+pub const LENGTH: u32 = 0xffff
+
+/// Where a thing is: the block of the map and the place inside it.
+@derive(Copy)
+pub struct Spot {
+    pub tick: i32
+    pub next: u32 = 0
+    /// Which of the six are known, blocks first.
+    pub knows: u32 = 0
+    pub cell: [u32; 3] = [0, 0, 0]
+    pub inside: [f32; 3] = [0.0, 0.0, 0.0]
+}
+
+/// Bytes of a smoke's grid that came together.
+@derive(Copy)
+pub struct Voxels { pub life: u32, pub from: u32, pub to: u32 }
+
+/// First action and number of actions that are kept for each role.
+pub const FIRST_BODY: u8 = P_TEAM
+pub const FIRST_CONTROLLER: u8 = C_STEAM_ID
+pub const FIRST_THING: u8 = T_CELL_X
+
+priv fn cells_of(role: u32) -> u64 {
+    match role {
+        PAWN => (P_ATTRIBUTE_VALUE - FIRST_BODY + 1).to_u64()
+        CONTROLLER => (C_SPENT - FIRST_CONTROLLER + 1).to_u64()
+        THING => (T_ATTRIBUTE_VALUE - FIRST_THING + 1).to_u64()
+        _ => 0
+    }
+}
+
+/// Whether the Rust parser logs what happens to entities of this role.
+@inline
+pub fn is_followed(role: u32) -> bool { role != 0 && role != ITEM }
+
+fn Segment.begin_life(mut s: Segment, entity: u32, class: u32, serial: u32, role: u32) -> u32 {
+    s.logged = true
+    s.last_logged = s.tick
+    if role == RULES { s.listings.push(s.tick) }
+    let e: u64 = entity.to_u64()
+    while s.open.len() <= e { s.open.push(0) }
+    let open: u32 = s.open[e]
+    if open != 0 {
+        let i: u64 = (open - 1).to_u64()
+        if s.lives[i].serial == serial && s.lives[i].class == class {
+            // Listed again, so the same one goes on.
+            s.lives[i].created = s.tick
+            return open - 1
+        }
+        s.lives[i].to = s.tick
+        s.lives[i].ended = true
+    }
+    let first: u32 = s.cells.len().to_u32()
+    for _ in 0..cells_of(role) { s.cells.push(Cell {}) }
+    s.lives.push(Life { entity, class, serial, role, from: s.tick, created: s.tick, to: 0, cells: first })
+    s.open[e] = s.lives.len().to_u32()
+    s.open[e] - 1
+}
+
+fn Segment.end_life(mut s: Segment, entity: u32) {
+    s.logged = true
+    s.last_logged = s.tick
+    let e: u64 = entity.to_u64()
+    let i: u64 = (s.open[e] - 1).to_u64()
+    s.lives[i].to = s.tick
+    s.lives[i].ended = true
+    s.open[e] = 0
+}
+
+/// Adds a change behind the others of its cell.
+priv fn Segment.append(mut s: Segment, cell: u64, value: u32, index: u32) {
+    s.changes.push(Change { tick: s.tick, value, index })
+    let at: u32 = s.changes.len().to_u32()
+    let last: u32 = s.cells[cell].last
+    if last == 0 { s.cells[cell].first = at } else { s.changes[(last - 1).to_u64()].next = at }
+    s.cells[cell].last = at
+}
+
+/// Notes a number or anything else that is the same exactly when its bits are.
+fn Segment.note(mut s: Segment, cell: u64, value: u32) {
+    let last: u32 = s.cells[cell].last
+    if last != 0 {
+        let i: u64 = (last - 1).to_u64()
+        if s.changes[i].value == value { return }
+        // Within a tick only the value it ends with was ever real.
+        if s.changes[i].tick == s.tick {
+            s.changes[i].value = value
+            return
+        }
+    }
+    s.append(cell, value, 0)
+}
+
+/// Notes a float. Zero and minus zero are the same.
+fn Segment.note_float(mut s: Segment, cell: u64, value: f32) {
+    let last: u32 = s.cells[cell].last
+    if last != 0 {
+        let i: u64 = (last - 1).to_u64()
+        if s.changes[i].tick == s.tick {
+            s.changes[i].value = value.to_bits()
+            return
+        }
+        if std.f32.from_bits(s.changes[i].value) == value { return }
+    }
+    s.append(cell, value.to_bits(), 0)
+}
+
+fn Segment.note_vector(mut s: Segment, cell: u64, value: [f32; 3]) {
+    let last: u32 = s.cells[cell].last
+    if last != 0 {
+        let i: u64 = (last - 1).to_u64()
+        let v: u64 = s.changes[i].value.to_u64()
+        if s.changes[i].tick == s.tick {
+            s.vectors[v] = value
+            return
+        }
+        if same(s.vectors[v], value) { return }
+    }
+    s.vectors.push(value)
+    s.append(cell, s.vectors.len().to_u32() - 1, 0)
+}
+
+fn Segment.note_wide(mut s: Segment, cell: u64, value: u64) {
+    let last: u32 = s.cells[cell].last
+    if last != 0 {
+        let i: u64 = (last - 1).to_u64()
+        let v: u64 = s.changes[i].value.to_u64()
+        if s.changes[i].tick == s.tick {
+            s.wides[v] = value
+            return
+        }
+        if s.wides[v] == value { return }
+    }
+    s.wides.push(value)
+    s.append(cell, s.wides.len().to_u32() - 1, 0)
+}
+
+/// Notes one element of a list, or its length. All of a list is in one cell.
+fn Segment.note_element(mut s: Segment, cell: u64, index: u32, value: u32) { s.append(cell, value, index) }
+
+pub fn same(a: [f32; 3], b: [f32; 3]) -> bool { a[0] == b[0] && a[1] == b[1] && a[2] == b[2] }
+
+/// Notes a part of a thing's position. Its cell leads into `spots`.
+priv fn Segment.spot(mut s: Segment, cell: u64) -> u64 {
+    let last: u32 = s.cells[cell].last
+    let spot: Spot = Spot { tick: s.tick }
+    if last != 0 {
+        let i: u64 = (last - 1).to_u64()
+        if s.spots[i].tick == s.tick { return i }
+        spot = s.spots[i]
+        spot.tick = s.tick
+        spot.next = 0
+    }
+    s.spots.push(spot)
+    let at: u32 = s.spots.len().to_u32()
+    if last == 0 { s.cells[cell].first = at } else { s.spots[(last - 1).to_u64()].next = at }
+    s.cells[cell].last = at
+    at.to_u64() - 1
+}
+
+fn Segment.note_cell(mut s: Segment, cell: u64, axis: u64, value: u32) {
+    let bit: u32 = 1u32 << axis.to_u32()
+    let last: u32 = s.cells[cell].last
+    if last != 0 {
+        let i: u64 = (last - 1).to_u64()
+        if s.spots[i].knows & bit != 0 && s.spots[i].cell[axis] == value { return }
+    }
+    let i: u64 = s.spot(cell)
+    s.spots[i].cell[axis] = value
+    s.spots[i].knows |= bit
+}
+
+fn Segment.note_inside(mut s: Segment, cell: u64, axis: u64, value: f32) {
+    let bit: u32 = 8u32 << axis.to_u32()
+    let last: u32 = s.cells[cell].last
+    if last != 0 {
+        let i: u64 = (last - 1).to_u64()
+        if s.spots[i].knows & bit != 0 && s.spots[i].inside[axis] == value { return }
+    }
+    let i: u64 = s.spot(cell)
+    s.spots[i].inside[axis] = value
+    s.spots[i].knows |= bit
+}
+
+/// Notes one byte of a smoke's grid.
+fn Segment.note_voxel(mut s: Segment, life: u32, index: u32, value: u32) {
+    let at: u32 = s.voxels.len().to_u32()
+    s.voxels.push((index << 8) | (value & 255))
+    let runs: u64 = s.voxel_runs.len()
+    if runs > 0 && s.voxel_runs[runs - 1].life == life {
+        s.voxel_runs[runs - 1].to = at + 1
+    } else {
+        s.voxel_runs.push(Voxels { life, from: at, to: at + 1 })
+    }
+}
