@@ -1,20 +1,23 @@
 // Opens a page in a headless Chromium, gives it a file the way a visitor would,
 // and prints what the page has to say about it as one JSON line per run.
 //
-//   node tools/chromium.mjs [--runs N] [--isolated] [--query STRING] FOLDER DEMO...
+//   node tools/chromium.mjs [--runs N] [--again N] [--isolated] [--query STRING] [--facts FOLDER] FOLDER DEMO...
 //
 // FOLDER is served on a free port of this computer only. The page needs an
-// `<input type="file" id="file">` and a `window.done` that becomes a promise of
-// the result once a file is chosen. `--isolated` sends the headers that let
-// pages share memory between threads. Peak memory is that of the page's process,
-// which includes about 100 MB of Chromium itself.
+// `<input type="file" id="file">`, a `window.ready` that becomes true once it can
+// take a file, and a `window.done` that becomes a promise of the result after that.
+// Every run has a new browser. `--again` gives the page the same file that many
+// times more. `--isolated` sends the headers that let pages share memory between
+// threads. `--facts` has files called like the demos, which `window.pieces` are
+// compared with. Peak memory is that of the page's process, which includes about
+// 150 MB of Chromium itself.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, resolve } from "node:path";
+import { basename, extname, join, normalize, resolve } from "node:path";
 
-const options = { runs: 1, isolated: false, query: "", timeout: 120 };
+const options = { runs: 1, again: 0, isolated: false, query: "", facts: "", timeout: 40 };
 const given = [];
 for (let i = 2; i < process.argv.length; i++) {
   const word = process.argv[i];
@@ -30,7 +33,8 @@ const server = createServer(async ({ url }, response) => {
   const path = normalize(new URL(url, "http://localhost").pathname);
   const head = options.isolated ? { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" } : {};
   try {
-    const body = await readFile(join(root, path.endsWith("/") ? `${path}index.html` : path));
+    const facts = options.facts && path.startsWith("/facts/");
+    const body = await readFile(facts ? join(resolve(options.facts), path.slice(7)) : join(root, path.endsWith("/") ? `${path}index.html` : path));
     response.writeHead(200, { ...head, "Content-Type": TYPES[extname(path)] ?? "text/html", "Cache-Control": "no-store" }).end(body);
   } catch {
     response.writeHead(404, head).end();
@@ -52,10 +56,29 @@ async function peak(profile) {
   return Math.round(most);
 }
 
+/** Runs in the page: how the facts it found compare with the bytes in a file. */
+async function compare(address) {
+  const file = new Uint8Array(await (await fetch(address)).arrayBuffer());
+  let at = 0;
+  for (const piece of window.pieces) {
+    for (let i = 0; i < piece.length; i++) if (piece[i] !== file[at + i]) return `different at byte ${at + i}`;
+    at += piece.length;
+  }
+  return at === file.length ? "same" : `different: ${at} bytes instead of ${file.length}`;
+}
+
 async function open(demo) {
   const profile = await mkdtemp(join(tmpdir(), "omarcs-chromium-"));
+  const said = [];
   const browser = spawn(process.env.CHROMIUM ?? "chromium", ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const gone = new Promise((done) => browser.on("exit", done));
+  let shown = async () => "nothing";
+  const late = setTimeout(async () => {
+    const words = await Promise.race([shown().catch(({ message }) => message), new Promise((done) => setTimeout(done, 1000, "nothing: it is busy"))]);
+    console.error(`gave up after ${options.timeout} s. The page shows: ${words}`, said);
+    browser.kill();
+    process.exitCode = 1;
+  }, options.timeout * 1000);
   try {
     const debug = await new Promise((found, failed) => {
       let words = "";
@@ -69,7 +92,7 @@ async function open(demo) {
     const socket = new WebSocket(debug);
     await new Promise((ready) => { socket.onopen = ready; });
     let [number, waiting] = [0, new Map()];
-    const said = [];
+    socket.onclose = () => { for (const [, failed] of waiting.values()) failed(new Error("Chromium is gone")); };
     socket.onmessage = ({ data }) => {
       const { id, result, error, method, params } = JSON.parse(data);
       if (method === "Runtime.consoleAPICalled") said.push(params.args.map((it) => it.value ?? it.description).join(" "));
@@ -91,16 +114,23 @@ async function open(demo) {
       if (exceptionDetails) throw new Error(`${exceptionDetails.exception?.description ?? exceptionDetails.text}\n${said.join("\n")}`);
       return result.value;
     };
-    await evaluate("new Promise((ready) => { const look = () => document.querySelector('#file') && window.ready !== false ? ready() : setTimeout(look, 20); look(); })");
-    const { root: { nodeId } } = await page("DOM.getDocument");
-    const { nodeId: input } = await page("DOM.querySelector", { nodeId, selector: "#file" });
+    shown = () => evaluate("document.body.innerText");
+    await evaluate("new Promise((ready) => { const look = () => window.ready ? ready() : setTimeout(look, 20); look(); })");
     const before = await peak(profile);
-    await page("DOM.setFileInputFiles", { nodeId: input, files: [resolve(demo)] });
-    const late = setTimeout(() => browser.kill(), options.timeout * 1000);
-    const result = await evaluate("new Promise((ready) => { const look = () => window.done ? ready(window.done) : setTimeout(look, 5); look(); })");
-    clearTimeout(late);
-    return { ...result, peakMb: await peak(profile), beforeMb: before, ...(said.length ? { said } : {}) };
+    const results = [];
+    for (let time = 0; time <= options.again; time++) {
+      await evaluate("window.done = null");
+      const { root: { nodeId: whole } } = await page("DOM.getDocument");
+      const { nodeId } = await page("DOM.querySelector", { nodeId: whole, selector: "#file" });
+      await page("DOM.setFileInputFiles", { nodeId, files: [resolve(demo)] });
+      results.push(await evaluate("new Promise((ready) => { const look = () => window.done ? ready(window.done) : setTimeout(look, 5); look(); })"));
+    }
+    const peakMb = await peak(profile);
+    const [result, ...more] = results;
+    const facts = options.facts ? { facts: await evaluate(`(${compare})("/facts/${basename(demo, ".dem")}.facts")`) } : {};
+    return { ...result, ...(more.length ? { againMs: more.map(({ ms }) => ms) } : {}), ...facts, peakMb, beforeMb: before, ...(said.length ? { said } : {}) };
   } finally {
+    clearTimeout(late);
     browser.kill();
     await gone;
     await rm(profile, { recursive: true, force: true, maxRetries: 5 });
