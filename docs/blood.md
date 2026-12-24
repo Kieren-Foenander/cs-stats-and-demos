@@ -1,56 +1,150 @@
 # A Demo parser in Blood
 
-`blood/` holds a second Demo parser, written in [Blood](https://blood-lang.org).
-It must give the same Match Facts as the Rust one, parse much faster, and build to
-WASM so that a browser tab can read a Demo without a server. The Rust code stays
-the real one until the owner says otherwise.
+`blood/` holds a second Demo parser, written in [Blood](https://blood-lang.org), a
+young language that builds for the terminal and for browsers. It finds the same
+Match Facts as the Rust parser, 6 to 10 times as fast, and it reads a Demo in a
+browser tab without a server. omarCS does not use it yet: the Rust parser stays the
+real one until the owner says otherwise. How to build, try and test it is in
+[blood/README.md](../blood/README.md).
 
-This page keeps the numbers. Every number was measured on one machine: i7-12700
-(8 fast cores with two threads each, 4 slow cores, 20 threads), 31 GB of memory,
-Linux 7.3, Blood 0.0.21, Rust 1.96.0. Demos were in the page cache.
+All numbers come from one machine: i7-12700 (8 fast cores with two threads each, 4
+slow ones, so 20 threads), 31 GB of memory, Linux 7.3, Rust 1.96.0, Blood 0.0.21,
+Chromium 159. The Demos were in the page cache and the machine had nothing else to
+do. They are medians: of 9 runs with all threads, of 7 with one, of 3 in the browser.
 
-## What "50x" is measured against
+## How fast it is
 
-`omarcs facts DEMO` in Rust: parse a Demo and build its Match Facts, which is what
-everything else in omarCS starts from. Medians of 7 runs with all threads and 3
-runs with one (`RAYON_NUM_THREADS=1`), other load between 2.8 and 4.2:
+### In the terminal
 
-| Demo | all threads: wall | CPU | peak memory | one thread: wall | peak |
+`omarcs facts DEMO` in both languages: open a Demo, parse it, build its Match Facts
+and the Replay. The time is that of the whole process.
+
+All 20 threads:
+
+| Demo | Rust | CPU | memory | Blood | CPU | memory | time | CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 MB | 92 ms | 193 ms | 64 MB | 15 ms | 42 ms | 40 MB | 6.0x | 4.6x |
+| 61 MB | 148 ms | 562 ms | 158 MB | 21 ms | 125 ms | 103 MB | 7.0x | 4.5x |
+| 129 MB | 292 ms | 1653 ms | 327 MB | 33 ms | 352 ms | 202 MB | 8.8x | 4.7x |
+| 229 MB | 473 ms | 2923 ms | 543 MB | 47 ms | 540 ms | 329 MB | 10.1x | 5.4x |
+| 378 MB | 700 ms | 5002 ms | 812 MB | 74 ms | 894 ms | 517 MB | 9.5x | 5.6x |
+
+One thread (`RAYON_NUM_THREADS=1`, `BLOOD_THREADS=1`):
+
+| Demo | Rust | memory | Blood | memory | time |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 20 MB | 128 ms | 249 ms | 64 MB | 185 ms | 58 MB |
-| 61 MB | 176 ms | 628 ms | 157 MB | 513 ms | 151 MB |
-| 129 MB | 311 ms | 1723 ms | 327 MB | 1107 ms | 313 MB |
-| 229 MB | 518 ms | 3055 ms | 542 MB | 1910 ms | 518 MB |
-| 378 MB | 728 ms | 5004 ms | 814 MB | 3112 ms | 796 MB |
+| 20 MB | 189 ms | 58 MB | 33 ms | 35 MB | 5.8x |
+| 61 MB | 499 ms | 151 MB | 87 ms | 91 MB | 5.7x |
+| 129 MB | 1051 ms | 314 MB | 184 ms | 181 MB | 5.7x |
+| 229 MB | 1847 ms | 521 MB | 301 ms | 313 MB | 6.1x |
+| 378 MB | 3039 ms | 788 MB | 516 ms | 497 MB | 5.9x |
 
-The full Insights of the 229 MB Demo (`omarcs coach`) take 2695 ms of wall time,
-5096 ms of CPU time and 810 MB.
+All 67 Demos here, 15 GB, take Blood 20.3 seconds on one thread.
 
-So 50x means 10.4 ms with all threads, or 38 ms with one, for 229 MB.
+### In the browser
 
-## Where the time can go
+The other side is the engine the public website has today (`feat/public-site` at
+a4c318e): the Rust code as WASM, in one Worker. It also makes the SHA-256 of the
+Demo, which is the id of a match, and the Blood parser does not. So the fair columns
+are the ones without it. "First" is the first Demo after the page was opened,
+"later" is one after that.
 
-The 229 MB Demo, counted with `omarcs stat` and `omarcs probe` in Blood:
+| Demo | Rust today: first | later | without the SHA-256: first | later | Blood, 8 Workers: first | later | 1 Worker: first | later |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 MB | 697 ms | 367 ms | 383 ms | 319 ms | 30 ms | 22 ms | 50 ms | 46 ms |
+| 61 MB | 1912 ms | 1020 ms | 980 ms | 878 ms | 50 ms | 41 ms | 134 ms | 123 ms |
+| 129 MB | 3944 ms | 2130 ms | 2000 ms | 1830 ms | 96 ms | 74 ms | 280 ms | 256 ms |
+| 229 MB | 6983 ms | 3885 ms | 3549 ms | 3353 ms | 137 ms | 116 ms | 451 ms | 422 ms |
+| 378 MB | 11276 ms | 6270 ms | 5593 ms | 5386 ms | 217 ms | 187 ms | 757 ms | 726 ms |
 
-- 138,012 packets, 226.7 MB packed with Snappy, 233.6 MB unpacked, 36 full packets.
-- User commands are 140.5 MB of that, 60 %. Nothing in omarCS reads them.
-- Entity updates are 83.5 MB: 3.6 million updates with 24.8 million values. The
-  field paths take 221 million bits, the values 340 million.
-- 16.7 million of the values are single bytes in three lists that nobody reads
-  (two of a player's body, one of a chicken's).
-- Sounds, game events and shots are 2.4 MB together.
+As multiples, first and later:
 
-Every value has to be passed one after the other, because nothing in the stream
-says where the next entity starts. That is the part that cannot be skipped.
+| Demo | 8 Workers against all of today's time | 8 Workers against it without the SHA-256 | 1 Worker against the same |
+| --- | ---: | ---: | ---: |
+| 20 MB | 23x, 17x | 13x, 15x | 7.7x, 7.0x |
+| 61 MB | 38x, 25x | 20x, 22x | 7.3x, 7.1x |
+| 129 MB | 41x, 29x | 21x, 25x | 7.1x, 7.1x |
+| 229 MB | 51x, 34x | 26x, 29x | 7.9x, 7.9x |
+| 378 MB | 52x, 33x | 26x, 29x | 7.4x, 7.4x |
 
-Snappy cannot stop early either: the user commands come first in nearly every
-packet and the entities last. Its cost is the number of its pieces (about 65 in a
-packet, 9 million in the Demo), not the bytes.
+The most memory the page's process had, of which Chromium itself takes about 150 MB:
+
+| Demo | Rust: first | later | Blood, 8 Workers | 1 Worker |
+| --- | ---: | ---: | ---: | ---: |
+| 20 MB | 235 MB | 235 MB | 310 MB | 222 MB |
+| 61 MB | 339 MB | 399 MB | 368 MB | 282 MB |
+| 129 MB | 574 MB | 689 MB | 523 MB | 397 MB |
+| 229 MB | 896 MB | 1291 MB | 705 MB | 563 MB |
+| 378 MB | 1315 MB | 1868 MB | 735 MB | 573 MB |
+
+The program itself needs little: 44 MB of WASM memory for the 229 MB Demo in one
+Worker, 104 MB in all nine instances with 8 Workers. The Rust engine has the whole
+Demo in there, 640 MB.
+
+### The whole way on the website
+
+What a visitor waits for ends with the players and their numbers, which Rust works
+out of the facts. So this is Blood with 8 Workers, then the Rust engine taking the
+facts and doing the rest, up to the answer `read_demo` gives today:
+
+| Demo | first | later | against today without the SHA-256 | all in one Worker: first | later |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 MB | 34 ms | 27 ms | 11x, 12x | 56 ms | 49 ms |
+| 61 MB | 73 ms | 52 ms | 13x, 17x | 153 ms | 134 ms |
+| 129 MB | 142 ms | 101 ms | 14x, 18x | 316 ms | 277 ms |
+| 229 MB | 224 ms | 159 ms | 16x, 21x | 520 ms | 460 ms |
+| 378 MB | 342 ms | 260 ms | 16x, 21x | 864 ms | 769 ms |
+
+Demos from Valve come packed with bzip2, and there Blood changes nothing. A 185 MB
+Demo out of a 127 MB `.bz2` takes 7.0 seconds today and 1.7 this way, of which 1.5
+are the site's own unpacking on 8 Workers.
+
+## Was 50x reached
+
+No, not in any fair comparison.
+
+- **Terminal, all threads:** it would take 9.5 ms for the 229 MB Demo, and it takes
+  47. Only touching every byte of that file takes 8.4 to 9.1 ms on this machine, so
+  nobody gets there with a Demo of that size.
+- **Terminal, one thread:** it would take 37 ms, and it takes 301. Touching the bytes
+  takes 16 to 18, and the least I can imagine for the rest is 60 to 100.
+- **Browser:** 51x and 52x stand in the table, for a first read of the two largest
+  Demos. That counts a checksum Blood does not make, and compares eight Workers with
+  one. Without the checksum it is 13x to 29x, and 7x to 8x one Worker against one.
+- **Opening a match again:** the facts of the 229 MB Demo are a file of 72 MB, which
+  Rust loads in 27 ms on one thread instead of parsing for 1847. That is 68x, but it
+  is not parsing.
+
+## Is it correct
+
+`blood-compare` runs the real Rust parser and writes its Match Facts and the Replay
+as a file of 242 columns. The Blood parser writes the same file. `facts-compare
+check` compares every value bit by bit, without any tolerance, not for floats either.
+
+- **All 67 Demos on this machine** (15.0 GB, 20 to 378 MB, seven maps, from before
+  and after the change of format below): 1,333,859,836 values, 0 differ. The WASM
+  module gives the same files byte for byte, both when it reads the Demo from a file
+  and when it is given the bytes.
+- **In Chromium** with 8 Workers, six Demos up to the largest: the same bytes.
+- **What the website makes of it:** the Rust engine gives the same 14 answers for
+  five Demos, 10 MB of JSON, whether it parsed the Demo or was given Blood's facts.
+- **Made-up Demos:** `demo/made_up.blood` writes whole Demos from a number, with the
+  habits of real ones. Rust and Blood read 400 of them the same, and the package's
+  tests compare the fast ways through some with the plain one.
+- **Does the test notice mistakes:** I put 23 mistakes into the fast ways, one at a
+  time. It finds 22, and the last one changes nothing.
+- **Damaged Demos:** 260 broken copies. Both parsers refuse them or find the same
+  facts, but for one: Rust refuses it for a damaged message of which Blood reads only
+  a part. After 540 more, the reader in the browser always read the next good Demo.
+
+Two rules that were not obvious: a full packet lists only the entries of string
+tables that changed since the one before, so a part needs the tables of the whole
+Demo. And the Rust parser leaves out a frame that reaches the end of the file.
 
 ## What is possible
 
 The hard floor is reading the file at all. A small C program that touches every
-cache line of the 229 MB Demo, already in the page cache, and does nothing else:
+cache line of the 229 MB Demo, in the page cache, and does nothing else:
 
 | Threads | first touch | again |
 | ---: | ---: | ---: |
@@ -59,56 +153,214 @@ cache line of the 229 MB Demo, already in the page cache, and does nothing else:
 | 4 | 9.1 ms | |
 | 8 to 20 | 8.4 to 9.1 ms | 7.7 to 8.5 ms |
 
-This memory gives 27 to 30 GB/s however many threads ask. So 10.4 ms, which is 50x
-with all threads, leaves about 2 ms on top of just looking at the bytes. The small
-Demos have more room: 20 MB can be read in under 1 ms, and 50x there is 2.6 ms.
+This memory gives 27 to 30 GB/s however many threads ask. Chromium hands files to
+Workers at about 5 GB/s, so there the floor is 42 to 47 ms.
 
-What the work itself costs at best, on one thread for 229 MB:
+The best I could imagine for the work itself was 70 to 115 ms on one thread: the
+bytes 12 to 17, Snappy 10 to 20, the entities 45 to 70, the rest 5 to 10. It takes
+301. The difference is mostly waiting: where an update starts is only known once the
+one before has been read, so the processor cannot work ahead. An ordinary update
+takes about 36 ns, 170 cycles.
 
-| Part | at best |
-| --- | ---: |
-| bringing 229 MB from memory | 12 to 17 ms |
-| Snappy, 9 million pieces | 10 to 20 ms |
-| 24.8 million values in 3.6 million updates | 45 to 70 ms |
-| a row for every player and tick, events, sounds | 5 to 10 ms |
-| together | 70 to 115 ms |
+How the 229 MB Demo does with more threads:
 
-That is 17x to 27x against Rust on one thread, so 50x (38 ms) is out of reach
-there: the memory alone takes a third of it. With all threads the machine does the
-work of about 12 fast cores, and a Demo can be cut at its full packets. That makes
-6 to 10 ms, plus starting the threads and joining the parts.
+| Threads | 1 | 2 | 4 | 6 | 8 | 12 | 16 | 20 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| time | 303 ms | 162 ms | 90 ms | 67 ms | 58 ms | 52 ms | 49 ms | 49 ms |
+| CPU | 301 ms | 308 ms | 314 ms | 324 ms | 336 ms | 398 ms | 482 ms | 539 ms |
 
-The language does not help by itself: Snappy and a plain bit reader were equal in
-Rust and Blood (see [performance.md](performance.md)). All of the gain has to come
-from doing different work.
+It is 6.2x at best for three reasons. There are 12 cores behind the 20 threads, and
+only 8 fast ones: with all of them busy a part takes 15 ms instead of 7. The Demo has
+37 parts, so 20 threads do two rounds and wait for the last. And starting, joining
+the parts and giving back the memory take 12 ms, most of it on one thread.
 
-## Is it correct
+## Where the time goes
 
-`blood-compare` runs the real Rust parser and writes its Match Facts and Replay as
-239 columns. `omarcs facts DEMO OUT` in Blood writes the same file, and
-`facts-compare check` compares every value bit by bit. There is no tolerance, not
-for floats either.
+The 229 MB Demo has:
 
-The first, simple parser in Blood was compared on all 67 Demos on this machine
-(15.0 GB, 20 MB to 378 MB, seven maps): 1,333,815,782 values, 0 differ. To see that
-the check notices something, one bit was flipped in a copy, and it reported it.
+- 138,012 packets, 226.7 MB packed with Snappy, 233.6 MB unpacked, 36 full packets.
+- 140.5 MB of user commands, 60 %. Nothing in omarCS reads them, but they come first
+  in nearly every packet, so Snappy has to get through them.
+- 83.5 MB of entity updates: 3.6 million of them with 24.8 million values. 16.7
+  million of those are single bytes in lists nobody reads, the poses of players and
+  chickens. Their number has to be known all the same, to find what comes after.
+- 1,380,120 rows of a player on a tick, and 72 MB of facts in the end.
 
-Two things that were not obvious:
+On one thread, 40 to 46 % goes to the loop for ordinary updates, 17 to 22 % to
+Snappy, 6 to 7 % to the updates that are not ordinary, 5 % to taking packets apart,
+and the rest is spread thinly.
 
-- A full packet does not list all string tables, only the entries that changed since
-  the full packet before. A part that starts there needs the tables of the whole Demo,
-  or it misses the values new entities start with.
-- The Rust parser takes such a value from the part's own tables first, and from the
-  last full packet of the whole Demo otherwise. The Blood one does the same.
+Blood itself is not faster: Snappy and a plain bit reader were equal in both
+languages (see [performance.md](performance.md)). All of this comes from doing
+different work.
 
-## Plan
+## How it works
 
-1. A complete and simple parser, checked against Rust value by value.
-2. The Rust facts written to a file of columns, the same from Blood, and a tool
-   that compares every value.
-3. Then speed, with step 2 as the gate after every change: a decoder that knows
-   for every field how to pass over it, an own Snappy, no memory allocated per
-   tick, parts cut at full packets on all cores, frames found from many places at
-   once.
-4. The same source as WASM, in a Worker, with a small page.
-5. The rest of the processing, as far as it makes sense.
+**Parts.** The game writes a full packet every 3840 ticks. It lists everything there
+is once more, so a Demo can be read from there without what came before, but for the
+string tables. The parts between them are read side by side. `hunt.blood` finds the
+full packets with 9 to 160 looks into the file, guessing by the number of the tick,
+instead of going from frame to frame. If a part does not end where the next one
+starts, the guess was wrong and the Demo is walked through after all.
+
+**Snappy.** `unpack.blood` takes two elements at a time, without asking which kind
+comes next, because in a Demo they take turns.
+
+**Strides.** An update first says which values it has, as a string of path
+operations, and then gives them. The same strings come up again and again. A stride
+is such a string, up to 56 bits of it, worked out once: where it leads, which of its
+values somebody needs, how many bits the others take. From then on it is found by its
+bits, and the values nobody needs are passed over as one sum. Lists nobody reads are
+one step, however long.
+
+**The quick loop.** `quick.blood` reads ordinary updates with that. It calls nothing
+and leaves alone whatever is unusual. `segment.blood` does the unusual ones, and has a
+plain way through every update, which the tests compare with.
+
+**Rows.** The rows of players on ticks are by far the most there is. Each part writes
+them as finished columns. Whoever joins the parts only says which rows lie in rounds.
+
+The parser takes a Demo as bytes in memory. It needs no memory-mapped file, no
+threads and nothing that only x86 has, so the same source is the module for browsers.
+
+**What November 2026 changed.** Up to 12 November the poses were lists of varints,
+from 14 November they are lists of bytes. 49 of the 67 Demos here are of the older
+kind. The Demo I measured with first was a new one, and the others were only 3.5x as
+fast as Rust until those lists had a quick way as well.
+
+## In the browser
+
+The page has one instance of the module that finds the parts and joins them. Each
+Worker has another, reads its parts from the file itself and sends back lists. They
+share no memory, so the page needs no special headers.
+
+The 229 MB Demo by the number of Workers:
+
+| Workers | first | later | memory |
+| --- | ---: | ---: | ---: |
+| none, all in the calling thread | 437 ms | 405 ms | 584 MB |
+| 1 | 451 ms | 422 ms | 563 MB |
+| 2 | 258 ms | 236 ms | 577 MB |
+| 4 | 173 ms | 149 ms | 660 MB |
+| 6 | 146 ms | 123 ms | 683 MB |
+| 8 | 137 ms | 116 ms | 705 MB |
+| 12 | 136 ms | 113 ms | 748 MB |
+
+**Threads or Workers.** Several Workers with a part each. Threads would need
+cross-origin isolation headers on the whole site, and Blood cannot make them for WASM
+anyway. They would save little: all that parts share is how the Demo is written and
+40 KB of string tables, which each Worker gets once. More than 8 gain nothing.
+
+**Warming up.** V8 compiles the parts of a module well only once they are used a lot.
+So the reader makes up a small Demo and reads it while the visitor looks for the file.
+That takes 60 ms, and the first read of the 229 MB Demo takes 140 ms instead of 171.
+
+**Demos in memory.** A packed Demo is in memory once it is unpacked. `read` takes a
+list of its pieces: 149 ms, later 130. Through a `Blob` made of them it took 393, and
+the second Demo failed with `NotReadableError`: the Workers still held the one before,
+and Chromium has only so much room for them.
+
+**Other browsers.** The shell of WebKitGTK 2.54 finds the same facts, the 229 MB Demo
+in 477 ms in one thread. Firefox and a real Safari have not been tried.
+
+**Cloudflare.** Their Workers have 128 MB of memory for everything, and a limit on
+CPU time. A Demo and its facts do not fit, so it belongs in the visitor's browser,
+with Containers for those who cannot. Nothing was deployed.
+
+## What the website needs to use it
+
+The website works without Blood, and one thing there can be had at once:
+
+**Hash in pieces.** V8 runs a function in a quickly compiled version first, and only
+the next call gets the good one. The SHA-256 of a whole Demo is a single call, so all
+of it runs in the slow one: 3.4 seconds for 229 MB instead of 0.5. With this in
+`browser.rs`, today's first read takes 4.1 seconds instead of 7.0, and the ids stay
+the same:
+
+```rust
+let mut hasher = Sha256::new();
+for piece in demo.chunks(1 << 16) {
+    hasher.update(piece);
+}
+let checksum = format!("{:x}", hasher.finalize());
+```
+
+To use the Blood parser, all of this was tried in a copy of the site, and nothing of
+it is on `feat/public-site`:
+
+1. `columns.rs` and `load.rs` move from `blood-compare/src` to `crates/omarcs/src`.
+2. `read` in `browser.rs` is cut in two behind `MatchFacts::from_output`. The second
+   half, here `opened`, gets another way in:
+
+   ```rust
+   read_facts => |given| {
+       OPEN.set(None);
+       let (checksum, file) = given.split_at_checked(64).context("no facts")?;
+       let facts = crate::load::facts(&crate::columns::Columns::read(file)?)?;
+       let checksum = std::str::from_utf8(checksum)?.to_owned();
+       drop(given);
+       opened(checksum, facts).map(Answer::Json)
+   };
+   ```
+
+3. `engine.js` gets a method next to `read` that writes the checksum and the pieces of
+   the facts behind each other into `exports.room(size)` and calls `read_facts`.
+4. `library.js` gives the `DemoReader` the file, or what `unpack` made of it. All of
+   it can run in the site's own Worker: Workers may start Workers. The copy of a plain
+   `.dem` that the site keeps is written while its pieces pass by. That has to become a
+   step of its own, which I have not tried.
+5. The id has to come from somewhere else. `crypto.subtle.digest("SHA-256", …)` gives
+   the same one in 190 ms for 229 MB, plus 80 to read the file into one buffer. It is
+   best done after the facts are there: beside the parsing it slows that down.
+6. Demos from FACEIT are packed with gzip or Zstandard, which today only
+   `read_demo` unpacks. It needs a call that gives the bytes back.
+
+Not done: a Demo of 4 GB or more is refused, and a Demo can only be read once all of
+it is there, because every part needs the string tables of the last full packet.
+
+## What stays in Rust
+
+Ported is the way from a Demo to its Match Facts and the Replay, all 242 columns.
+
+Not ported are the Match Report, Insights, Highlights, line of sight, the server,
+Steam, the MCP server and the Movie renderer. They start from Match Facts, which Rust
+loads in 27 ms, so a faster parser helps them without a port. In the browser the
+numbers of all ten players take 20 ms. In the terminal `omarcs coach` works out the
+full Insights of the 229 MB Demo in 2.7 seconds, of which only 0.5 are parsing. bzip2
+stays in Rust as well: Blood has no package for it.
+
+## What is wrong with Blood
+
+It is a pre-alpha that changes a lot, so the version is pinned. I met no program that
+it compiled wrongly. What cost time:
+
+- `compress` of its Snappy package does not link for WASM (`__udivti3` is missing), and
+  the message does not say who needs it. The same package takes a slow path at the end
+  of every block. So `pen.blood` and `unpack.blood` have their own.
+- There are no threads or shared memory for WASM, no bzip2, no way to put a file into a
+  program.
+- Loops with a check for each element stay scalar. Copying with a constant length, or
+  the SIMD types, are the way around it.
+- There is no unchecked access, no prefetch and none of the bit instructions `pdep` and
+  `pext`.
+- A program that stops in WASM only says `unreachable`. It cannot be used again then,
+  so the reader starts new instances.
+- Room that JavaScript hands over must hold valid `bool`s even if it is only written.
+- Names in two files of one namespace clash even if they are private.
+- `[solve] unsupported generics` can mean that a service of the system is used outside
+  of the entry point.
+- Two builds of one package at the same time do not work: one gives up.
+- A fresh install needs `pkg fetch` before the first build. `tools/blood.sh install`
+  does that.
+
+## What did not help
+
+- Guessing that the next update is for the next entity.
+- Reading ahead from the file with more streams or more Workers in Chromium: each
+  stream costs a new pipe of shared memory.
+- Handing the next part to a Worker before it asks: 1 %.
+- Making the SHA-256 beside the parsing.
+
+What might still help: two parts taking turns in one thread, so that the processor has
+something to do while it waits. That could be 20 % on one thread and nothing with all
+of them, because there two threads share a core already.
