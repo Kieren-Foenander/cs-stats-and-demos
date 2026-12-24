@@ -57,8 +57,8 @@ pub struct Person {
 pub const LANES: u64 = 128
 
 // Which parts of a body's position are known.
-priv const KNOWS_CELL_X: u32 = 1
-priv const KNOWS_INSIDE_X: u32 = 8
+const KNOWS_CELL_X: u32 = 1
+const KNOWS_INSIDE_X: u32 = 8
 priv const KNOWS_HEALTH: u32 = 64
 priv const KNOWS_ACTIVE: u32 = 128
 
@@ -296,8 +296,15 @@ fn Segment.meet(mut s: Segment, which: u64) {
         for i in at..s.players.len() - 1 { s.players.swap(i, s.players.len() - 1) }
     }
     // Any other controller may now put things back the way it sees them.
-    for i in 0..s.controllers.len() { if i != which { s.controllers[i].settled = false } }
+    for i in 0..s.controllers.len() { if i != which { s.unsettle(i) } }
     s.people_changed = true
+}
+
+/// Makes a controller meet its player once more at its next update.
+fn Segment.unsettle(mut s: Segment, which: u64) {
+    s.controllers[which].settled = false
+    let entity: u64 = s.controllers[which].entity.to_u64()
+    if s.slots[entity].role == CONTROLLER && s.slots[entity].place.to_u64() == which { s.slots[entity].start = 0 }
 }
 
 /// What is kept about a person, by steam id.

@@ -138,7 +138,7 @@ fn Buffers.table(mut b: Buffers, mut own: Tables, message: u32, size: u64, first
 
 /// Reads the messages of a packet.
 @overflow(wrap)
-priv fn Segment.read_packet(mut s: Segment, k: Known, mut own: Tables, mut b: Buffers, packet: Range, mode: u32) fails { Broken } {
+priv fn Segment.read_packet(mut s: Segment, k: Known, mut t: Strides, mut own: Tables, mut b: Buffers, packet: Range, mode: u32) fails { Broken } {
     let at: Bits = Bits { at: packet.from * 8, end: packet.to * 8 }
     while at.left() > 8 {
         let message: u32 = at.ubit_var(b.frame.view_of())
@@ -146,7 +146,7 @@ priv fn Segment.read_packet(mut s: Segment, k: Known, mut own: Tables, mut b: Bu
         if size * 8 > at.left() { fail Broken.CutShort }
         if message == NET_ENTITIES {
             let e: EntityData = EntityData.find(b.frame.view_of(), at.at, at.at + size * 8)?
-            s.read_entities(k, own, b.frame.view_of(), e, mode)?
+            s.read_entities(k, own, mut t, b.frame.view_of(), e, mode)?
             if mode == LIVE { s.write_tick()? }
         } else if is_needed(message) {
             copy_message(mut b.message, b.frame.view_of(), at, size)
@@ -179,7 +179,7 @@ priv fn is_needed(message: u32) -> bool {
 
 /// Reads the part of a Demo that starts at `from` and ends at `to`, where the
 /// next one starts.
-pub fn Segment.read(demo: [u8], k: Known, from: u64, to: u64) -> Segment fails { Broken } {
+pub fn Segment.read(demo: [u8], k: Known, mut t: Strides, from: u64, to: u64) -> Segment fails { Broken } {
     let s: Segment = Segment {}
     let own: Tables = Tables {}
     let b: Buffers = Buffers {}
@@ -196,11 +196,12 @@ pub fn Segment.read(demo: [u8], k: Known, from: u64, to: u64) -> Segment fails {
             b.kinds.clear()
             own.read_full(b.frame.view_of(), range_of(b.frame.view_of(), whole, 1)?)?
             let packet: Range = range_of(b.frame.view_of(), range_of(b.frame.view_of(), whole, 2)?, 3)?
-            s.read_packet(k, mut own, mut b, packet, LISTED)?
+            t.tidy()
+            s.read_packet(k, mut t, mut own, mut b, packet, LISTED)?
         } else if f.kind() == DEM_PACKET || f.kind() == DEM_SIGNON_PACKET {
             let whole: Range = b.unpack(demo, f)?
             let packet: Range = range_of(b.frame.view_of(), whole, 3)?
-            s.read_packet(k, mut own, mut b, packet, LIVE)?
+            s.read_packet(k, mut t, mut own, mut b, packet, LIVE)?
         }
     }
     s

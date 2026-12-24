@@ -1,0 +1,397 @@
+namespace omarcs.demo
+
+// The fast way through the paths of an update.
+//
+// An update first says which values it has, as a string of path operations, and
+// then gives the values. The same strings come up again and again, because
+// somebody who walks changes the same fields on every tick. A stride is such a
+// string, up to 56 bits of it: where in the fields of a class it starts, where it
+// leads and which values it names. The plain code in `paths.blood` works out each
+// stride once. From then on it is found by its bits.
+//
+// Most values are single bytes in two lists nobody needs, the poses of bodies and
+// chickens. On a path in such a list only the number of elements matters, and a
+// table tells it for twelve bits at a time.
+
+/// Strides are no longer than this, so that one look shows all their bits.
+priv const LONGEST: u64 = 56
+
+/// One string of path operations.
+@derive(Copy)
+struct Stride {
+    /// What it looks like, and which bits of a look count. A place that no stride
+    /// has filled yet matches nothing.
+    bits: u64 = 1
+    mask: u64 = 0
+    /// Where it starts and where it leads, in `Strides.stands`.
+    from: u32 = 0
+    to: u32 = 0
+    /// Its values that are needed or have no fixed length, in `Strides.items`.
+    first: u32 = 0
+    count: u16 = 0
+    /// Bits of the values after the last of those.
+    rest: u16 = 0
+    len: u8 = 0
+    end: u8 = 0
+    /// What `NAMES`, `LOGS` and `HARD` say.
+    flags: u8 = 0
+}
+
+/// Names any value at all.
+const NAMES: u8 = 1
+/// Names a value that the Rust parser logs.
+const LOGS: u8 = 2
+/// Names a value somebody needs.
+const TAKES: u8 = 4
+/// Names a value that takes more than the loop in `quick.blood` can do.
+const HARD: u8 = 8
+
+// How a stride ends.
+/// More operations follow.
+const GOES_ON: u8 = 0
+/// The path is in a list nobody needs.
+const IN_LIST: u8 = 1
+/// That was the last value.
+const DONE: u8 = 2
+
+/// A value that takes more than adding a number to get past.
+@derive(Copy)
+struct Item {
+    /// Its length by its first three bits, a byte for each, if those tell it.
+    lengths: u64
+    /// Bits of the values between the item before and this one.
+    skip: u32
+    /// See `kinds.blood`. The action is zero for a value nobody needs.
+    step: u32
+    entry: u32
+    index: u16
+    outer: u16
+    /// How the quick loop deals with it.
+    way: u8
+}
+
+// Ways to deal with a value in the quick loop.
+/// Nobody needs it, and `lengths` tells how long it is.
+const BY_LENGTHS: u8 = 0
+/// Nobody needs it, and it is a varint.
+const BY_VARINT: u8 = 1
+/// Where a body is inside its block of the map: this is x, then come y and z.
+const TO_PLACE: u8 = 2
+const TO_EYES: u8 = 5
+const TO_DUCK: u8 = 6
+const TOO_HARD: u8 = 7
+
+/// A place a path can stand on.
+@derive(Copy)
+struct Stand {
+    fields: Below
+    path: Path
+    /// It is in a list of bytes nobody needs. The position in the list does not
+    /// count then, and `path` has any.
+    run: bool = false
+}
+
+pub const NO_STRIDE: u32 = 0
+
+/// Room for strides, and for finding them. Half of it is hardly ever used.
+priv const MOST_STRIDES: u64 = 1 << 15
+priv const FIND_BITS: u32 = 16
+
+/// All strides somebody has needed so far. Each thread has its own.
+pub struct Strides {
+    /// By twelve bits: how many operations only move on in a list, above the
+    /// four bits that tell their length.
+    runs: [u16; 4096]
+    pool: Vec<Stride>
+    used: u64 = 1
+    items: Vec<Item> = []
+    stands: Vec<Stand> = []
+    /// By class: the stand its updates start from plus one.
+    starts: Vec<u32>
+    found: Vec<u32>
+    filled: u64 = 0
+    /// The stride that came after another one the last time, for each entity.
+    /// Two that share a place only cost a second look.
+    after: [u16; 4096] = [0; 4096]
+    trail: Trail = Trail {}
+}
+
+@overflow(wrap)
+pub fn Strides.new(k: Known) -> Strides {
+    let t: Strides = Strides {
+        runs: [0; 4096],
+        pool: Vec.filled(MOST_STRIDES, Stride {}),
+        starts: Vec.filled(k.schema.classes.len(), 0u32),
+        found: Vec.filled(1u64 << FIND_BITS.to_u64(), 0u32),
+    }
+    for look in 0..4096u64 { t.runs[look] = run_of(k.codes, look) }
+    t
+}
+
+/// How many operations at the start of these twelve bits only move on in a list.
+@overflow(wrap)
+priv fn run_of(c: Codes, look: u64) -> u16 {
+    let at: u64 = 0
+    let count: u64 = 0
+    loop {
+        let code: u32 = c.at(look >> at)
+        let len: u64 = (code >> 8).to_u64()
+        if code & 255 > 4 { break }
+        if code & 255 == 4 {
+            // The number after it takes three bits or six, or too many.
+            let kind: u64 = (look >> (at + len)) & 3
+            len += if kind & 1 != 0 { 3 } else if kind == 2 { 6 } else { 13 }
+        }
+        if at + len > 12 { break }
+        at += len
+        count += 1
+    }
+    (at | (count << 4)).to_u16()
+}
+
+/// Forgets everything, when there is more than one could use again.
+fn Strides.tidy(mut t: Strides) {
+    if t.used * 4 < MOST_STRIDES * 3 && t.filled * 4 < t.found.len() { return }
+    for i in 0..t.used { t.pool[i] = Stride {} }
+    for i in 0..t.found.len() { t.found[i] = 0 }
+    for i in 0..t.starts.len() { t.starts[i] = 0 }
+    t.used = 1
+    t.filled = 0
+    t.items.clear()
+    t.stands.clear()
+}
+
+/// Where the updates of a class start.
+@inline(always)
+fn Strides.start(mut t: Strides, class: u64, fields: Below) -> u32 {
+    let known: u32 = t.starts[class]
+    if known != 0 { return known - 1 }
+    let at: u32 = t.stand(Stand { fields, path: Path {} })
+    t.starts[class] = at + 1
+    at
+}
+
+/// The number of a stand.
+@inline(never)
+priv fn Strides.stand(mut t: Strides, s: Stand) -> u32 {
+    for i in 0..t.stands.len() {
+        let o: Stand = t.stands[i]
+        if o.fields.first == s.fields.first && o.run == s.run && same_path(o.path, s.path) { return i.to_u32() }
+    }
+    t.stands.push(s)
+    t.stands.len().to_u32() - 1
+}
+
+priv fn same_path(a: Path, b: Path) -> bool {
+    if a.last != b.last { return false }
+    for i in 0..a.last + 1 { if a.at[i] != b.at[i] { return false } }
+    true
+}
+
+/// Long strides are found by their first 32 bits, others by 12, and those that
+/// are even shorter by 3. Those also get a place by 12 bits, for every way they
+/// turned out to go on, so that nearly all are found by the first two looks.
+@inline(always)
+@overflow(wrap)
+fn place_of(from: u32, w: u64, bits: u64) -> u64 {
+    let key: u64 = ((w & ((1u64 << bits) - 1)) | (from.to_u64() << 33)) + bits
+    (key * 0x9e37_79b9_7f4a_7c15) >> (64 - FIND_BITS).to_u64()
+}
+
+/// Where the guess for the stride after `stride` is.
+@inline(always)
+@overflow(wrap)
+fn after_place(entity: u64, stride: u64) -> u64 { ((entity * 73) ^ (stride * 5)) & 4095 }
+
+/// The stride for the bits at `b`. `NO_STRIDE` if there cannot be one, which
+/// leaves the update to the plain code.
+@inline(never)
+@overflow(wrap)
+fn Strides.find(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> u32 {
+    let w: u64 = b.peek(d)
+    for bits in [32u64, 12, 3] {
+        let at: u64 = place_of(from, w, bits)
+        loop {
+            let i: u32 = t.found[at]
+            if i == 0 { break }
+            let s: Stride = t.pool[i.to_u64()]
+            if s.from == from && w & s.mask == s.bits {
+                if bits == 3 { t.put(place_of(from, w, 12), i) }
+                return i
+            }
+            at = (at + 1) & (t.found.len() - 1)
+        }
+    }
+    t.learn(k, d, b, from) ?? NO_STRIDE
+}
+
+/// Works out what the bits at `b` mean for a path that stands on `from`.
+@cold
+@overflow(wrap)
+priv fn Strides.learn(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> Option<u32> {
+    if t.used >= MOST_STRIDES { return .None }
+    let stand: Stand = t.stands[from.to_u64()]
+    let at: Bits = b
+    let made: Stride = Stride { from, to: from, first: t.items.len().to_u32() }
+    let skip: u32 = 0
+    let p: Path = stand.path
+    // The position in a list was not kept. Going on from two different ones
+    // shows whether it matters.
+    let loose: bool = stand.run
+    let idle: u64 = 0
+    let twin: Path = p
+    if loose { twin.at[twin.last] += 1000 }
+    loop {
+        let before: Bits = at
+        let code: u32 = k.codes.at(at.peek(d))
+        at.at += (code >> 8).to_u64()
+        if code & 255 == OP_STOP.to_u32() {
+            // Whoever looks for a stride has already looked for a stop.
+            if before.at == b.at { return .None }
+            if at.at - b.at > LONGEST { at = before } else { made.end = DONE }
+            break
+        }
+        let next: Path = p
+        let args: Bits = at
+        let twin_at: Bits = at
+        next.apply(code & 255, d, mut at) catch { _ => { return .None } }
+        if at.at - b.at > LONGEST {
+            at = before
+            break
+        }
+        let (entry, listed) = k.schema.lead(stand.fields, next) catch { _ => { return .None } }
+        let step: u32 = k.schema.steps[entry]
+        let act: u32 = (step >> 16) & 255
+        let is_fixed: bool = step & (STEP_VARINT | STEP_SLOW) == 0
+        let is_run: bool = listed && step >> 16 == 0 && step_kind(step) == BYTE
+        if loose {
+            twin.apply(code & 255, d, mut twin_at) catch { _ => { return .None } }
+            let end: u64 = next.last
+            if twin.last != end { return .None }
+            for i in 0..end { if twin.at[i] != next.at[i] { return .None } }
+            if twin.at[end] != next.at[end] {
+                if !is_run { return .None }
+                if code & 255 == 36 { idle = idle_bits(d, args, end) << (args.at - b.at) }
+            }
+            loose = false
+        }
+        p = next
+        made.flags |= NAMES
+        if is_run {
+            skip += step & 255
+            made.end = IN_LIST
+            made.to = t.stand(Stand { fields: stand.fields, path: at_front(p), run: true })
+            break
+        }
+        if step_kind(step) == NONE { return .None }
+        // Long lists of needed bytes never look the same twice.
+        if listed && step_kind(step) == BYTE { return .None }
+        if act >= FIRST_LOGGED.to_u32() { made.flags |= LOGS }
+        let wanted: bool = act != 0 && act != TOUCH.to_u32()
+        if !wanted && is_fixed {
+            skip += step & 255
+            continue
+        }
+        let item: Item = Item {
+            lengths: 0, skip, step: if wanted { step } else { step & 0xffff },
+            entry: entry.to_u32(), index: p.at[p.last].to_u16(),
+            outer: (if p.last > 0 { p.at[p.last - 1] } else { 0 }).to_u16(), way: TOO_HARD,
+        }
+        if wanted {
+            item.way = way_of(act, step)
+            if item.way == TO_EYES { item.lengths = k.schema.lengths(entry, step) }
+            made.flags |= TAKES
+        } else {
+            item.lengths = k.schema.lengths(entry, step)
+            if item.lengths != 0 { item.way = BY_LENGTHS }
+            if step & STEP_VARINT != 0 { item.way = BY_VARINT }
+        }
+        if item.way == TOO_HARD { made.flags |= HARD }
+        t.items.push(item)
+        made.count += 1
+        skip = 0
+    }
+    let len: u64 = at.at - b.at
+    if len == 0 { return .None }
+    if made.end == GOES_ON { made.to = t.stand(Stand { fields: stand.fields, path: p }) }
+    made.rest = skip.to_u16()
+    made.len = len.to_u8()
+    made.mask = ((1u64 << len) - 1) & ~idle
+    made.bits = b.peek(d) & made.mask
+    let id: u32 = t.used.to_u32()
+    t.pool[t.used] = made
+    t.used += 1
+    t.put(place_of(from, b.peek(d), if len >= 32 { 32 } else if len >= 12 { 12 } else { 3 }), id)
+    .Some(id)
+}
+
+/// Notes a stride at the first free place from `at` on.
+@overflow(wrap)
+priv fn Strides.put(mut t: Strides, at: u64, stride: u32) {
+    if t.filled * 2 >= t.found.len() { return }
+    t.filled += 1
+    let i: u64 = at
+    while t.found[i] != 0 { i = (i + 1) & (t.found.len() - 1) }
+    t.found[i] = stride
+}
+
+/// How the quick loop can deal with a value somebody needs.
+priv fn way_of(act: u32, step: u32) -> u8 {
+    let kind: u8 = step_kind(step)
+    if act >= P_VEC_X.to_u32() && act <= P_VEC_Z.to_u32() && kind == FLOAT32 { return TO_PLACE + (act - P_VEC_X.to_u32()).to_u8() }
+    if act == P_EYES.to_u32() && kind == ANGLES_PRECISE { return TO_EYES }
+    if act == P_DUCK.to_u32() && kind == QUANTIZED { return TO_DUCK }
+    TOO_HARD
+}
+
+/// An operation that moves on every level says how far in the list as well. These
+/// are the bits of that number, when nobody needs the position.
+@overflow(wrap)
+priv fn idle_bits(d: [u8], args: Bits, end: u64) -> u64 {
+    let b: Bits = args
+    for _ in 0..end { if b.bits(d, 1) != 0 { let _ = b.varint(d) } }
+    if b.bits(d, 1) == 0 { return 0 }
+    let from: u64 = b.at
+    let _ = b.varint(d)
+    // Whether another byte follows still counts.
+    let sure: u64 = (1u64 << (b.at - from)) - 1
+    (0x7f_7f7f_7f7f_7f7f & sure) << (from - args.at)
+}
+
+/// The path with its last position at the start of the list.
+priv fn at_front(p: Path) -> Path {
+    let q: Path = p
+    q.at[q.last] = 0
+    q
+}
+
+/// The entry a path leads to, and whether that is an element of a list.
+@overflow(wrap)
+priv fn Schema.lead(s: Schema, class: Below, p: Path) -> (u64, bool) fails { Broken } {
+    let entry: u64 = s.entry_at(class, p)?
+    let below: Below = class
+    for i in 0..p.last {
+        let step: u32 = if below.mask == 0 { 0 } else { p.at[i].to_u32() }
+        below = s.below[(below.first + step).to_u64()]
+    }
+    (entry, below.mask == 0)
+}
+
+/// The length of a value nobody needs for each of its first three bits, one byte
+/// for each. Zero if they do not tell it.
+@overflow(wrap)
+priv fn Schema.lengths(s: Schema, entry: u64, step: u32) -> u64 {
+    let all: u64 = 0
+    for low in 0..8u64 {
+        let len: u64 = match step_kind(step) {
+            QUANTIZED => s.quantized[s.scale[entry].to_u64()].length(low)
+            ANGLES_PRECISE => 3 + low.popcount() * 20
+            COORD => if low & 3 == 0 { 2 } else { 3 + (low & 1) * 14 + ((low >> 1) & 1) * 5 }
+            NORMAL => 3 + ((low & 1) + ((low >> 1) & 1)) * 12
+            _ => 0
+        }
+        if len == 0 { return 0 }
+        all |= len << (low * 8)
+    }
+    all
+}

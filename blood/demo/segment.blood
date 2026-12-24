@@ -28,6 +28,12 @@ struct Slot {
     life: u32 = 0
     /// Its lane if it is a body, or its number among the controllers.
     place: u32 = 0
+    /// The strides its last updates started with.
+    first: u32 = 0
+    second: u32 = 0
+    /// The stand its updates start from plus one. Zero for one that the quick loop
+    /// has to leave alone.
+    start: u32 = 0
 }
 
 /// A value of an update that still has to be read.
@@ -140,22 +146,32 @@ priv const SERIAL_BITS: u64 = 17
 
 /// Reads a `CSVCMsg_PacketEntities`.
 @overflow(wrap)
-fn Segment.read_entities(mut s: Segment, k: Known, own: Tables, d: [u8], e: EntityData, mode: u32) fails { Broken } {
-    let b: Bits = e.bits
-    let entity: u64 = 0xffff_ffff_ffff_ffff
-    for _ in 0..e.updates {
-        entity += 1 + b.ubit_var(d).to_u64()
+fn Segment.read_entities(mut s: Segment, k: Known, own: Tables, mut t: Strides, d: [u8], e: EntityData, mode: u32) fails { Broken } {
+    let c: Cursor = Cursor { at: e.bits.at, end: e.bits.end, left: e.updates }
+    loop {
+        // A full packet only has new entities.
+        if mode == LIVE {
+            quick(
+                mut c, mut s.slots.slice_mut(0, s.slots.len()), t.pool.view_of(), t.items.view_of(), t.found.view_of(),
+                t.runs, mut t.after, mut t.trail, mut s.lanes, k.schema, d, e.vis_bits,
+            )
+        }
+        if c.left == 0 { break }
+        c.left -= 1
+        let b: Bits = Bits { at: c.at, end: c.end }
+        c.entity += 1 + b.ubit_var(d).to_u64()
         let how: u32 = b.bits(d, 2)
         if how & 1 != 0 {
-            s.remove(entity)
-            continue
+            s.remove(c.entity)
+        } else if how == 2 || !e.vis_bits || b.bits(d, 2) & 1 == 0 {
+            if how == 2 { s.create(k, own, mut t, d, mut b, c.entity)? }
+            s.update(k, mut t, d, mut b, c.entity, mode)?
         }
-        if how == 2 {
-            s.create(k, own, d, mut b, entity)?
-        } else if e.vis_bits && b.bits(d, 2) & 1 != 0 {
-            continue
-        }
-        s.update(k, d, mut b, entity, mode)?
+        c.at = b.at
+    }
+    if c.logs {
+        s.logged = true
+        s.last_logged = s.tick
     }
     s.after_entities(mode)
 }
@@ -180,7 +196,7 @@ priv fn Segment.forget(mut s: Segment, entity: u64) {
 }
 
 @overflow(wrap)
-priv fn Segment.create(mut s: Segment, k: Known, own: Tables, d: [u8], mut b: Bits, entity: u64) fails { Broken } {
+priv fn Segment.create(mut s: Segment, k: Known, own: Tables, mut t: Strides, d: [u8], mut b: Bits, entity: u64) fails { Broken } {
     let class: u32 = b.bits(d, k.schema.class_bits)
     let serial: u32 = b.bits(d, SERIAL_BITS)
     b.skip_varint(d)
@@ -199,11 +215,11 @@ priv fn Segment.create(mut s: Segment, k: Known, own: Tables, d: [u8], mut b: Bi
     if own.has_baseline(at) {
         let (from, to) = own.baseline(at)
         let start: Bits = Bits { at: from * 8, end: to * 8 }
-        s.update(k, own.bytes.view_of(), mut start, entity, BASELINE)?
+        s.update(k, mut t, own.bytes.view_of(), mut start, entity, BASELINE)?
     } else if k.tables.has_baseline(at) {
         let (from, to) = k.tables.baseline(at)
         let start: Bits = Bits { at: from * 8, end: to * 8 }
-        s.update(k, k.tables.bytes.view_of(), mut start, entity, BASELINE)?
+        s.update(k, mut t, k.tables.bytes.view_of(), mut start, entity, BASELINE)?
     }
 }
 
@@ -220,7 +236,110 @@ priv fn Segment.add_controller(mut s: Segment, entity: u32) -> u32 {
 
 /// Reads the values an entity got.
 @overflow(wrap)
-priv fn Segment.update(mut s: Segment, k: Known, d: [u8], mut b: Bits, entity: u64, mode: u32) fails { Broken } {
+priv fn Segment.update(mut s: Segment, k: Known, mut t: Strides, d: [u8], mut b: Bits, entity: u64, mode: u32) fails { Broken } {
+    if entity >= s.slots.len() || s.slots[entity].class == 0 { fail Broken.Malformed }
+    let slot: Slot = s.slots[entity]
+    let start: u32 = t.start((slot.class - 1).to_u64(), slot.fields)
+    let from: u32 = start
+    let at: Bits = b
+    let n: u64 = 0
+    let fixed: u64 = 0
+    let before: u64 = 0
+    let flags: u8 = 0
+    loop {
+        if at.peek(d) & 3 == STOP {
+            at.at += 2
+            break
+        }
+        let i: u64 = t.find(k, d, at, from).to_u64()
+        if i == 0 || n >= 64 {
+            s.update_plainly(k, d, mut b, entity, mode)?
+            s.slots[entity].start = if s.is_restless(entity) { 0 } else { start + 1 }
+            return
+        }
+        let m: Stride = t.pool[i]
+        if before == 0 { s.slots[entity].first = i.to_u32() } else { t.after[after_place(entity, before)] = i.to_u16() }
+        at.at += m.len.to_u64()
+        flags |= m.flags
+        t.trail.first[n & 63] = m.first
+        t.trail.count[n & 63] = m.count.to_u32()
+        t.trail.before[n & 63] = fixed.to_u32()
+        n += 1
+        fixed = m.rest.to_u64()
+        if m.end == DONE { break }
+        if m.end == IN_LIST {
+            fixed += t.run(d, mut at) * 8
+            if at.at > at.end { fail Broken.CutShort }
+        }
+        before = i
+        from = m.to
+    }
+    if flags & LOGS != 0 {
+        s.logged = true
+        s.last_logged = s.tick
+    }
+    for j in 0..n {
+        at.at += t.trail.before[j & 63].to_u64()
+        let first: u64 = t.trail.first[j & 63].to_u64()
+        for i in first..first + t.trail.count[j & 63].to_u64() {
+            let item: Item = t.items[i]
+            at.at += item.skip.to_u64()
+            if item.step > 0xffff {
+                s.take(k, slot, entity, mode, item, d, mut at)?
+            } else if item.lengths != 0 {
+                at.at += (item.lengths >> ((at.peek(d) & 7) << 3)) & 255
+            } else {
+                k.schema.skip(item.entry.to_u64(), item.step, d, mut at)?
+            }
+        }
+    }
+    at.at += fixed
+    if at.at > at.end { fail Broken.CutShort }
+    b = at
+    if slot.role == CONTROLLER && flags & NAMES != 0 { s.meet(slot.place.to_u64()) }
+    s.slots[entity].start = if s.is_restless(entity) { 0 } else { start + 1 }
+}
+
+/// Whether an entity is a controller that still has to meet its player.
+fn Segment.is_restless(s: Segment, entity: u64) -> bool {
+    let slot: Slot = s.slots[entity]
+    slot.role == CONTROLLER && !s.controllers[slot.place.to_u64()].settled
+}
+
+/// Counts the elements at the start of `b` that only move on in a list.
+@inline(always)
+@overflow(wrap)
+fn Strides.run(t: Strides, d: [u8], mut b: Bits) -> u64 {
+    let count: u64 = 0
+    loop {
+        let w: u64 = b.peek(d)
+        let e: u64 = t.runs[w & 4095].to_u64()
+        if e == 0 || b.at > b.end { break }
+        b.at += e & 15
+        count += e >> 4
+    }
+    count
+}
+
+/// Reads one value that is needed.
+@inline(always)
+@overflow(wrap)
+priv fn Segment.take(mut s: Segment, k: Known, slot: Slot, entity: u64, mode: u32, item: Item, d: [u8], mut b: Bits) fails { Broken } {
+    let action: u32 = item.step >> 16
+    let v: Value = k.schema.read(item.entry.to_u64(), item.step, d, mut b, mut s.text)?
+    let w: Work = Work { entry: item.entry, index: item.index, outer: item.outer }
+    match slot.role {
+        PAWN => s.take_body(entity, slot, action, w, v, mode)
+        CONTROLLER => s.take_controller(entity, slot, (action & 255).to_u8(), v, mode)
+        RULES => s.take_rules(entity, (action & 255).to_u8(), v, mode)
+        _ => s.take_thing(entity, slot, action, w, v)
+    }
+}
+
+/// Reads the values an entity got, one path operation at a time. This is what
+/// everything faster has to agree with.
+@overflow(wrap)
+priv fn Segment.update_plainly(mut s: Segment, k: Known, d: [u8], mut b: Bits, entity: u64, mode: u32) fails { Broken } {
     if entity >= s.slots.len() || s.slots[entity].class == 0 { fail Broken.Malformed }
     let slot: Slot = s.slots[entity]
     let p: Path = Path {}
@@ -368,7 +487,7 @@ priv fn Segment.take_controller(mut s: Segment, entity: u64, slot: Slot, act: u8
     }
     if known == 0 { return }
     s.controllers[i].knows |= known
-    s.controllers[i].settled = false
+    s.unsettle(i)
     if mode != BASELINE { s.connects.push(entity.to_u32()) }
 }
 

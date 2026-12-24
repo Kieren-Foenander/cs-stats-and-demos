@@ -102,3 +102,11 @@ pub fn Quantized.read(q: Quantized, d: [u8], mut b: Bits) -> f32 {
     let i: u32 = (w & ((1u64 << q.bits) - 1)).to_u32()
     q.low + (q.high - q.low) * i.to_f32() * q.step
 }
+
+/// The bits a value takes, by its first three.
+@overflow(wrap)
+pub fn Quantized.length(q: Quantized, low: u64) -> u64 {
+    let flags: u64 = (q.flags & (ROUND_DOWN | ROUND_UP | ENCODE_ZERO)).popcount().to_u64()
+    for i in 0..flags { if (low >> i) & 1 != 0 { return i + 1 } }
+    flags + q.bits.to_u64()
+}
