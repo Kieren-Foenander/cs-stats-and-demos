@@ -81,11 +81,11 @@ The program itself needs little: 44 MB of WASM memory for the 229 MB Demo in one
 Worker, 104 MB in all nine instances with 8 Workers. The Rust engine has the whole
 Demo in there, 640 MB.
 
-### The whole way on the website
+### On the website
 
-What a visitor waits for ends with the players and their numbers, which Rust works
-out of the facts. So this is Blood with 8 Workers, then the Rust engine taking the
-facts and doing the rest, up to the answer `read_demo` gives today:
+What a visitor waits for ends with the ten players and their numbers, which Rust works
+out of the facts. Blood with 8 Workers, then the Rust engine taking the facts, up to
+the answer `read_demo` gives today, but without the SHA-256:
 
 | Demo | first | later | against today without the SHA-256 | all in one Worker: first | later |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -95,9 +95,24 @@ facts and doing the rest, up to the answer `read_demo` gives today:
 | 229 MB | 224 ms | 159 ms | 16x, 21x | 520 ms | 460 ms |
 | 378 MB | 342 ms | 260 ms | 16x, 21x | 864 ms | 769 ms |
 
-Demos from Valve come packed with bzip2, and there Blood changes nothing. A 185 MB
-Demo out of a 127 MB `.bz2` takes 7.0 seconds today and 1.7 this way, of which 1.5
-are the site's own unpacking on 8 Workers.
+And the real website, built from a copy of `feat/public-site` with the changes further
+down, against the same without them. From choosing the file until the players are
+shown, with the SHA-256 and with the copy the browser keeps of the Demo. This is one
+run for today and two with Blood, and "later" has the smaller Demos before it:
+
+| Demo | today: first | later | with Blood: first | later | |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 MB | 732 ms | | 101 ms | | 7x |
+| 61 MB | 1950 ms | 1076 ms | 220 ms | 185 ms | 9x, 6x |
+| 129 MB | 4063 ms | 2261 ms | 405 ms | 373 ms | 10x, 6x |
+| 229 MB | 7084 ms | 4003 ms | 690 ms | 732 ms | 10x, 5x |
+| 378 MB | 11514 ms | 6451 ms | 1120 ms | 1102 ms | 10x, 6x |
+| 185 MB out of a `.bz2` of 127 MB | 7235 ms | | 2220 ms | | 3x |
+
+Parsing is no longer what takes the time there. For the 229 MB Demo it is 170 ms. 240
+go to reading the file and keeping a copy, 200 to the SHA-256 and 100 to loading the
+facts and working out the numbers. Packed Demos from Valve wait 1.5 seconds for bzip2,
+on 8 Workers, which Blood does not change.
 
 ## Was 50x reached
 
@@ -129,6 +144,8 @@ check` compares every value bit by bit, without any tolerance, not for floats ei
 - **In Chromium** with 8 Workers, six Demos up to the largest: the same bytes.
 - **What the website makes of it:** the Rust engine gives the same 14 answers for
   five Demos, 10 MB of JSON, whether it parsed the Demo or was given Blood's facts.
+  And the real website keeps the same reports and insights of five matches, 960 KB,
+  with either parser, also for Demos packed with bzip2, gzip or Zstandard.
 - **Made-up Demos:** `demo/made_up.blood` writes whole Demos from a number, with the
   habits of real ones. Rust and Blood read 400 of them the same, and the package's
   tests compare the fast ways through some with the plain one.
@@ -289,18 +306,23 @@ for piece in demo.chunks(1 << 16) {
 let checksum = format!("{:x}", hasher.finalize());
 ```
 
-To use the Blood parser, all of this was tried in a copy of the site, and nothing of
-it is on `feat/public-site`:
+To use the Blood parser, `feat/blood` can be merged into `feat/public-site` without
+conflicts. All of the following was done in a copy of that, built and tried as above.
+Nothing of it is on either branch:
 
-1. `columns.rs` and `load.rs` move from `blood-compare/src` to `crates/omarcs/src`.
+1. `columns.rs` and `load.rs` move from `blood-compare/src` to `crates/omarcs/src`. The
+   crate is a library there, so `blood-compare` can use it instead of linking files. It
+   has to: the site's branch has modules those links do not know.
 2. `read` in `browser.rs` is cut in two behind `MatchFacts::from_output`. The second
-   half, here `opened`, gets another way in:
+   half, here `opened`, gets another way in, and Demos packed with gzip or Zstandard a
+   way to be unpacked first:
 
    ```rust
+   unpacked => |file| whole(file).map(Answer::Bytes);
    read_facts => |given| {
        OPEN.set(None);
        let (checksum, file) = given.split_at_checked(64).context("no facts")?;
-       let facts = crate::load::facts(&crate::columns::Columns::read(file)?)?;
+       let facts = load::facts(&Columns::read(file)?)?;
        let checksum = std::str::from_utf8(checksum)?.to_owned();
        drop(given);
        opened(checksum, facts).map(Answer::Json)
@@ -309,18 +331,26 @@ it is on `feat/public-site`:
 
 3. `engine.js` gets a method next to `read` that writes the checksum and the pieces of
    the facts behind each other into `exports.room(size)` and calls `read_facts`.
-4. `library.js` gives the `DemoReader` the file, or what `unpack` made of it. All of
-   it can run in the site's own Worker: Workers may start Workers. The copy of a plain
-   `.dem` that the site keeps is written while its pieces pass by. That has to become a
-   step of its own, which I have not tried.
-5. The id has to come from somewhere else. `crypto.subtle.digest("SHA-256", …)` gives
-   the same one in 190 ms for 229 MB, plus 80 to read the file into one buffer. It is
-   best done after the facts are there: beside the parsing it slows that down.
-6. Demos from FACEIT are packed with gzip or Zstandard, which today only
-   `read_demo` unpacks. It needs a call that gives the bytes back.
+4. `library.js` puts what `unpack` gives into one `Uint8Array`, and reads that:
 
-Not done: a Demo of 4 GB or more is refused, and a Demo can only be read once all of
-it is there, because every part needs the string tables of the last full packet.
+   ```js
+   const { pieces } = await parser.read([whole]);
+   return engine.facts(hex(await crypto.subtle.digest("SHA-256", whole)), pieces);
+   ```
+
+   The id is the same as today. Hashing beside the parsing gains nothing: Chromium's
+   `digest` holds up the Worker that calls it.
+5. `worker.js` starts the parser once a page asks for matches, so that it is warm when a
+   file comes: `DemoReader.start(fetch("/parser.wasm"), { script: "/parts.js" })`. That
+   script is a file with one line, which imports `blood/browser/worker.js`, and
+   `build.mjs` has to bundle it and copy the module.
+
+What would help next is to show the players before the copy is kept and the SHA-256 is
+made. Then they would be there after about 250 ms instead of 690. For that the id has
+to come later than the players.
+
+Two limits stay: a Demo of 4 GB or more is refused, and a Demo can only be read once
+all of it is there, because every part needs the string tables of the last full packet.
 
 ## What stays in Rust
 

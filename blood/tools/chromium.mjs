@@ -133,6 +133,8 @@ async function open(demo) {
     clearTimeout(late);
     browser.kill();
     await gone;
+    // Its other processes end a little later, and still write there.
+    await new Promise((done) => setTimeout(done, 300));
     await rm(profile, { recursive: true, force: true, maxRetries: 5 });
   }
 }

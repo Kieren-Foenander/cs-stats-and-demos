@@ -58,6 +58,9 @@ const facts = columns(pieces);                // facts["kills.tick"], …
 reader.stop();
 ```
 
+`start` takes `{ workers, script, warm }` as well: how many Workers there are, where
+`worker.js` went if a bundler has moved it, and whether to warm up.
+
 `pieces` behind each other are a file of facts. `load.rs` in `blood-compare` makes
 the Match Facts of the Rust code out of them. For a Demo that is in memory, give
 `read` a list of its bytes, not a `Blob` made of them.
