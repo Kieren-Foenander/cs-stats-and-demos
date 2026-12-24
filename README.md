@@ -179,7 +179,7 @@ sign in to Steam or start a download.
 
 Keys in a replay: Space plays and pauses, Left/Right skips five seconds, Up/Down goes
 to the previous or next kill, `,` and `.` step one tick, `[` and `]` change round, `1`
-to `0` pick a player, `V` looks from behind, `F` flies freely (WASD, `Q`, `E`, Shift),
+to `0` pick a player, `V` looks from behind, `F` flies freely (WASD, `Q`, `E`, Shift for faster, Alt for slower, the wheel sets the speed; click the picture to catch the mouse),
 `M` enlarges the radar, `N` changes whose names show. Keys in a duel: Left/Right moves
 between bullets and `1` to `3` change camera. Escape goes back.
 
