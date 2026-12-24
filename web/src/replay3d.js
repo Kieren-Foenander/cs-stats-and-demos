@@ -6,10 +6,8 @@ import { Props } from "./cs2/props.js";
 import { RoundEffects } from "./effects.js";
 import { SHADE } from "./cs2/scene.js";
 import { FOV, Stage, eyeOf, place, radians } from "./stage.js";
-import { SECOND, fallOf } from "./round.js";
+import { fallOf } from "./round.js";
 
-/** How long to stay with someone who died before moving on, in ticks. */
-const LINGER = 2.5 * SECOND;
 /** Where the camera over a shoulder wants to be: back, and to the right. */
 const BEHIND = [105, 20];
 const FREE_FOV = 60;
@@ -108,18 +106,7 @@ export class ReplayStage extends Stage {
 
   /** The chosen player, or while they are dead whoever got them, like the game does. */
   watching() {
-    const { round, tick, chosen } = this;
-    let player = chosen;
-    for (let hop = 0; hop < 10; hop++) {
-      const death = round.deaths.get(player);
-      if (!death || tick < death.tick + LINGER) return player;
-      const killer = round.seats.get(death.attacker);
-      const next = killer !== undefined && killer !== player ? killer : null;
-      if (next === null) break;
-      player = next;
-    }
-    const alive = round.sides.findIndex((side, seat) => side && !round.dead(seat, tick) && this.ticks.row(seat, Math.floor(tick))?.health > 0);
-    return alive < 0 ? chosen : alive;
+    return this.round.watched(this.chosen, this.tick);
   }
 
   /** The dead lie where they fell until the round is over. */

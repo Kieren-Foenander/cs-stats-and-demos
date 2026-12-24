@@ -5,6 +5,7 @@ import { glyph } from "../glyphs.js";
 import { Minimap } from "../minimap.js";
 import { loadRadar } from "../radar.js";
 import { makeBar } from "../replay/bar.js";
+import { FlatStage } from "../replay/flat.js";
 import { makeHud } from "../replay/hud.js";
 import { keyCard } from "../replay/keys.js";
 import { ReplaySound } from "../replay/sound.js";
@@ -114,6 +115,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
   }
 
   function setCamera(mode) {
+    if (viewer?.flat) return;
     state.mode = mode;
     viewer?.setMode(mode);
     render();
@@ -204,7 +206,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
   }
 
   function setBig(big) {
-    state.big = big;
+    state.big = big || Boolean(viewer?.flat);
     page.classList.toggle("mapped", big);
     render();
   }
@@ -223,7 +225,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       "]": () => openRound(round.number + 1), "[": () => openRound(round.number - 1),
       f: toggleFull, c: () => setCamera(CAMERAS[(CAMERAS.indexOf(state.mode) + 1) % CAMERAS.length]), v: () => setCamera(state.mode === "behind" ? "eyes" : "behind"),
       r: () => setBig(!state.big), m: () => sound.toggle(), n: nextNames, h: () => page.classList.toggle("bare"), "?": () => keys.toggle(),
-      Escape: () => (state.big ? setBig(false) : (location.hash = `#/match/${id}`)),
+      Escape: () => (state.big && !viewer?.flat ? setBig(false) : (location.hash = `#/match/${id}`)),
     }[event.key];
     if (action) {
       event.preventDefault();
@@ -233,16 +235,21 @@ export async function replayPage(id, number, startTick, startPlayer) {
 
   async function start() {
     loadRadar(match.map).then((radar) => (minimap = new Minimap(map, radar)), () => (map.hidden = true)).then(() => !gone && follow());
-    await prepare(match.map, cover, () => gone);
+    const flat = (await prepare(match.map, cover, () => gone)) === "flat";
     if (gone) return;
     // Without a CS2 install to read, the game's defaults do.
     own = await api("settings").catch(() => ({}));
     if (gone) return;
     const [fov, x, y, z] = match.players[state.chosen].look.viewmodel ?? [];
-    viewer = new ReplayStage(stage, {
+    viewer = flat ? new FlatStage({ round: state.round, player: state.chosen }) : new ReplayStage(stage, {
       map: match.map, round: state.round, player: state.chosen, weapons: match.weapons, viewmodel: { fov, x, y, z },
       progress: (part) => cover.say(mapName(match.map), `Round ${state.round.number}`, part),
     });
+    if (flat) {
+      page.classList.add("flat");
+      page.append(h("a", { class: "flat-note", href: "#/" }, "Connect CS2 to watch this in 3D"));
+      setBig(true);
+    }
     viewer.onTakeOff = () => setCamera("free");
     viewer.tick = state.tick;
     window.omarcs = { viewer, state, seek, choose, setCamera, openRound };
@@ -260,7 +267,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       }
       viewer.tick = state.tick;
       follow(now);
-      sound.follow(viewer, state);
+      if (!flat) sound.follow(viewer, state);
     };
     const problems = await viewer.ready;
     if (gone) return;

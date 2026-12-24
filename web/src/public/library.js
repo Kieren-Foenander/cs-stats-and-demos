@@ -1,0 +1,155 @@
+// The visitor's matches: reads demos with the engine, keeps what comes of it and
+// answers for them the way the desktop app's server does.
+import { demos, kept, matches } from "./shelf.js";
+
+/** Ticks in one file of the match that comes with the website, see tools/sample.mjs. */
+const CHUNK = 4096;
+
+const read = async (address) => {
+  const reply = await fetch(address);
+  if (!reply.ok) throw new Error("this match is not here");
+  return reply;
+};
+
+/** A match that comes with the website, already read. */
+class Sample {
+  constructor(id) {
+    this.base = `/sample/${id}`;
+  }
+
+  json = (name) => read(`${this.base}/${name}.json`).then((reply) => reply.json());
+
+  async about(path, query) {
+    if (path === "ticks") return this.ticks(new URLSearchParams(query));
+    return this.json(path || "report");
+  }
+
+  /** Cut out of the files that have all of the match. */
+  async ticks(asked) {
+    const { first, last, width } = await (this.size ??= this.json("ticks"));
+    const [from, to] = ["from", "to"].map((name) => Number(asked.get(name)));
+    const all = new Uint8Array((to - from + 1) * width);
+    const wanted = [];
+    for (let chunk = Math.floor((Math.max(from, first) - first) / CHUNK); first + chunk * CHUNK <= Math.min(to, last); chunk++) wanted.push(chunk);
+    await Promise.all(wanted.map(async (chunk) => {
+      const bytes = new Uint8Array(await (await (this.chunks[chunk] ??= read(`${this.base}/ticks-${chunk}.bin`))).clone().arrayBuffer());
+      const start = first + chunk * CHUNK;
+      const skip = Math.max(0, from - start) * width;
+      all.set(bytes.subarray(skip, Math.max(skip, Math.min(bytes.length, (to + 1 - start) * width))), Math.max(0, start - from) * width);
+    }));
+    return all;
+  }
+
+  chunks = {};
+}
+
+export class Library {
+  constructor(engine) {
+    this.engine = engine;
+    /** The id and player of the demo the engine has open. */
+    this.open = null;
+    this.line = Promise.resolve();
+    this.samples = new Map();
+  }
+
+  /** One demo at a time: the engine has room for no more. */
+  inTurn(act) {
+    const turn = this.line.then(act);
+    this.line = turn.catch(() => {});
+    return turn;
+  }
+
+  /** Reads a new demo. Gives its id, map and who played in it. */
+  add({ file, stream, size = file?.size, name = file?.name, playedAt }, tell) {
+    return this.inTurn(async () => {
+      const engine = await this.engine();
+      this.open = null;
+      const [key, state] = [crypto.randomUUID(), {}];
+      const about = await engine.read(demos.keep(key, stream ?? file.stream(), state), size, (part) => tell({ part }));
+      const before = await matches.get(about.id);
+      if (before?.file) await demos.delete(before.file);
+      this.open = { id: about.id, player: null };
+      this.found = { id: about.id, map: about.map, players: about.players, file: state.kept ? key : null, name, size, playedAt };
+      return this.found;
+    });
+  }
+
+  /** Makes the report of the demo just added, or of one from before, for one of its players. */
+  see({ id, player }) {
+    return this.inTurn(async () => {
+      const match = this.found?.id === id ? this.found : await matches.get(id);
+      if (!match) throw new Error("this match is not in this browser");
+      await this.bring(match);
+      const seen = (await this.engine()).call("see_as", { steamId: player, playedAt: match.playedAt, name: match.name });
+      this.open = { id, player };
+      await matches.set({ ...match, player, ...seen });
+      await kept.set("player", player);
+      this.together = null;
+      this.found = null;
+      return { id };
+    });
+  }
+
+  /** Has a match open in the engine. */
+  async bring(match) {
+    if (this.open?.id === match.id) return;
+    if (!match.file) throw new Error("There was no room to keep this demo in the browser. Add it again to watch it.");
+    const engine = await this.engine();
+    this.open = null;
+    const file = await demos.get(match.file).catch(() => { throw new Error("The browser has cleaned up this demo. Add it again to watch it."); });
+    await engine.read(file.stream(), file.size);
+    this.open = { id: match.id, player: null };
+  }
+
+  async remove({ id }) {
+    const match = await matches.get(id);
+    if (match?.file) await demos.delete(match.file);
+    await matches.delete(id);
+    this.together = null;
+  }
+
+  /** What all matches say about the player together. */
+  async insights() {
+    this.together ??= (async () => {
+      const all = (await matches.all()).filter(({ insights }) => insights).sort((a, b) => a.playedAt.localeCompare(b.playedAt));
+      const { all: view, ones } = (await this.engine()).call("coach", Object.fromEntries(all.map(({ id, insights }) => [id, insights])));
+      return { ones, all: { ...view, progress: { total: all.length, ready: all.length, missing: {}, working: false }, order: all.map(({ id }) => id) } };
+    })();
+    this.together.catch(() => (this.together = null));
+    return this.together;
+  }
+
+  async sample(id) {
+    this.known ??= read("/sample/index.json").then((reply) => reply.json(), () => []);
+    if (!(await this.known).includes(id)) return null;
+    if (!this.samples.has(id)) this.samples.set(id, new Sample(id));
+    return this.samples.get(id);
+  }
+
+  async answer(address) {
+    const [path, query = ""] = address.split("?");
+    const [, , what, id, ...rest] = path.split("/");
+    if (what === "matches" && !id) {
+      const all = await matches.all();
+      return { matches: all.map(({ headline }) => headline).sort((a, b) => b.playedAt.localeCompare(a.playedAt)) };
+    }
+    if (what === "insights" && !id) return (await this.insights()).all;
+    if (what === "insights" && id === "progress") return (await this.insights()).all.progress;
+    const sample = id && (await this.sample(id));
+    if (what === "insights") return sample ? sample.json("insights") : ((await this.insights()).ones[id] ?? { missing: "gone" });
+    if (what !== "matches") throw new Error(`there is no ${path} here`);
+    if (sample) return sample.about(rest.join("/"), query);
+    const match = await matches.get(id);
+    if (!match) throw new Error("This match is not in this browser.");
+    if (!rest.length) return match.report;
+    return this.inTurn(async () => {
+      await this.bring(match);
+      const engine = await this.engine();
+      if (this.open.player !== match.player) {
+        engine.call("see_as", { steamId: match.player, playedAt: match.playedAt, name: match.name });
+        this.open.player = match.player;
+      }
+      return engine.call("ask", `${rest.join("/")}${query && `?${query}`}`);
+    });
+  }
+}

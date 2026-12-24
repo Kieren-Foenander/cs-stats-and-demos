@@ -1,21 +1,34 @@
+// Builds the website: `bun tools/build.mjs` for the desktop app, and
+// `bun tools/build.mjs public` for the one anybody can open. The public one also
+// needs the engine (cargo build --release --lib --target wasm32-wasip1, or
+// OMARCS_WASM) and what tools/hosted.mjs made.
 import { cp, mkdir, rm } from "node:fs/promises";
 
+const forAll = process.argv[2] === "public";
 const root = new URL("..", import.meta.url).pathname;
-await rm(`${root}dist`, { recursive: true, force: true });
-await mkdir(`${root}dist`);
-const result = await Bun.build({
-  entrypoints: [`${root}src/main.js`],
-  outdir: `${root}dist`,
-  minify: true,
-});
-if (!result.success) {
+const dist = `${root}${forAll ? "dist-public" : "dist"}`;
+await rm(dist, { recursive: true, force: true });
+await mkdir(dist);
+
+async function bundle(...entrypoints) {
+  const result = await Bun.build({ entrypoints: entrypoints.map((name) => `${root}src/${name}`), outdir: dist, naming: "[name].[ext]", minify: true });
+  if (result.success) return;
   for (const log of result.logs) console.error(log);
   process.exit(1);
 }
-await cp(`${root}src/index.html`, `${root}dist/index.html`);
+
 // Later files build on earlier ones, so the order matters.
-const STYLES = ["base", "shell", "films", "home", "match", "coach", "steam", "viewer", "replay", "duel", "sound"];
+const STYLES = ["base", "shell", "films", "home", "match", "coach", "steam", "viewer", "replay", "duel", "sound", ...(forAll ? ["public"] : [])];
 const sheets = await Promise.all(STYLES.map((name) => Bun.file(`${root}src/styles/${name}.css`).text()));
-await Bun.write(`${root}dist/style.css`, sheets.join("\n"));
-await cp(`${root}src/fonts`, `${root}dist/fonts`, { recursive: true });
-console.log("Built web/dist");
+await Bun.write(`${dist}/style.css`, sheets.join("\n"));
+await cp(`${root}src/fonts`, `${dist}/fonts`, { recursive: true });
+if (forAll) {
+  await bundle("public/main.js", "public/worker.js", "public/sw.js");
+  await cp(`${root}src/public/index.html`, `${dist}/index.html`);
+  await cp(process.env.OMARCS_WASM ?? `${root}../target/wasm32-wasip1/release/omarcs.wasm`, `${dist}/omarcs.wasm`);
+  await cp(`${root}hosted`, dist, { recursive: true });
+} else {
+  await bundle("main.js");
+  await cp(`${root}src/index.html`, `${dist}/index.html`);
+}
+console.log(`Built ${dist}`);

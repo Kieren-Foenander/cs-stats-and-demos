@@ -42,7 +42,6 @@ impl Archive {
         })
     }
 
-    #[cfg(test)]
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.files.keys().map(String::as_str)
     }

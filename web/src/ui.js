@@ -14,6 +14,9 @@ export async function api(path) {
   return cache.get(path);
 }
 
+/** Asks again the next time, because something has changed. */
+export const forget = () => cache.clear();
+
 /** Builds elements; text is always set as text, so Demo names stay inert. */
 export function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -116,7 +119,7 @@ export function curtain(map) {
   return cover;
 }
 
-/** Waits until the server has exported a map, saying what is going on. */
+/** Waits until a map can be shown, saying what is going on. Gives "flat" where there is no CS2 to take it from. */
 export async function prepare(map, cover, gone) {
   const started = Date.now();
   while (!gone()) {
@@ -125,7 +128,7 @@ export async function prepare(map, cover, gone) {
     if (response.status === 404) return;
     const scene = await response.json();
     if (!response.ok) throw new Error(scene.error);
-    if (scene.status === "ready") return;
+    if (scene.status === "ready" || scene.status === "flat") return scene.status;
     if (scene.status === "failed") throw new Error(scene.message);
     cover.say(`Getting ${mapName(map)} ready`, `Copying the map and player models out of your CS2 install. This happens once per map and usually takes under a minute. ${Math.round((Date.now() - started) / 1000)} s so far.`);
     await new Promise((resolve) => setTimeout(resolve, 1000));

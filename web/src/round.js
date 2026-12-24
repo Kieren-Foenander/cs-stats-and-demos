@@ -8,6 +8,8 @@ import { Ticks } from "./stage.js";
 export const SECOND = 64;
 /** How long a smoke lasts from popping to being gone. */
 const SMOKE = 22.1 * SECOND;
+/** How long to stay with someone who died before moving on, in ticks. */
+const LINGER = 2.5 * SECOND;
 const ROUND_SECONDS = 115;
 const BOMB_SECONDS = 40;
 /** The server refuses to send more player states than this at once. */
@@ -207,6 +209,20 @@ export class Round {
   dead(seat, tick) {
     const death = this.deaths.get(seat);
     return Boolean(death) && tick >= death.tick;
+  }
+
+  /** Who to watch when `chosen` is wanted: them, or once they are dead whoever got them. */
+  watched(chosen, tick) {
+    let seat = chosen;
+    for (let hop = 0; hop < 10; hop++) {
+      const death = this.deaths.get(seat);
+      if (!death || tick < death.tick + LINGER) return seat;
+      const killer = this.seats.get(death.attacker);
+      if (killer === undefined || killer === seat) break;
+      seat = killer;
+    }
+    const alive = this.sides.findIndex((side, seat) => side && !this.dead(seat, tick) && this.ticks.row(seat, Math.floor(tick))?.health > 0);
+    return alive < 0 ? chosen : alive;
   }
 
   /** Ticks since someone last fired, for the kick of the gun. */

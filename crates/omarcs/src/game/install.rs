@@ -101,6 +101,13 @@ impl Install {
         bail!("CS2 has no texture {name}")
     }
 
+    /// The names of the game's own files that start with `folder`.
+    pub fn names(&self, folder: &str) -> Result<Vec<String>> {
+        let own = self.own()?;
+        let names = own.names().filter(|name| name.starts_with(folder));
+        Ok(names.map(str::to_owned).collect())
+    }
+
     /// Where a map's radar pictures belong in the world, highest floor first.
     pub fn radar(&self, map: &str) -> Result<Value> {
         ensure!(map_name(map), "{map} is not a map name");

@@ -11,8 +11,9 @@ export async function loadRadar(map) {
   return new Radar(about, floors);
 }
 
-/** These are stored as plain pixels, with red and blue swapped. */
+/** The game stores these as plain pixels, with red and blue swapped. */
 async function picture(map, name) {
+  if (name.startsWith("/")) return ready(name);
   const reply = await fetch(`/api/texture/${map}/${SIZE}/${name}`);
   if (!reply.ok) throw new Error((await reply.json()).error);
   const buffer = await reply.arrayBuffer();
@@ -22,6 +23,15 @@ async function picture(map, name) {
   for (let at = 0; at < pixels.length; at += 4) [pixels[at], pixels[at + 2]] = [pixels[at + 2], pixels[at]];
   const canvas = Object.assign(document.createElement("canvas"), { width, height });
   canvas.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+  return canvas;
+}
+
+/** One that was made into an ordinary picture before. */
+async function ready(address) {
+  const image = Object.assign(new Image(), { src: address });
+  await image.decode();
+  const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
+  canvas.getContext("2d").drawImage(image, 0, 0);
   return canvas;
 }
 

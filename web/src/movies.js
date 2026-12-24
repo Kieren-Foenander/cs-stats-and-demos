@@ -38,8 +38,14 @@ export function movies(again = false) {
   return asked.list;
 }
 
+let able = true;
+/** Movies are made by the desktop app, so the public website goes without. */
+export const withoutMovies = () => (able = false);
+export const canMakeMovies = () => able;
+
 /** A button that makes a movie of a highlight, or plays the one there is. */
 export function movieFor(match, moment) {
+  if (!able) return null;
   const button = movieButton({ onclick: make });
   const show = (movie) => {
     const { title = "", ...state } = stateOf(movie);

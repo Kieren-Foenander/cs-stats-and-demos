@@ -1,7 +1,7 @@
 // Home: the last match, the best moments lately, and every match by day.
 import { plot, running } from "../charts.js";
 import { momentCard, momentName, reel } from "../films.js";
-import { movieFor } from "../movies.js";
+import { canMakeMovies, movieFor } from "../movies.js";
 import { api, art, badge, day, gauge, h, mapName, plural, premier, premierOf, resultClass, signed, tone, viewOf, when, word } from "../ui.js";
 
 /** Matches that make up "lately". */
@@ -80,7 +80,7 @@ function moments(matches) {
   const best = all.sort((a, b) => b.worth - a.worth).slice(0, 10);
   if (!best.length) return null;
   return h("section", { class: "wrap band" },
-    h("div", { class: "section-head" }, h("h2", {}, "Best moments lately"), h("a", { class: "more", href: "#/movies" }, "All of them")),
+    h("div", { class: "section-head" }, h("h2", {}, "Best moments lately"), canMakeMovies() && h("a", { class: "more", href: "#/movies" }, "All of them")),
     reel(best.map(({ match, moment }) => momentCard(match, moment, { movie: movieFor(match, moment) })), "Best moments"));
 }
 
