@@ -30,6 +30,9 @@ export class Titles {
     this.draw = this.canvas.getContext("2d");
     /** A thousandth of the picture's height. */
     this.unit = height / 1000;
+    const { bars } = reel.look;
+    /** How much of the picture is behind a black bar at the top, and at the bottom. */
+    this.bar = bars > width / height ? (height - width / bars) / 2 : 0;
     this.icons = new Map();
   }
 
@@ -72,6 +75,18 @@ export class Titles {
     return draw.measureText(words).width;
   }
 
+  /** How wide big words come out. */
+  wide(words, size) {
+    const { draw, unit } = this;
+    draw.save();
+    draw.font = `900 ${size * unit}px ${FACE}`;
+    draw.fontStretch = "expanded";
+    draw.letterSpacing = `${-2 * unit}px`;
+    const { width } = draw.measureText(words);
+    draw.restore();
+    return width;
+  }
+
   caption({ caption: { text, small, style }, seconds }, second, hero) {
     const { draw, unit } = this;
     const [width, height] = this.reel.size;
@@ -80,14 +95,14 @@ export class Titles {
     draw.globalAlpha = here;
     if (style === "corner") {
       const x = 48 * unit;
-      const y = height - 62 * unit;
+      const y = height - this.bar - 62 * unit;
       draw.fillStyle = MINE;
       draw.fillRect(x, y - 30 * unit, 5 * unit, 38 * unit * here);
       this.text(text, x + 18 * unit, y, 34, { weight: 800 });
     } else if (style === "title") {
       // Letters settle into place while the camera comes down.
       const spread = 6 + 26 * (1 - out(second / 1.4));
-      const y = height * 0.23;
+      const y = this.bar + (height - 2 * this.bar) * 0.23;
       this.text(text.toUpperCase(), width / 2 + (spread / 2) * unit, y, 132, { weight: 900, align: "center", space: spread, wide: 125 });
       if (small) {
         draw.globalAlpha = here * out((second - 0.35) / 0.5);
@@ -97,9 +112,13 @@ export class Titles {
       // Lands big and stays, growing only a little.
       const scale = 1 + 1.6 * (1 - out(second / 0.16)) + 0.05 * (second / seconds);
       // Beside the hero, on the side with more room.
-      draw.translate(width * (Math.abs(hero - 0.5) < 0.06 ? 0.5 : hero > 0.5 ? 0.36 : 0.64), height * 0.56);
+      const words = text.toUpperCase();
+      const size = Math.min(190, (190 * width * 0.6) / this.wide(words, 190));
+      const half = this.wide(words, size) / 2 + 60 * unit;
+      const middle = width * (Math.abs(hero - 0.5) < 0.06 ? 0.5 : hero > 0.5 ? 0.36 : 0.64);
+      draw.translate(Math.max(half, Math.min(width - half, middle)), height * 0.56);
       draw.scale(scale, scale);
-      this.text(text.toUpperCase(), 0, 0, 190, { weight: 900, align: "center", wide: 125, space: -2 });
+      this.text(words, 0, 0, size, { weight: 900, align: "center", wide: 125, space: -2 });
       if (small) this.text(small, 0, 62 * unit, 34, { weight: 600, align: "center" });
     }
     draw.restore();
@@ -113,7 +132,7 @@ export class Titles {
     const seen = round.about.kills.filter((kill) => kill.attacker === mine && kill.victimSide !== kill.attackerSide && kill.tick <= tick).slice(-5);
     const name = (steamId) => match.players.find((player) => player.steamId === steamId)?.name ?? "";
     const [high, gap, size] = [38, 7, 21];
-    let y = 40 * unit;
+    let y = this.bar + 40 * unit;
     for (const kill of seen) {
       const age = (tick - kill.tick) / 64;
       const icons = [NAMES[kill.weapon] ?? kill.weapon, kill.headshot && "headshot", kill.throughWall && "penetrate", kill.throughSmoke && "smoke_kill", kill.attackerBlind && "blind_kill", kill.noScope && "noscope"].filter(Boolean).map((icon) => this.icons.get(icon)).filter(Boolean);
@@ -159,7 +178,7 @@ export class Titles {
     const kills = round.about.kills.filter((kill) => kill.attacker === hero.steamId && kill.victimSide !== kill.attackerSide);
     const side = round.sides[reel.hero] === 2 ? "T" : "CT";
     const height = reel.size[1];
-    const [x, y] = [48 * unit, height - 60 * unit];
+    const [x, y] = [48 * unit, height - this.bar - 60 * unit];
     draw.save();
     draw.fillStyle = SIDES[side];
     draw.fillRect(x, y - 27 * unit, 5 * unit, 34 * unit);
