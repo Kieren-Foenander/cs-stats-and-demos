@@ -1,0 +1,161 @@
+namespace omarcs.facts
+
+// The shape of a smoke. The Demo carries a grid of 32 cells a side around the
+// point where the grenade went off, with the walls the game found in it. The
+// cloud itself is not sent: it spreads from the centre through the free cells.
+
+priv const SIDE: u32 = 32
+priv const CELLS: u64 = 32768
+/// Cells a smoke has filled once grown, about half a ball of 144 units on flat ground.
+priv const VOLUME: u64 = 800
+/// No smoke gets further than this from its centre, in hundredths of a cell of 20 units.
+priv const REACH: u32 = 1100
+
+/// Bytes of a cloud: which cells it fills, one bit each, x first, then y, then z.
+/// After those, in the same order, the walls it touches.
+pub const CLOUD: u64 = 8192
+
+priv const FREE: u8 = 1
+priv const SOLID: u8 = 2
+
+/// Every third bit of a number, starting at `axis`: undoes the game's ordering.
+@overflow(wrap)
+priv fn unwoven(value: u32, axis: u32) -> u32 {
+    let v: u32 = value >> axis
+    (v & 1) | ((v >> 2) & 2) | ((v >> 4) & 4)
+}
+
+/// Reads the grid from the frames the game sends as the smoke grows. False if
+/// they are cut off. Cells that were never sent stay zero.
+@overflow(wrap)
+priv fn read_grid(frames: [u8], mut grid: Vec<u8>) -> bool {
+    let at: u64 = 0
+    while frames.len() - at >= 4 {
+        let size: u64 = frames[at + 2].to_u64() | (frames[at + 3].to_u64() << 8)
+        at += 4
+        if frames.len() - at < size { return false }
+        if size < 2 { return false }
+        let end: u64 = at + size
+        let flags: u8 = frames[at + 1]
+        let p: u64 = at + 2
+        at = end
+        if flags & 1 != 0 {
+            // The puffs it starts with, eight bytes each.
+            if p >= end { return false }
+            p += 1 + frames[p].to_u64() * 8
+            if p > end { return false }
+        }
+        if flags & 2 == 0 { continue }
+        if end - p < 2 { return false }
+        let count: u64 = frames[p].to_u64() | (frames[p + 1].to_u64() << 8)
+        p += 2
+        if end - p < count * 10 { return false }
+        for _ in 0..count {
+            let number: u32 = frames[p].to_u32() | (frames[p + 1].to_u32() << 8)
+            let x: u32 = unwoven(number, 0) * 4
+            let y: u32 = unwoven(number, 1) * 4
+            let z: u32 = unwoven(number, 2) * 4
+            for bit in 0..64u32 {
+                let solid: bool = (frames[p + 2 + (bit / 8).to_u64()] >> (bit % 8).to_u8()) & 1 == 1
+                let cx: u32 = x + unwoven(bit, 0)
+                let cy: u32 = y + unwoven(bit, 1)
+                let cz: u32 = z + unwoven(bit, 2)
+                if cx < SIDE && cy < SIDE && cz < SIDE {
+                    grid[(cx + cy * SIDE + cz * SIDE * SIDE).to_u64()] = if solid { SOLID } else { FREE }
+                }
+            }
+            p += 10
+        }
+    }
+    true
+}
+
+/// Tie-break between cells that are equally far: the Rust version takes the one
+/// with the highest x, then y, then z first.
+@overflow(wrap)
+priv fn order_of(cell: u32) -> u32 { ((cell & 31) << 10) | (cell & 0x3e0) | (cell >> 10) }
+
+/// Fills `out` with the cloud. False if the grid is broken or has no free centre.
+@overflow(wrap)
+pub fn cloud(frames: [u8], mut out: Vec<u8>) -> bool {
+    out.clear()
+    let grid: Vec<u8> = Vec.filled(CELLS, 0u8)
+    if !read_grid(frames, mut grid) { return false }
+    // The centre is a corner between cells, on the floor more often than not.
+    let start: u32 = 0xffff_ffff
+    for z in [16u32, 17, 15, 18] {
+        for corner in [16u32 + 16 * 32, 15 + 16 * 32, 16 + 15 * 32, 15 + 15 * 32] {
+            if start == 0xffff_ffff && grid[(corner + z * 1024).to_u64()] == FREE { start = corner + z * 1024 }
+        }
+    }
+    if start == 0xffff_ffff { return false }
+    for _ in 0..CLOUD { out.push(0) }
+    let settled: Vec<bool> = Vec.filled(CELLS, false)
+    // Cells that wait at each distance, as lists: whole hundredths, so there
+    // are few of them.
+    let heads: Vec<u32> = Vec.filled(REACH.to_u64() + 1, 0u32)
+    let cells: Vec<u32> = [start]
+    let next: Vec<u32> = [0]
+    heads[0] = 1
+    let volume: u64 = 0
+    let same: Vec<u32> = []
+    for distance in 0..REACH + 1 {
+        let i: u32 = heads[distance.to_u64()]
+        if i == 0 { continue }
+        same.clear()
+        while i != 0 {
+            let cell: u32 = cells[(i - 1).to_u64()]
+            if !settled[cell.to_u64()] {
+                settled[cell.to_u64()] = true
+                same.push(cell)
+            }
+            i = next[(i - 1).to_u64()]
+        }
+        if volume + same.len() > VOLUME { same.sort_by { (a: u32, b: u32) -> std.Ordering => order_of(b).cmp(order_of(a)) } }
+        for cell in same {
+            out[(cell / 8).to_u64()] |= 1u8 << (cell % 8).to_u8()
+            volume += 1
+            if volume == VOLUME { break }
+            let x: i32 = (cell & 31).to_i32()
+            let y: i32 = ((cell >> 5) & 31).to_i32()
+            let z: i32 = (cell >> 10).to_i32()
+            for dz in -1..2i32 {
+                if z + dz < 0 || z + dz > 31 || grid[(cell.to_i32() + dz * 1024).to_u64()] != FREE { continue }
+                for dy in -1..2i32 {
+                    if y + dy < 0 || y + dy > 31 || grid[(cell.to_i32() + dy * 32).to_u64()] != FREE { continue }
+                    for dx in -1..2i32 {
+                        // A diagonal step may not squeeze between two walls.
+                        if x + dx < 0 || x + dx > 31 || grid[(cell.to_i32() + dx).to_u64()] != FREE { continue }
+                        let to: u64 = (cell.to_i32() + dx + dy * 32 + dz * 1024).to_u64()
+                        if settled[to] || grid[to] != FREE { continue }
+                        let parts: i32 = dx * dx + dy * dy + dz * dz
+                        let far: u32 = distance + (if parts == 1 { 100 } else if parts == 2 { 141 } else { 173 })
+                        if far > REACH { continue }
+                        cells.push(to.to_u32())
+                        next.push(heads[far.to_u64()])
+                        heads[far.to_u64()] = cells.len().to_u32()
+                    }
+                }
+            }
+        }
+        if volume >= VOLUME { break }
+    }
+    for cell in 0..CELLS.to_u32() {
+        if (out[(cell / 8).to_u64()] >> (cell % 8).to_u8()) & 1 == 0 { continue }
+        let x: i32 = (cell & 31).to_i32()
+        let y: i32 = ((cell >> 5) & 31).to_i32()
+        let z: i32 = (cell >> 10).to_i32()
+        for dz in -1..2i32 {
+            if z + dz < 0 || z + dz > 31 { continue }
+            for dy in -1..2i32 {
+                if y + dy < 0 || y + dy > 31 { continue }
+                for dx in -1..2i32 {
+                    if x + dx < 0 || x + dx > 31 { continue }
+                    let to: u64 = (cell.to_i32() + dx + dy * 32 + dz * 1024).to_u64()
+                    if grid[to] == SOLID { out[4096 + to / 8] |= 1u8 << (to % 8).to_u8() }
+                }
+            }
+        }
+    }
+    true
+}

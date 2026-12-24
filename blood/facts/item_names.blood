@@ -1,0 +1,44 @@
+namespace omarcs.facts
+
+priv struct ItemName { definition: u32, name: str }
+
+/// What the parsers call an item, by the number the game gives it.
+priv const ITEMS: [ItemName; 74] = [
+    ItemName { definition: 1, name: "Desert Eagle" }, ItemName { definition: 2, name: "Dual Berettas" },
+    ItemName { definition: 3, name: "Five-SeveN" }, ItemName { definition: 4, name: "Glock-18" }, ItemName { definition: 7, name: "AK-47" },
+    ItemName { definition: 8, name: "AUG" }, ItemName { definition: 9, name: "AWP" }, ItemName { definition: 10, name: "FAMAS" },
+    ItemName { definition: 11, name: "G3SG1" }, ItemName { definition: 13, name: "Galil AR" }, ItemName { definition: 14, name: "M249" },
+    ItemName { definition: 16, name: "M4A4" }, ItemName { definition: 17, name: "MAC-10" }, ItemName { definition: 19, name: "P90" },
+    ItemName { definition: 23, name: "MP5-SD" }, ItemName { definition: 24, name: "UMP-45" }, ItemName { definition: 25, name: "XM1014" },
+    ItemName { definition: 26, name: "PP-Bizon" }, ItemName { definition: 27, name: "MAG-7" }, ItemName { definition: 28, name: "Negev" },
+    ItemName { definition: 29, name: "Sawed-Off" }, ItemName { definition: 30, name: "Tec-9" }, ItemName { definition: 31, name: "Zeus x27" },
+    ItemName { definition: 32, name: "P2000" }, ItemName { definition: 33, name: "MP7" }, ItemName { definition: 34, name: "MP9" },
+    ItemName { definition: 35, name: "Nova" }, ItemName { definition: 36, name: "P250" }, ItemName { definition: 38, name: "SCAR-20" },
+    ItemName { definition: 39, name: "SG 553" }, ItemName { definition: 40, name: "SSG 08" }, ItemName { definition: 41, name: "Knife" },
+    ItemName { definition: 42, name: "knife" }, ItemName { definition: 43, name: "Flashbang" },
+    ItemName { definition: 44, name: "High Explosive Grenade" }, ItemName { definition: 45, name: "Smoke Grenade" },
+    ItemName { definition: 46, name: "Molotov" }, ItemName { definition: 47, name: "Decoy Grenade" },
+    ItemName { definition: 48, name: "Incendiary Grenade" }, ItemName { definition: 49, name: "C4 Explosive" },
+    ItemName { definition: 50, name: "Kevlar Vest" }, ItemName { definition: 51, name: "Kevlar & Helmet" },
+    ItemName { definition: 52, name: "Heavy Assault Suit" }, ItemName { definition: 54, name: "item_nvg" },
+    ItemName { definition: 55, name: "Defuse Kit" }, ItemName { definition: 56, name: "Rescue Kit" }, ItemName { definition: 57, name: "Medi-Shot" },
+    ItemName { definition: 59, name: "knife_t" }, ItemName { definition: 60, name: "M4A1-S" }, ItemName { definition: 61, name: "USP-S" },
+    ItemName { definition: 62, name: "Trade Up Contract" }, ItemName { definition: 63, name: "CZ75-Auto" },
+    ItemName { definition: 64, name: "R8 Revolver" }, ItemName { definition: 65, name: "Charm Detachments" },
+    ItemName { definition: 500, name: "Bayonet" }, ItemName { definition: 503, name: "Classic Knife" },
+    ItemName { definition: 505, name: "Flip Knife" }, ItemName { definition: 506, name: "Gut Knife" }, ItemName { definition: 507, name: "Karambit" },
+    ItemName { definition: 508, name: "M9 Bayonet" }, ItemName { definition: 509, name: "Huntsman Knife" },
+    ItemName { definition: 512, name: "Falchion Knife" }, ItemName { definition: 514, name: "Bowie Knife" },
+    ItemName { definition: 515, name: "Butterfly Knife" }, ItemName { definition: 516, name: "Shadow Daggers" },
+    ItemName { definition: 517, name: "Paracord Knife" }, ItemName { definition: 518, name: "Survival Knife" },
+    ItemName { definition: 519, name: "Ursus Knife" }, ItemName { definition: 520, name: "Navaja Knife" },
+    ItemName { definition: 521, name: "Nomad Knife" }, ItemName { definition: 522, name: "Stiletto Knife" },
+    ItemName { definition: 523, name: "Talon Knife" }, ItemName { definition: 525, name: "Skeleton Knife" },
+    ItemName { definition: 526, name: "Kukri Knife" },
+]
+
+/// Empty for an item without a name.
+pub fn item_name(definition: u32) -> str {
+    for i in 0..ITEMS.len() { if ITEMS[i].definition == definition { return ITEMS[i].name } }
+    ""
+}
