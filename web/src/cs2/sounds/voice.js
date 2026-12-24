@@ -62,4 +62,9 @@ export class Voice {
     this.gate.gain.linearRampToValueAtTime(0, at + fade);
     this.source.stop(at + fade);
   }
+
+  /** Lets go of the output, which would otherwise keep it. */
+  leave() {
+    for (const node of [this.wide, this.panner]) node?.disconnect();
+  }
 }

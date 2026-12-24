@@ -3,6 +3,7 @@
 // the bomb each game works out for itself, so that is done here too.
 import { ITEMS } from "../../items.js";
 import { SECOND, valueAt } from "../../round.js";
+import { OPEN, crowdOf, curveAt, heardFrom } from "./curves.js";
 import { ONLOOKER, SHOTS, WORKED_OUT, ZOOM_OUT, nameOf } from "./names.js";
 
 const HEAD = 64;
@@ -208,4 +209,16 @@ export function whereIs(sound, { ticks }, { stays, offset = [0, 0, 0] }, tick, e
     if (state?.health > 0) at = state.origin;
   }
   return at ? at.map((value, axis) => value + offset[axis]) : [ear[0], ear[1], ear[2] - (HEAD - offset[2])];
+}
+
+/**
+ * How a sound that is playing gets to an ear: `sound` is from `listSounds`,
+ * `event` and `volume` are one of its parts, `age` how many seconds of it have
+ * passed, `blocked` what walls keep from it, 0 to 1, and `speed` how fast time goes.
+ */
+export function hearing({ sound, event, volume }, { round, tick, ear, speed, age, blocked = 0 }) {
+  const level = volume * crowdOf(speed) * (event.time ? curveAt(event.time, age) : 1);
+  if (sound.ui) return { gain: level, wide: 1, cutoff: OPEN, from: [0, 0, -1], distance: 0 };
+  const at = whereIs(sound, round, event, tick, ear.at), heard = heardFrom(event, at, ear, blocked);
+  return { ...heard, gain: heard.gain * level, at };
 }

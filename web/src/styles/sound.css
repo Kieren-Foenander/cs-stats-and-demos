@@ -1,0 +1,9 @@
+/* The volume of a replay: a button, and beside it a slider that needs little room. */
+.volume { display: flex; align-items: center; gap: .3rem; }
+.volume[hidden] { display: none; }
+.volume input { appearance: none; width: 5.5rem; height: 1.6rem; margin: 0; background: none; cursor: pointer; }
+.volume input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--ink) calc(var(--level, 0) * 100%), #ffffff33 0); }
+.volume input::-moz-range-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--ink) calc(var(--level, 0) * 100%), #ffffff33 0); }
+.volume input::-webkit-slider-thumb { appearance: none; width: .85rem; height: .85rem; margin-top: calc(1.5px - .425rem); border-radius: 50%; background: var(--ink); }
+.volume input::-moz-range-thumb { width: .85rem; height: .85rem; border: 0; border-radius: 50%; background: var(--ink); }
+@media (max-width: 760px) { .volume input { display: none; } }

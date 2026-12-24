@@ -14,7 +14,7 @@ if (!result.success) {
 }
 await cp(`${root}src/index.html`, `${root}dist/index.html`);
 // Later files build on earlier ones, so the order matters.
-const STYLES = ["base", "shell", "films", "home", "match", "coach", "steam", "viewer", "replay", "duel"];
+const STYLES = ["base", "shell", "films", "home", "match", "coach", "steam", "viewer", "replay", "duel", "sound"];
 const sheets = await Promise.all(STYLES.map((name) => Bun.file(`${root}src/styles/${name}.css`).text()));
 await Bun.write(`${root}dist/style.css`, sheets.join("\n"));
 await cp(`${root}src/fonts`, `${root}dist/fonts`, { recursive: true });

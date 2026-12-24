@@ -21,6 +21,8 @@ const PATHS = {
   keys: { d: "M3 6.5h18v11H3zM6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9" },
   full: { d: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" },
   unfull: { d: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" },
+  loud: { d: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" },
+  muted: { d: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5" },
   close: { d: "M6 6l12 12M18 6L6 18" },
   film: { d: "M3.5 5h17v14h-17zM8 5v14M16 5v14M3.5 9.5H8M3.5 14.5H8M16 9.5h4.5M16 14.5h4.5" },
   phone: { d: "M7 3h10v18H7zM11 18h2" },

@@ -4,6 +4,7 @@ import { icon, iconOf } from "../items.js";
 import { COLORS, Minimap } from "../minimap.js";
 import { loadRadar } from "../radar.js";
 import { ReplayStage } from "../replay3d.js";
+import { ReplaySound } from "../replay-sound.js";
 import { SECOND, loadMatch, loadRound, scoreBefore, tally } from "../round.js";
 import { api, h, mapName, prepare } from "../ui.js";
 
@@ -46,7 +47,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
   const cross = h("div", { class: "cross" });
   const scope = h("div", { class: "scope", hidden: true }, h("i"), h("i"));
   const white = h("div", { class: "white" });
-  const map = h("canvas", { class: "minimap", role: "img", "aria-label": "Radar", title: "Click for a bigger map (M)", onclick: pickOnMap });
+  const map = h("canvas", { class: "minimap", role: "img", "aria-label": "Radar", title: "Click for a bigger map (R)", onclick: pickOnMap });
   const score = h("div", { class: "scoreline" });
   const feed = h("ol", { class: "feed", "aria-label": "Kills" });
   const teams = { 3: h("ol", { class: "team ct" }), 2: h("ol", { class: "team t" }) };
@@ -54,6 +55,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
   const stage = h("div", { class: "stage replay-stage" }, scope, cross, white, map, score, feed, teams[3], teams[2], watching, cover);
 
   // The bar under it.
+  const sound = new ReplaySound();
   const strip = h("div", { class: "rounds", role: "group", "aria-label": "Rounds" });
   const play = h("button", { class: "primary", onclick: togglePlay }, "Play");
   const cams = h("div", { class: "segments", role: "group", "aria-label": "Camera" });
@@ -74,6 +76,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       h("div", { class: "row" }, play,
         h("button", { onclick: () => jump(-1) }, "Previous kill"),
         h("button", { onclick: () => jump(1) }, "Next kill"),
+        sound.node,
         h("span", { class: "gap" }),
         h("span", { class: "soft hide" }, "Speed"), speeds,
         h("span", { class: "soft hide" }, "Camera"), cams)));
@@ -312,7 +315,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       ".": () => seek(state.tick + 1), ",": () => seek(state.tick - 1),
       "]": () => openRound(round.number + 1), "[": () => openRound(round.number - 1),
       f: () => setCamera(state.mode === "free" ? "eyes" : "free"), v: () => setCamera(state.mode === "behind" ? "eyes" : "behind"),
-      m: () => setBig(!state.big), n: () => viewer && (viewer.names = { true: "all", all: false, false: true }[viewer.names]),
+      r: () => setBig(!state.big), m: () => sound.toggle(), n: () => viewer && (viewer.names = { true: "all", all: false, false: true }[viewer.names]),
       Escape: () => (state.big ? setBig(false) : (location.hash = `#/match/${id}`)),
     }[event.key];
     if (action) {
@@ -350,6 +353,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       }
       viewer.tick = state.tick;
       follow(now);
+      sound.follow(viewer, state);
     };
     const problems = await viewer.ready;
     if (gone) return;
@@ -370,6 +374,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
     return () => {
       gone = true;
       removeEventListener("keydown", onKey);
+      sound.dispose();
       viewer?.dispose();
     };
   };

@@ -1,8 +1,10 @@
 // The sound of a round: which sounds there are (`soundsOf`), the files they come
-// from (`SoundBank`) and an edit of rounds mixed ahead of time (`mixSegments`).
+// from (`SoundBank`), a round as it is watched (`LiveSound`) and an edit of
+// rounds mixed ahead of time (`mixSegments`).
 import { listSounds } from "./sounds/heard.js";
 
 export { SoundBank } from "./sounds/bank.js";
+export { LiveSound, earOf } from "./sounds/live.js";
 export { mixSegments } from "./sounds/mix.js";
 
 /**
