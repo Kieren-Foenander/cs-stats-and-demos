@@ -25,6 +25,7 @@ impl Resource {
     }
 
     /// The name and length of every block.
+    #[cfg(test)]
     pub fn names(&self) -> impl Iterator<Item = (String, usize)> {
         self.blocks
             .iter()

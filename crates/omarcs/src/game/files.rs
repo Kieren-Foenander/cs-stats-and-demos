@@ -3,8 +3,8 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
@@ -13,27 +13,15 @@ use super::material::Material;
 use super::resource::Resource;
 
 pub struct Files {
-    archives: Vec<Rc<Archive>>,
+    archives: Vec<Arc<Archive>>,
     materials: RefCell<HashMap<String, Option<Rc<Material>>>>,
 }
 
 impl Files {
-    /// The archives of the game itself; `game` is the folder that `csgo` is in.
-    pub fn open(game: &Path) -> Result<Self> {
-        let own = Archive::open(&game.join("csgo/pak01_dir.vpk"))?;
-        let core = Archive::open(&game.join("core/pak01_dir.vpk")).ok();
-        Ok(Self {
-            archives: std::iter::once(own).chain(core).map(Rc::new).collect(),
-            materials: RefCell::default(),
-        })
-    }
-
-    /// The same, but looking in a map before anywhere else.
-    pub fn with(&self, map: Archive) -> Self {
+    /// Looks through `archives` in this order.
+    pub fn new(archives: Vec<Arc<Archive>>) -> Self {
         Self {
-            archives: std::iter::once(Rc::new(map))
-                .chain(self.archives.iter().cloned())
-                .collect(),
+            archives,
             materials: RefCell::default(),
         }
     }

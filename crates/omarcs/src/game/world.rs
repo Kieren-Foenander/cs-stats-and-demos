@@ -7,14 +7,13 @@ mod light;
 mod place;
 mod sight;
 
-use std::path::Path;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use serde::{Serialize, Serializer};
 
-use super::archive::Archive;
 use super::files::Files;
+use super::install::Install;
 use build::{Group, Shapes};
 use entities::Entity;
 use light::Lighting;
@@ -55,18 +54,14 @@ pub struct World {
     pub lists: Vec<Vec<u8>>,
 }
 
-/// `game` is the folder that `csgo` is in. The second world is the scenery.
-pub fn read(game: &Path, map: &str) -> Result<(World, Option<World>)> {
-    let files = Files::open(game)?;
-    let maps = game.join("csgo/maps");
-    let own = files.with(Archive::open(&maps.join(format!("{map}.vpk")))?);
+/// The second world is the scenery around the first.
+pub fn read(install: &Install, map: &str) -> Result<(World, Option<World>)> {
+    let own = install.files(map).context("CS2 has no such map")?;
     let placed = entities::of_map(&own, map)?;
-    let beyond = entities::scenery(&placed)
-        .and_then(|name| Some((name, Archive::open(&maps.join(format!("{name}.vpk"))).ok()?)));
-    let Some((name, archive)) = beyond else {
+    let beyond = entities::scenery(&placed).and_then(|name| Some((name, install.files(name)?)));
+    let Some((name, distant)) = beyond else {
         return Ok((build(&own, map, &placed, &[], false)?, None));
     };
-    let distant = files.with(archive);
     let around = entities::of_map(&distant, name)?;
     let scenery = build(&distant, name, &around, &[], true)?;
     let mut world = build(&own, map, &placed, &around, false)?;

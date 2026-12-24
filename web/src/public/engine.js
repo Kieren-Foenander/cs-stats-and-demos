@@ -4,6 +4,7 @@ const [PROBLEM, JSON_REPLY] = [0, 1];
 const text = new TextDecoder();
 const OK = 0;
 const UNKNOWN = 52;
+const [MISSING, CUT_SHORT] = [1, 2];
 
 /** The little that Rust's standard library asks of a system: a clock, chance and somewhere to complain. */
 function system(memory) {
@@ -42,12 +43,28 @@ function system(memory) {
   };
 }
 
-/** `source` is the compiled module, or a response with it. */
-export async function start(source) {
+/** Hands over pieces of the game's files. `game` fills bytes from a file of the CS2 folder and says how many it could. */
+function folder(memory, game) {
+  return {
+    read_at(name, length, at, to, size) {
+      const path = text.decode(new Uint8Array(memory().buffer, name, length));
+      const had = game?.(path, at, new Uint8Array(memory().buffer, to, size)) ?? null;
+      if (had === null) return MISSING;
+      return had === size ? OK : CUT_SHORT;
+    },
+  };
+}
+
+/**
+ * `source` is the compiled module, or a response with it. `game(path, at, to)`
+ * fills `to` from a file of the CS2 folder and gives how many bytes it could,
+ * or null if there is no such file.
+ */
+export async function start(source, game) {
   let exports = null;
   // Anything else it could ask for, such as files, does not exist here.
   const wasi = new Proxy(system(() => exports.memory), { get: (known, name) => known[name] ?? (() => UNKNOWN), has: () => true });
-  const imports = { wasi_snapshot_preview1: wasi };
+  const imports = { wasi_snapshot_preview1: wasi, game: folder(() => exports.memory, game) };
   const { instance } = source instanceof Response || source instanceof Promise ? await WebAssembly.instantiateStreaming(source, imports) : { instance: await WebAssembly.instantiate(source, imports) };
   exports = instance.exports;
   exports._initialize?.();

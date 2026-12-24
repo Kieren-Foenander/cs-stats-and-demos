@@ -1,5 +1,5 @@
 //! What the public website calls inside the visitor's browser, from a worker of
-//! its own (web/src/public/engine.js). One Demo is open at a time.
+//! its own (web/src/public/engine.js). One Demo and one map are open at a time.
 //!
 //! The page asks for room, writes into it and hands it over. Replies start with
 //! what they are and how long they are, four bytes each.
@@ -7,14 +7,17 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::answers::{self, Answer};
+use crate::game::install::Install;
+use crate::game::world::World;
 use crate::insights::{self, MatchInsights, odds::Odds, view};
 use crate::loaded::LoadedMatch;
 use crate::match_facts::MatchFacts;
@@ -26,8 +29,14 @@ struct Open {
     loaded: LoadedMatch,
 }
 
+/// The lists of a map and of the scenery around it, until the page takes them.
+type Lists = [Vec<Vec<u8>>; 2];
+
 thread_local! {
     static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
+    static MAP: RefCell<Lists> = const { RefCell::new([Vec::new(), Vec::new()]) };
+    /// The CS2 folder the visitor picked.
+    static GAME: Install = Install::new(PathBuf::new());
 }
 
 const PROBLEM: u32 = 0;
@@ -120,6 +129,46 @@ calls! {
             .collect::<serde_json::Map<_, _>>();
         Ok(Answer::Json(json!({ "all": view::all(&matches, &odds), "ones": ones })))
     };
+    /// A picture or a radar of the game, by the address the desktop website
+    /// uses for it, without the `/api/`.
+    game => |given| {
+        let address = std::str::from_utf8(&given)?;
+        GAME.with(|game| Ok(match address.split('/').collect::<Vec<_>>()[..] {
+            ["texture", map, largest, ref name @ ..] => {
+                Answer::Bytes(game.texture(map, largest, &name.join("/"))?.bytes)
+            }
+            ["icon", folder, name] => Answer::Bytes(game.icon(folder, name)?.bytes),
+            ["art", map, height, view] => Answer::Bytes(game.art(map, height, view)?.bytes),
+            ["radar", map] => Answer::Json(game.radar(map)?),
+            _ => bail!("nothing in the game is called {address}"),
+        }))
+    };
+    /// Reads a map, and says how it and the scenery around it are drawn.
+    open_map => |given| {
+        // The one before goes first, as with Demos.
+        MAP.set(Lists::default());
+        let (map, scenery) = GAME.with(|game| game.world(std::str::from_utf8(&given)?))?;
+        let told = json!({
+            "map": told(&map)?,
+            "scenery": scenery.as_ref().map(told).transpose()?,
+        });
+        MAP.set([map.lists, scenery.map(|it| it.lists).unwrap_or_default()]);
+        Ok(Answer::Json(told))
+    };
+    /// `[scenery, index]`: one list of the open map. Each can be taken once, so
+    /// that a map is not in memory twice.
+    map_list => |given| {
+        let (scenery, index) = serde_json::from_slice::<(bool, usize)>(&given)?;
+        MAP.with_borrow_mut(|lists| {
+            let list = lists[usize::from(scenery)].get_mut(index).context("the map has no such list")?;
+            Ok(Answer::Bytes(std::mem::take(list)))
+        })
+    };
+}
+
+fn told(world: &World) -> Result<Value> {
+    let lists = world.lists.iter().map(Vec::len).collect::<Vec<_>>();
+    Ok(json!({ "description": world.description, "lists": lists }))
 }
 
 fn with(act: impl FnOnce(&mut Open) -> Result<Answer>) -> Result<Answer> {

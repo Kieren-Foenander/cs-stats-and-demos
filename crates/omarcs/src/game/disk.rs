@@ -2,6 +2,7 @@
 //! folder the visitor picked.
 
 use std::path::Path;
+use std::time::SystemTime;
 
 use anyhow::Result;
 
@@ -39,4 +40,16 @@ pub fn read_at(path: &Path, at: u64, to: &mut [u8]) -> Result<()> {
         1 => anyhow::bail!("no {name} in the game folder"),
         _ => anyhow::bail!("{name} is cut short"),
     }
+}
+
+/// When a file was last replaced. The folder a visitor picked does not change
+/// while they look at it.
+#[cfg(not(target_family = "wasm"))]
+pub fn changed(path: &Path) -> Result<Option<SystemTime>> {
+    Ok(Some(path.metadata()?.modified()?))
+}
+
+#[cfg(target_family = "wasm")]
+pub fn changed(_: &Path) -> Result<Option<SystemTime>> {
+    Ok(None)
 }

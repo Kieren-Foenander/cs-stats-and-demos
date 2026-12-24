@@ -1,19 +1,18 @@
 //! Reads the local CS2 install: its archives, pictures, models and maps.
 
-pub mod archive;
+mod archive;
 mod bytes;
 mod disk;
 mod files;
-pub mod kv3;
+pub mod install;
+mod kv3;
 mod lz4;
 mod material;
 mod meshopt;
 mod model;
-pub mod pictures;
-pub mod resource;
+mod pictures;
+mod resource;
 pub mod world;
-
-pub use archive::Archive;
 
 #[cfg(test)]
 mod tests {
@@ -23,7 +22,7 @@ mod tests {
     use rayon::prelude::*;
 
     use super::kv3::{self, Kv};
-    use super::{Archive, resource::Resource};
+    use super::{archive::Archive, resource::Resource};
 
     /// The game's own folder, for tests that only run where CS2 is.
     fn install(file: &str) -> Archive {
@@ -134,13 +133,14 @@ mod tests {
     fn writes_maps() {
         let game = PathBuf::from(std::env::var_os("OMARCS_CS2").expect("OMARCS_CS2"));
         let game = game.parent().expect("the folder above csgo");
+        let install = super::install::Install::new(game.to_owned());
         let out = PathBuf::from(std::env::var_os("OMARCS_OUT").expect("OMARCS_OUT"));
         for map in std::env::var("OMARCS_MAPS")
             .expect("OMARCS_MAPS")
             .split(',')
         {
             let started = std::time::Instant::now();
-            let (world, scenery) = super::world::read(game, map).expect("a map");
+            let (world, scenery) = install.world(map).expect("a map");
             println!(
                 "{map}: {:?}, {} vertices",
                 started.elapsed(),

@@ -13,15 +13,15 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::answers::{self, Answer};
-use crate::game::{Archive, pictures};
+use crate::game::install::{Install, Picture, map_name};
 use crate::geometry;
 use crate::insights::library::Library;
 use crate::insights::odds::Odds;
@@ -55,7 +55,7 @@ struct Site {
     exporting: Mutex<()>,
     /// Held while music is taken out of the game, so nothing is taken twice.
     tuning: Mutex<()>,
-    archives: Mutex<HashMap<PathBuf, (SystemTime, Arc<Archive>)>>,
+    install: OnceLock<Install>,
     /// Reads Demos in the background, which a movie in the making can do without.
     insights: LazyLock<Arc<Library>>,
     steam: Arc<steam::Desk>,
@@ -136,7 +136,7 @@ pub fn listen(listener: &TcpListener, web_root: PathBuf, studio: Option<Arc<Stud
         exports: Mutex::default(),
         exporting: Mutex::default(),
         tuning: Mutex::default(),
-        archives: Mutex::default(),
+        install: OnceLock::new(),
         insights: LazyLock::new(Library::open),
         steam: Arc::default(),
         studio,
@@ -295,13 +295,18 @@ impl Site {
             ["api", "settings"] => Ok(json_reply(game_look())),
             ["api", "scene", map] => self.scene(map).map(json_reply),
             ["api", "texture", map, largest, name @ ..] => {
-                self.texture(map, largest, &name.join("/"))
+                let install = self.install();
+                install.and_then(|it| picture(it.texture(map, largest, &name.join("/"))))
             }
-            ["api", "radar", map] => self.radar(map).map(json_reply),
+            ["api", "radar", map] => self.install().and_then(|it| it.radar(map)).map(json_reply),
             ["api", "music"] => self.music(None).map(json_reply),
             ["api", "music", kit] => self.music(Some(kit)).map(json_reply),
-            ["api", "icon", folder, name] => self.icon(folder, name),
-            ["api", "art", map, height, view] => self.art(map, height, view),
+            ["api", "icon", folder, name] => {
+                self.install().and_then(|it| picture(it.icon(folder, name)))
+            }
+            ["api", "art", map, height, view] => self
+                .install()
+                .and_then(|it| picture(it.art(map, height, view))),
             ["assets", rest @ ..] => return static_file(&self.asset_root, &rest.join("/")),
             [""] => return static_file(&self.web_root, "index.html"),
             rest => return static_file(&self.web_root, &rest.join("/")),
@@ -386,123 +391,15 @@ impl Site {
         Ok(json!({ "missing": progress.missing.get(id), "progress": progress }))
     }
 
-    /// A texture as the game stores it, no wider or taller than `largest`.
-    fn texture(&self, map: &str, largest: &str, name: &str) -> Result<Reply> {
-        let map = map_path(map).with_context(|| format!("{map} is not a map name"))?;
-        let largest = largest.parse().context("texture size is not a number")?;
-        let name = name
-            .strip_suffix(".vtex")
-            .context("only textures can be read")?;
-        let maps = geometry::cs2_maps_root().context("could not find a local CS2 install")?;
-        let game = maps
-            .parent()
-            .context("could not find a local CS2 install")?;
-        for path in [
-            maps.join(format!("{map}.vpk")),
-            game.join("pak01_dir.vpk"),
-            game.with_file_name("core").join("pak01_dir.vpk"),
-        ] {
-            if let Some(file) = self.archive(&path)?.read(&format!("{name}.vtex_c"))? {
-                return Ok(Reply {
-                    status: "200 OK",
-                    kind: "application/octet-stream",
-                    body: Body::Bytes(pictures::texture(&file, largest)?),
-                });
-            }
+    /// The game itself, which may be installed while this is running.
+    fn install(&self) -> Result<&Install> {
+        if let Some(install) = self.install.get() {
+            return Ok(install);
         }
-        Err(anyhow!("CS2 has no texture {name}"))
-    }
-
-    fn game_file(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        let maps = geometry::cs2_maps_root().context("could not find a local CS2 install")?;
-        self.archive(&maps.with_file_name("pak01_dir.vpk"))?
-            .read(name)
-    }
-
-    /// Where a map's radar pictures belong in the world, highest floor first.
-    fn radar(&self, map: &str) -> Result<Value> {
-        if !map_name(map) {
-            return Err(anyhow!("{map} is not a map name"));
-        }
-        let text = self
-            .game_file(&format!("resource/overviews/{map}.txt"))?
-            .with_context(|| format!("CS2 has no radar for {map}"))?;
-        pictures::overview(map, &String::from_utf8_lossy(&text))
-    }
-
-    /// One of the game's own pictures of a weapon or a kill.
-    fn icon(&self, folder: &str, name: &str) -> Result<Reply> {
-        let folder = match folder {
-            "equipment" => "icons/equipment",
-            "ui" => "icons/ui",
-            "kill" => "hud/deathnotice",
-            "map" => "map_icons",
-            "rank" => "icons/skillgroups",
-            _ => bail!("no icons in {folder}"),
-        };
-        let file = name
-            .strip_suffix(".svg")
-            .map(|name| self.game_file(&format!("panorama/images/{folder}/{name}.vsvg_c")))
-            .transpose()?
-            .flatten()
-            .with_context(|| format!("CS2 has no icon {name}"))?;
-        Ok(Reply {
-            status: "200 OK",
-            kind: "image/svg+xml",
-            body: Body::Bytes(pictures::drawing(&file)?.to_vec()),
-        })
-    }
-
-    /// A map's loading screen, 360, 720 or 1080 pixels high. View 0 is the
-    /// one from the main menu; the others only come in the larger sizes. A few
-    /// are missing or packed in a way browsers cannot read: those are shown
-    /// smaller, or else as the first one.
-    fn art(&self, map: &str, height: &str, view: &str) -> Result<Reply> {
-        if !map_name(map) {
-            bail!("{map} is not a map name");
-        }
-        if !["360p", "720p", "1080p"].contains(&height) {
-            bail!("no pictures of size {height}");
-        }
-        let view = view.parse::<u8>().context("view is not a number")?;
-        let named = |height: &str, name: &str| {
-            format!("panorama/images/map_icons/screenshots/{height}/{name}_png.vtex_c")
-        };
-        let other = format!("{map}_{view}");
-        let mut choices = vec![named(height, map)];
-        if view > 0 {
-            choices.splice(0..0, [named(height, &other), named("720p", &other)]);
-        }
-        for choice in choices {
-            let Some(file) = self.game_file(&choice)? else {
-                continue;
-            };
-            if let Ok(photo) = pictures::photo(&file) {
-                return Ok(Reply {
-                    status: "200 OK",
-                    kind: "image/png",
-                    body: Body::Bytes(photo.to_vec()),
-                });
-            }
-        }
-        bail!("CS2 has no picture of {map}")
-    }
-
-    /// Opened again when a game update replaces it.
-    fn archive(&self, path: &Path) -> Result<Arc<Archive>> {
-        let changed = path.metadata()?.modified()?;
-        let mut archives = self
-            .archives
-            .lock()
-            .unwrap_or_else(|lock| lock.into_inner());
-        if let Some((seen, archive)) = archives.get(path)
-            && *seen == changed
-        {
-            return Ok(Arc::clone(archive));
-        }
-        let archive = Arc::new(Archive::open(path)?);
-        archives.insert(path.to_owned(), (changed, Arc::clone(&archive)));
-        Ok(archive)
+        let maps = geometry::cs2_maps_root();
+        let game = maps.as_deref().and_then(|maps| maps.ancestors().nth(2));
+        let game = game.context("could not find a local CS2 install")?;
+        Ok(self.install.get_or_init(|| Install::new(game.to_owned())))
     }
 
     /// Whether a map can be shown, starting its export if it cannot yet.
@@ -656,32 +553,17 @@ fn game_look() -> Value {
         .into()
 }
 
-fn map_name(map: &str) -> bool {
-    map.split_once('_').is_some_and(|(kind, rest)| {
-        ["de", "cs", "ar"].contains(&kind)
-            && !rest.is_empty()
-            && rest
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-    })
-}
-
-/// Where the game keeps a map. Distant scenery is a map of its own further
-/// down, with `~` between its folders.
-fn map_path(map: &str) -> Option<String> {
-    let scenery = map.starts_with("prefabs~")
-        && map.split('~').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        });
-    (map_name(map) || scenery).then(|| map.replace('~', "/"))
-}
-
 fn loopback_host(host: &str) -> bool {
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
     matches!(name, "localhost" | "127.0.0.1")
+}
+
+fn picture(found: Result<Picture>) -> Result<Reply> {
+    found.map(|Picture { kind, bytes }| Reply {
+        status: "200 OK",
+        kind,
+        body: Body::Bytes(bytes),
+    })
 }
 
 fn json_reply(value: Value) -> Reply {
@@ -780,18 +662,6 @@ mod tests {
     }
 
     #[test]
-    fn distant_scenery_stays_inside_the_maps_folder() {
-        assert_eq!(map_path("de_nuke").as_deref(), Some("de_nuke"));
-        assert_eq!(
-            map_path("prefabs~de_nuke~de_nuke_skybox02").as_deref(),
-            Some("prefabs/de_nuke/de_nuke_skybox02")
-        );
-        for bad in ["prefabs~..~x", "prefabs~~x", "prefabs~a/b", "other~de_nuke"] {
-            assert_eq!(map_path(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
     fn only_loopback_hosts_are_served() {
         assert!(loopback_host("localhost:31983"));
         assert!(loopback_host("127.0.0.1"));
@@ -814,15 +684,6 @@ mod tests {
             assert!(!own_page(host, origin, same_origin), "{origin}");
         }
         assert!(!own_page("evil.test", "http://evil.test", true));
-    }
-
-    #[test]
-    fn only_map_names_can_be_exported() {
-        assert!(map_name("de_dust2"));
-        assert!(map_name("cs_office"));
-        for bad in ["dust2", "de_", "de_../x", "--help", "de_a b", "xx_map"] {
-            assert!(!map_name(bad), "{bad}");
-        }
     }
 
     #[test]
