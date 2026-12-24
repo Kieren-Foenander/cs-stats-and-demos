@@ -203,13 +203,13 @@ export class Stage {
       if (!(state?.health > 0)) continue;
       const before = this.ticks.row(player, last - 1) ?? state;
       const velocity = state.origin.map((value, axis) => (value - before.origin[axis]) * 64);
-      const death = { tick: last + 1, state: { ...state, velocity, tick: last }, fall: { floor: state.origin[2] - DEEP, ...this.fallOf(player, last + 1) } };
+      const death = { tick: last + 1, state: { ...state, velocity, tick: last }, fall: () => ({ floor: state.origin[2] - DEEP, ...this.fallOf(player, last + 1) }) };
       return { ...state, velocity: [0, 0, 0], health: 0, fallen: Math.max(0, tick - last - 1), death };
     }
     return null;
   }
 
-  /** What is known about how someone fell: `{hit, ground}`. Without it the ground is where they stood. */
+  /** What is known about how someone fell: `{hit, ground}`. Without it the ground is where they stood. Slow, so only asked once. */
   fallOf(player, tick) {
     const fall = this.falls?.(player, tick);
     return fall?.ground ? fall : { ...fall, floor: this.ticks.row(player, tick - 1).origin[2] };

@@ -330,7 +330,7 @@ export class Actor {
         root.getObjectByName(bone).matrixWorld.decompose(at, turned, size);
         return { at: inGame(at), turned: turned.premultiply(GAME).toArray() };
       });
-      this.falls.set(death.tick, fall(this.looks.body, { bones, velocity: death.state.velocity, ...death.fall }));
+      this.falls.set(death.tick, fall(this.looks.body, { bones, velocity: death.state.velocity, ...death.fall() }));
       if (this.falls.size > FALLS) this.falls.delete(this.falls.keys().next().value);
     }
     const lies = new Map(lying(this.falls.get(death.tick), fallen).map(({ bone, ...where }) => [bone, where]));
