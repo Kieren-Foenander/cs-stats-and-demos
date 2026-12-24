@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import * as THREE from "three";
 import { SoundBank } from "./bank.js";
 import { chance, curveAt, heardFrom, paceOf } from "./curves.js";
 import { listSounds, whereIs } from "./heard.js";
+import { earOf } from "./live.js";
 import { decibels, gainOf, limit, peaks } from "./limit.js";
 import { Clock, runsOf } from "./mix.js";
 import { hashOf, nameOf } from "./names.js";
@@ -103,4 +105,16 @@ test("the one who shoots hears the hit differently than those who look on", () =
   bank.book = { events: { "hit.onlooker": {}, "hit.victim": {}, "hit.attackerfeedback": {} } };
   const hit = { event: "hit.Onlooker", seat: 1, by: 2, weapon: "ak47" };
   expect([null, 1, 2, 3].map((viewpoint) => bank.nameFor(hit, viewpoint).toLowerCase())).toEqual(["hit.onlooker", "hit.victim", "hit.attackerfeedback", "hit.onlooker"]);
+});
+
+test("the ear is where the camera is and faces the same way", () => {
+  const camera = new THREE.PerspectiveCamera(), radians = Math.PI / 180, unit = 0.0254;
+  // As the replay places it: yaw 30, looking down by 10, at 100, 200, 300.
+  camera.position.set(200 * unit, 300 * unit, 100 * unit);
+  camera.rotation.set(-10 * radians, 30 * radians + Math.PI, 0, "YXZ");
+  camera.updateMatrixWorld();
+  const { at, yaw, pitch } = earOf(camera, unit);
+  [100, 200, 300].forEach((value, axis) => expect(at[axis]).toBeCloseTo(value));
+  expect(yaw).toBeCloseTo(30);
+  expect(pitch).toBeCloseTo(10);
 });
