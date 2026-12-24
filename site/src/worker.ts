@@ -144,7 +144,8 @@ export default Cloudflare.Worker(
 
         if (what === "mcp" || what === "agent") {
           if (!LINK.test(link)) return HttpServerResponse.text("Not found", { status: 404 })
-          const { success } = yield* calls.limit({ key: link })
+          // Agents of many people can share an address of their company; tabs do not.
+          const { success } = yield* calls.limit({ key: what === "mcp" ? link : (request.headers["cf-connecting-ip"] ?? "nobody") })
 
           if (!success) return HttpServerResponse.text("Too many calls at once. Try again in a minute.", { status: 429 })
 

@@ -34,34 +34,39 @@ export async function homePage() {
   for (const video of page.querySelectorAll("video")) video.muted = true;
 
   page.mounted = () => {
-    const over = (event) => {
-      if (!event.dataTransfer?.types.includes("Files")) return;
-      event.preventDefault();
-      document.body.classList.add("dropping");
-    };
-    const out = (event) => event.relatedTarget || document.body.classList.remove("dropping");
-    const drop = (event) => {
-      event.preventDefault();
-      document.body.classList.remove("dropping");
-      const [item] = event.dataTransfer.items;
-      const entry = item?.webkitGetAsEntry();
-      if (entry?.isDirectory) cs2.take(() => gameFromEntry(entry));
-      else if (event.dataTransfer.files.length) adder.add([...event.dataTransfer.files]);
-    };
     const paste = ({ clipboardData }) => {
       const code = clipboardData.getData("text").match(CODE)?.[0];
       if (code && shares) adder.addShared(code);
     };
-    const listeners = [["dragover", over], ["dragleave", out], ["drop", drop], ["paste", paste]];
-    for (const [name, act] of listeners) addEventListener(name, act);
-    const stop = onGame(cs2.show);
-    return () => {
-      for (const [name, act] of listeners) removeEventListener(name, act);
-      document.body.classList.remove("dropping");
-      stop();
-    };
+    addEventListener("paste", paste);
+    const stops = [takeDrops(cs2, adder), onGame(cs2.show), () => removeEventListener("paste", paste)];
+    return () => stops.forEach((stop) => stop());
   };
   return page;
+}
+
+/** Lets the CS2 folder be dropped anywhere on the page, and demos if there is an `adder` for them. Returns how to stop that. */
+export function takeDrops(cs2, adder = null) {
+  const over = (event) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    document.body.classList.add("dropping");
+  };
+  const out = (event) => event.relatedTarget || document.body.classList.remove("dropping");
+  const drop = (event) => {
+    event.preventDefault();
+    document.body.classList.remove("dropping");
+    const [item] = event.dataTransfer.items;
+    const entry = item?.webkitGetAsEntry();
+    if (entry?.isDirectory) cs2.take(() => gameFromEntry(entry));
+    else if (event.dataTransfer.files.length) adder?.add([...event.dataTransfer.files]);
+  };
+  const listeners = [["dragover", over], ["dragleave", out], ["drop", drop]];
+  for (const [name, act] of listeners) addEventListener(name, act);
+  return () => {
+    for (const [name, act] of listeners) removeEventListener(name, act);
+    document.body.classList.remove("dropping");
+  };
 }
 
 /** Takes a demo, shows how far it is read and asks who the visitor is in it. */
@@ -148,7 +153,7 @@ function makeAdder(sample, shares) {
 }
 
 /** Where the visitor points the website at their own CS2. */
-export function gameCard() {
+export function gameCard(title = "Connect CS2 for the 3D view") {
   const box = h("div", { class: "way", "aria-live": "polite" });
   const input = h("input", { type: "file", webkitdirectory: true, hidden: true, onchange: () => input.files.length && take(() => gameFromFiles(input.files)) });
   const button = (words, act, look = "button") => h("button", { class: look, onclick: act }, words);
@@ -164,7 +169,7 @@ export function gameCard() {
       : button("Choose your CS2 folder", () => (canPick() ? take(pickGame) : input.click()), "button strong");
     box.replaceChildren(...[
       input,
-      h("h2", {}, "Connect CS2 for the 3D view"),
+      h("h2", {}, title),
       h("p", { class: "soft" }, known() ? "Your browser asks once per visit whether it may read the game's folder."
         : "Maps, players and weapons come straight out of your own copy of the game. It is only read, and nothing leaves your computer."),
       !known() && h("p", { class: "note path" }, "Usually ", h("code", {}, "Steam/steamapps/common/Counter-Strike Global Offensive")),

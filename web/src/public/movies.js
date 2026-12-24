@@ -5,7 +5,7 @@ import { moviesPage } from "../pages/movies.js";
 import { api, h, plural } from "../ui.js";
 import { agent, onAgent, takeOver, turnOff, turnOn } from "./agent.js";
 import { maker } from "./filming.js";
-import { gameCard, HANDHELD } from "./home.js";
+import { gameCard, HANDHELD, takeDrops } from "./home.js";
 import { connected, onGame, prepareMatches } from "./site.js";
 
 /** Kills in a round from which it goes into a montage, and rounds that make one worth it. */
@@ -91,7 +91,7 @@ export async function ownMoviesPage() {
   const { matches } = await api("matches");
   const rounds = matches.reduce((sum, { highlights = [] }) => sum + highlights.filter(({ kills }) => kills >= KILLS).length, 0);
   const mine = agentCard(matches.length);
-  const cs2 = gameCard();
+  const cs2 = gameCard("Connect CS2 to film in its maps");
   const top = h("section", { class: "wrap band first-band" },
     h("h1", {}, "Turn your matches into movies"),
     h("p", { class: "lead" }, "Your best rounds, filmed in the game's own maps with moving cameras and cut to the beat."),
@@ -100,7 +100,7 @@ export async function ownMoviesPage() {
   const page = await moviesPage({ top, note: "They are kept in this browser. Save the ones you like." });
   page.mounted = () => {
     if (matches.length) prepareMatches();
-    const stops = [onAgent(mine.show), onGame(() => dispatchEvent(new HashChangeEvent("hashchange")))];
+    const stops = [takeDrops(cs2), onAgent(mine.show), onGame(() => dispatchEvent(new HashChangeEvent("hashchange")))];
     return () => stops.forEach((stop) => stop());
   };
   return page;

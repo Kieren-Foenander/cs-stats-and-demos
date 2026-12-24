@@ -3,7 +3,7 @@
 // keeps open (site/src/agent-line.ts). Nothing goes through before the visitor
 // has turned it on.
 import { kept } from "./shelf.js";
-import { pause } from "./site.js";
+import { claim, onTaken, pause } from "./site.js";
 
 /** Seconds between two attempts to get the line back, and at most. */
 const AGAIN = [1, 60];
@@ -38,14 +38,22 @@ let turn = 0;
 /** `call(name, given)` does what an agent asks for. Connects if the visitor has turned that on before. */
 export async function serve(call) {
   answer = call;
+  onTaken(() => {
+    if (agent.state === "off") return;
+    hangUp();
+    change({ state: "elsewhere" });
+  });
   const secret = await kept.get("agent").catch(() => null);
-  if (secret) connect(secret);
+  if (!secret) return;
+  if (await claim()) connect(secret);
+  else change({ state: "elsewhere" });
 }
 
 /** Turns it on, with a new address if there was one: the old one stops working then. */
 export async function turnOn() {
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   await kept.set("agent", secret);
+  await claim(true);
   await connect(secret);
 }
 
@@ -61,8 +69,13 @@ function hangUp() {
   line = null;
 }
 
-/** Has the line again after another tab had it. */
-export const takeOver = async () => connect(await kept.get("agent"));
+/** Takes it over from another tab, or starts anew if it was turned off there. */
+export async function takeOver() {
+  const secret = await kept.get("agent");
+  if (!secret) return turnOn();
+  await claim(true);
+  return connect(secret);
+}
 
 async function connect(secret) {
   hangUp();

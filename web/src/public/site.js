@@ -147,21 +147,31 @@ function act(name, given, tell = () => {}, who = library, role = "demos") {
   });
 }
 
-/** Resolves to whether this is the only tab that writes movies, and keeps the others from it for as long as it is open. */
 let alone = null;
-const claim = () => (alone ??= new Promise((resolve) => {
-  navigator.locks.request("omarcs-movies", { ifAvailable: true }, (lock) => {
-    resolve(lock !== null);
-    return lock && new Promise(() => {});
-  });
-}));
+/**
+ * Resolves to whether this is the tab that makes movies, and keeps others from it for as long as it is open. With
+ * `steal` it takes over from another one, which hears of it through `onTaken`.
+ */
+export function claim(steal = false) {
+  if (steal) alone = null;
+  return (alone ??= new Promise((resolve) => {
+    navigator.locks.request("omarcs-movies", steal ? { steal } : { ifAvailable: true }, (lock) => {
+      if (!lock) alone = null;
+      resolve(lock !== null);
+      return lock && new Promise(() => {});
+    }).catch(() => {
+      alone = null;
+      writer?.terminate();
+      writer = null;
+      events.dispatchEvent(new Event("taken"));
+    });
+  }));
+}
+export const onTaken = (tell) => events.addEventListener("taken", tell);
 
 /** One of the calls about movies in browser.rs. */
 export async function write(name, given) {
-  if (!(await claim())) {
-    alone = null;
-    throw new Error("omarCS is open in another tab, which makes the movies. Go on there, or close it.");
-  }
+  if (!(await claim())) throw new Error("omarCS is open in another tab, which makes the movies. Go on there, or close it.");
   if (!writer) {
     writer = worker();
     if (files) writer.postMessage({ files });
