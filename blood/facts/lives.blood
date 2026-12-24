@@ -1,0 +1,395 @@
+namespace omarcs.facts
+
+// The life of every entity over the whole Demo. Each part only knows its own
+// piece of a life, which starts with the entity being listed again.
+
+/// The handle that refers to no entity.
+pub const NOTHING: u32 = 0xff_ffff
+
+@derive(Copy)
+pub struct Life {
+    pub entity: u32
+    pub class: u32
+    pub role: u32
+    serial: u32
+    pub from: i32
+    /// When it was removed, or the last tick that changed anything.
+    pub to: i32 = 0
+    /// Whether it was removed before the Demo ended.
+    pub ended: bool = false
+    /// The last time the server listed it as new.
+    created: i32
+    /// Its first and last piece, plus one.
+    first: u32 = 0
+    last: u32 = 0
+    /// The life before it with the same number, plus one.
+    before: u32 = 0
+}
+
+@derive(Copy)
+struct Piece { part: u32, life: u32, next: u32 = 0 }
+
+/// All parts of a Demo, and how the lives in them belong together.
+pub struct History {
+    pub parts: Vec<omarcs.demo.Segment>
+    pub lives: Vec<Life> = []
+    pieces: Vec<Piece> = []
+    /// By entity number: its last life plus one.
+    newest: Vec<u32> = []
+    /// By life: the player whose body it is, zero for nobody.
+    player: Vec<u64> = []
+    /// All names, and for each part the number each of its names has there.
+    pub names: omarcs.demo.Names = omarcs.demo.Names {}
+    renumbered: Vec<Vec<u32>> = []
+}
+
+/// A value and the tick it came with.
+@derive(Copy)
+pub struct Step { pub tick: i32, pub value: u32 }
+@derive(Copy)
+pub struct WideStep { pub tick: i32, pub value: u64 }
+@derive(Copy)
+pub struct VectorStep { pub tick: i32, pub value: [f32; 3] }
+/// One element of a list, or its length.
+@derive(Copy)
+pub struct ElementStep { pub tick: i32, pub index: u32, pub value: u32 }
+@derive(Copy)
+pub struct PointStep { pub tick: i32, pub at: [f32; 3] }
+
+pub fn History.join(move parts: Vec<omarcs.demo.Segment>) -> History {
+    let h: History = History { parts: move parts }
+    for p in 0..h.parts.len() {
+        let numbers: Vec<u32> = Vec.with_capacity(h.parts[p].names.len())
+        for i in 0..h.parts[p].names.len() { numbers.push(h.names.add(h.parts[p].names.at(i))) }
+        h.renumbered.push(move numbers)
+    }
+    h.link()
+    for i in 0..h.lives.len() {
+        let player: u64 = if h.lives[i].role == omarcs.demo.PAWN { h.find_player(i) } else { 0 }
+        h.player.push(player)
+    }
+    h
+}
+
+/// The number a name of a part has among all names.
+pub fn History.name(h: History, part: u64, name: u32) -> u32 {
+    if name == omarcs.demo.NO_NAME { name } else { h.renumbered[part][name.to_u64()] }
+}
+
+priv fn History.link(mut h: History) {
+    // By entity number: the life that is still going on, plus one.
+    let open: Vec<u32> = []
+    // The ticks at which the Demo lists every living entity again.
+    let listings: Vec<i32> = []
+    let last_tick: i32 = 0
+    for p in 0..h.parts.len() {
+        if h.parts[p].logged { last_tick = h.parts[p].last_logged }
+        for i in 0..h.parts[p].listings.len() { listings.push(h.parts[p].listings[i]) }
+        for i in 0..h.parts[p].lives.len() {
+            let x: omarcs.demo.Life = h.parts[p].lives[i]
+            let e: u64 = x.entity.to_u64()
+            while open.len() <= e {
+                open.push(0)
+                h.newest.push(0)
+            }
+            let id: u64 = h.lives.len()
+            if open[e] != 0 {
+                let i: u64 = (open[e] - 1).to_u64()
+                if h.lives[i].serial == x.serial && h.lives[i].class == x.class {
+                    id = i
+                    h.lives[i].created = x.created
+                } else {
+                    h.lives[i].to = x.from
+                    h.lives[i].ended = true
+                }
+            }
+            if id == h.lives.len() {
+                h.lives.push(Life {
+                    entity: x.entity, class: x.class, role: x.role, serial: x.serial,
+                    from: x.from, created: x.created, before: h.newest[e],
+                })
+                h.newest[e] = id.to_u32() + 1
+            }
+            h.pieces.push(Piece { part: p.to_u32(), life: i.to_u32() })
+            let piece: u32 = h.pieces.len().to_u32()
+            if h.lives[id].last == 0 { h.lives[id].first = piece } else { h.pieces[(h.lives[id].last - 1).to_u64()].next = piece }
+            h.lives[id].last = piece
+            open[e] = if x.ended { 0 } else { id.to_u32() + 1 }
+            if x.ended {
+                h.lives[id].to = x.to
+                h.lives[id].ended = true
+            }
+        }
+    }
+    for i in 0..h.lives.len() {
+        if h.lives[i].ended { continue }
+        // Removed at the very tick of a listing, which then leaves it out.
+        let created: i32 = h.lives[i].created
+        let missed: u64 = listings.view_of().partition_point { tick => tick <= created }
+        h.lives[i].ended = missed < listings.len()
+        h.lives[i].to = if missed < listings.len() { listings[missed] } else { last_tick }
+    }
+}
+
+/// The entity a handle refers to around a tick.
+@overflow(wrap)
+pub fn History.resolve(h: History, handle: u32, tick: i32) -> Option<u64> {
+    if handle & NOTHING == NOTHING { return .None }
+    let serial: u32 = (handle >> 14) & 0x3ff
+    let entity: u64 = (handle & 0x3fff).to_u64()
+    if entity >= h.newest.len() { return .None }
+    let at: u32 = h.newest[entity]
+    let oldest: Option<u64> = .None
+    while at != 0 {
+        let i: u64 = (at - 1).to_u64()
+        if h.lives[i].serial & 0x3ff == serial {
+            if h.lives[i].from <= tick { return .Some(i) }
+            oldest = .Some(i)
+        }
+        at = h.lives[i].before
+    }
+    oldest
+}
+
+/// The player whose body has a number at a tick, zero for nobody.
+@overflow(wrap)
+pub fn History.player_in(h: History, entity: i32, tick: i32) -> u64 {
+    if entity < 0 || entity.to_u64() >= h.newest.len() { return 0 }
+    let at: u32 = h.newest[entity.to_u64()]
+    while at != 0 {
+        let i: u64 = (at - 1).to_u64()
+        if h.lives[i].from <= tick { return h.player[i] }
+        at = h.lives[i].before
+    }
+    0
+}
+
+pub fn History.player_of(h: History, life: u64) -> u64 { h.player[life] }
+
+/// The player whose body a handle refers to, zero for nobody.
+pub fn History.player(h: History, handle: u32, tick: i32) -> u64 {
+    if h.resolve(handle, tick) is .Some(i) { h.player[i] } else { 0 }
+}
+
+/// Who a body belongs to: its last controller with a steam id.
+priv fn History.find_player(h: History, body: u64) -> u64 {
+    let handles: Vec<Step> = []
+    h.steps(h.lives[body], omarcs.demo.P_CONTROLLER, SAME_BITS, mut handles)
+    let ids: Vec<WideStep> = []
+    let i: u64 = handles.len()
+    while i > 0 {
+        i -= 1
+        let .Some(controller) = h.resolve(handles[i].value, handles[i].tick) else { continue }
+        if h.lives[controller].role != omarcs.demo.CONTROLLER { continue }
+        h.wide_steps(h.lives[controller], omarcs.demo.C_STEAM_ID, mut ids)
+        if ids.len() > 0 && ids[ids.len() - 1].value != 0 { return ids[ids.len() - 1].value }
+    }
+    0
+}
+
+priv fn first_act(role: u32) -> u8 {
+    match role {
+        omarcs.demo.PAWN => omarcs.demo.FIRST_BODY
+        omarcs.demo.CONTROLLER => omarcs.demo.FIRST_CONTROLLER
+        _ => omarcs.demo.FIRST_THING
+    }
+}
+
+// How to tell whether a value changed.
+pub const SAME_BITS: u32 = 0
+pub const SAME_FLOAT: u32 = 1
+/// The value is a name of the part.
+pub const SAME_NAME: u32 = 2
+
+priv fn is_same(a: u32, b: u32, how: u32) -> bool {
+    if how == SAME_FLOAT { std.f32.from_bits(a) == std.f32.from_bits(b) } else { a == b }
+}
+
+/// Every value something had in a life, with the tick it came. The last one
+/// stays open to a change within its tick, so it is only compared when it is
+/// certain.
+pub fn History.steps(h: History, life: Life, act: u8, how: u32, mut out: Vec<Step>) {
+    out.clear()
+    let cell: u64 = (act - first_act(life.role)).to_u64()
+    let at: u32 = life.first
+    while at != 0 {
+        let piece: Piece = h.pieces[(at - 1).to_u64()]
+        let p: u64 = piece.part.to_u64()
+        let i: u32 = h.parts[p].cells[h.parts[p].lives[piece.life.to_u64()].cells.to_u64() + cell].first
+        while i != 0 {
+            let c: omarcs.demo.Change = h.parts[p].changes[(i - 1).to_u64()]
+            let value: u32 = if how == SAME_NAME { h.renumbered[p][c.value.to_u64()] } else { c.value }
+            if out.len() > 0 && out[out.len() - 1].tick == c.tick {
+                out[out.len() - 1].value = value
+            } else {
+                settle(mut out, how)
+                out.push(Step { tick: c.tick, value })
+            }
+            i = c.next
+        }
+        at = piece.next
+    }
+    settle(mut out, how)
+}
+
+/// Drops the last value if it is the one before it once more.
+priv fn settle(mut out: Vec<Step>, how: u32) {
+    let n: u64 = out.len()
+    if n > 1 && is_same(out[n - 2].value, out[n - 1].value, how) { out.truncate(n - 1) }
+}
+
+pub fn History.wide_steps(h: History, life: Life, act: u8, mut out: Vec<WideStep>) {
+    out.clear()
+    let cell: u64 = (act - first_act(life.role)).to_u64()
+    let at: u32 = life.first
+    while at != 0 {
+        let piece: Piece = h.pieces[(at - 1).to_u64()]
+        let p: u64 = piece.part.to_u64()
+        let i: u32 = h.parts[p].cells[h.parts[p].lives[piece.life.to_u64()].cells.to_u64() + cell].first
+        while i != 0 {
+            let c: omarcs.demo.Change = h.parts[p].changes[(i - 1).to_u64()]
+            let value: u64 = h.parts[p].wides[c.value.to_u64()]
+            if out.len() > 0 && out[out.len() - 1].tick == c.tick {
+                out[out.len() - 1].value = value
+            } else {
+                settle_wide(mut out)
+                out.push(WideStep { tick: c.tick, value })
+            }
+            i = c.next
+        }
+        at = piece.next
+    }
+    settle_wide(mut out)
+}
+
+priv fn settle_wide(mut out: Vec<WideStep>) {
+    let n: u64 = out.len()
+    if n > 1 && out[n - 2].value == out[n - 1].value { out.truncate(n - 1) }
+}
+
+pub fn History.vector_steps(h: History, life: Life, act: u8, mut out: Vec<VectorStep>) {
+    out.clear()
+    let cell: u64 = (act - first_act(life.role)).to_u64()
+    let at: u32 = life.first
+    while at != 0 {
+        let piece: Piece = h.pieces[(at - 1).to_u64()]
+        let p: u64 = piece.part.to_u64()
+        let i: u32 = h.parts[p].cells[h.parts[p].lives[piece.life.to_u64()].cells.to_u64() + cell].first
+        while i != 0 {
+            let c: omarcs.demo.Change = h.parts[p].changes[(i - 1).to_u64()]
+            let value: [f32; 3] = h.parts[p].vectors[c.value.to_u64()]
+            if out.len() > 0 && out[out.len() - 1].tick == c.tick {
+                out[out.len() - 1].value = value
+            } else {
+                settle_vector(mut out)
+                out.push(VectorStep { tick: c.tick, value })
+            }
+            i = c.next
+        }
+        at = piece.next
+    }
+    settle_vector(mut out)
+}
+
+priv fn settle_vector(mut out: Vec<VectorStep>) {
+    let n: u64 = out.len()
+    if n > 1 && omarcs.demo.same(out[n - 2].value, out[n - 1].value) { out.truncate(n - 1) }
+}
+
+/// All changes of a list in the order they came, repeated values included.
+pub fn History.elements(h: History, life: Life, act: u8, mut out: Vec<ElementStep>) {
+    out.clear()
+    let cell: u64 = (act - first_act(life.role)).to_u64()
+    let at: u32 = life.first
+    while at != 0 {
+        let piece: Piece = h.pieces[(at - 1).to_u64()]
+        let p: u64 = piece.part.to_u64()
+        let i: u32 = h.parts[p].cells[h.parts[p].lives[piece.life.to_u64()].cells.to_u64() + cell].first
+        while i != 0 {
+            let c: omarcs.demo.Change = h.parts[p].changes[(i - 1).to_u64()]
+            out.push(ElementStep { tick: c.tick, index: c.index, value: c.value })
+            i = c.next
+        }
+        at = piece.next
+    }
+}
+
+/// The last place each element of a list of positions had.
+pub fn History.last_places(h: History, life: Life, act: u8, mut out: Vec<[f32; 3]>, mut known: Vec<bool>) {
+    out.clear()
+    known.clear()
+    let cell: u64 = (act - first_act(life.role)).to_u64()
+    let at: u32 = life.first
+    while at != 0 {
+        let piece: Piece = h.pieces[(at - 1).to_u64()]
+        let p: u64 = piece.part.to_u64()
+        let i: u32 = h.parts[p].cells[h.parts[p].lives[piece.life.to_u64()].cells.to_u64() + cell].first
+        while i != 0 {
+            let c: omarcs.demo.Change = h.parts[p].changes[(i - 1).to_u64()]
+            while out.len() <= c.index.to_u64() {
+                out.push([0.0, 0.0, 0.0])
+                known.push(false)
+            }
+            out[c.index.to_u64()] = h.parts[p].vectors[c.value.to_u64()]
+            known[c.index.to_u64()] = true
+            i = c.next
+        }
+        at = piece.next
+    }
+}
+
+/// Where a thing was, each time that changed. Entities send the block they are
+/// in and the place inside it apart, and each only when it changes.
+@overflow(wrap)
+pub fn History.points(h: History, life: Life, mut out: Vec<PointStep>) {
+    out.clear()
+    let kept: omarcs.demo.Spot = omarcs.demo.Spot { tick: 0 }
+    let next: omarcs.demo.Spot = omarcs.demo.Spot { tick: 0 }
+    let waiting: bool = false
+    let at: u32 = life.first
+    while at != 0 {
+        let piece: Piece = h.pieces[(at - 1).to_u64()]
+        let p: u64 = piece.part.to_u64()
+        let i: u32 = h.parts[p].cells[h.parts[p].lives[piece.life.to_u64()].cells.to_u64()].first
+        while i != 0 {
+            let s: omarcs.demo.Spot = h.parts[p].spots[(i - 1).to_u64()]
+            if waiting && next.tick != s.tick {
+                arrive(mut kept, next, mut out)
+                next = kept
+            }
+            next.tick = s.tick
+            next.knows |= s.knows
+            for axis in 0..3u64 {
+                if s.knows & (1u32 << axis.to_u32()) != 0 { next.cell[axis] = s.cell[axis] }
+                if s.knows & (8u32 << axis.to_u32()) != 0 { next.inside[axis] = s.inside[axis] }
+            }
+            waiting = true
+            i = s.next
+        }
+        at = piece.next
+    }
+    if waiting { arrive(mut kept, next, mut out) }
+}
+
+/// Takes over what is different in `next`, and notes the place if anything was.
+@overflow(wrap)
+priv fn arrive(mut kept: omarcs.demo.Spot, next: omarcs.demo.Spot, mut out: Vec<PointStep>) {
+    let moved: bool = false
+    for axis in 0..3u64 {
+        let cell: u32 = 1u32 << axis.to_u32()
+        if next.knows & cell != 0 && (kept.knows & cell == 0 || kept.cell[axis] != next.cell[axis]) {
+            kept.cell[axis] = next.cell[axis]
+            moved = true
+        }
+        let inside: u32 = 8u32 << axis.to_u32()
+        if next.knows & inside != 0 && (kept.knows & inside == 0 || kept.inside[axis] != next.inside[axis]) {
+            kept.inside[axis] = next.inside[axis]
+            moved = true
+        }
+    }
+    kept.knows |= next.knows
+    if !moved || kept.knows != 63 { return }
+    let at: [f32; 3] = [0.0, 0.0, 0.0]
+    for axis in 0..3u64 { at[axis] = omarcs.demo.corner(kept.cell[axis]) + kept.inside[axis] }
+    out.push(PointStep { tick: next.tick, at })
+}

@@ -1,0 +1,191 @@
+namespace omarcs.demo
+
+// The own Snappy against blocks put together piece by piece, and against the
+// `snappy` package, also when the block is damaged.
+
+/// A block with elements of all kinds, and what it holds.
+priv struct Block { packed: Vec<u8> = [], whole: Vec<u8> = [] }
+
+/// Adds `n` bytes as they are, whose length takes `width` bytes behind the tag.
+priv fn Block.literal(mut b: Block, mut d: Dice, n: u64, width: u64) {
+    if width == 0 { b.packed.push(((n - 1) << 2).to_u8()) } else {
+        b.packed.push(((59 + width) << 2).to_u8())
+        for i in 0..width { b.packed.push((((n - 1) >> (i * 8)) & 255).to_u8()) }
+    }
+    for _ in 0..n {
+        let x: u8 = d.roll(256).to_u8()
+        b.packed.push(x)
+        b.whole.push(x)
+    }
+}
+
+/// Adds `n` bytes that came `back` bytes before, with a tag of this kind.
+priv fn Block.repeat(mut b: Block, kind: u64, back: u64, n: u64) {
+    if kind == 1 {
+        b.packed.push((1 | ((n - 4) << 2) | ((back >> 8) << 5)).to_u8())
+        b.packed.push((back & 255).to_u8())
+    } else {
+        b.packed.push((kind | ((n - 1) << 2)).to_u8())
+        for i in 0..(if kind == 2 { 2u64 } else { 4 }) { b.packed.push(((back >> (i * 8)) & 255).to_u8()) }
+    }
+    for _ in 0..n { b.whole.push(b.whole[b.whole.len() - back]) }
+}
+
+priv fn Block.made(mut d: Dice, elements: u64) -> Block {
+    let b: Block = Block {}
+    for _ in 0..elements {
+        let had: u64 = b.whole.len()
+        let kind: u64 = d.roll(5)
+        if had == 0 || kind == 0 || kind > 3 {
+            let long: u64 = d.roll(12)
+            let n: u64 = if long == 0 { 61 + d.roll(190) } else if long == 1 { 257 + d.roll(4000) } else { 1 + d.roll(60) }
+            // Whoever packs may take more bytes for a length than it needs.
+            let least: u64 = if n <= 60 { 0 } else if n <= 256 { 1 } else { 2 }
+            let width: u64 = if least == 0 && d.roll(20) > 0 { 0 } else { least + d.roll(5 - least) }
+            b.literal(mut d, n, width)
+        } else {
+            let most: u64 = [8u64, 40, 2047, 65535][d.roll(4)]
+            if kind == 1 && most > 2047 { most = 2047 }
+            if most > had { most = had }
+            let back: u64 = 1 + d.roll(most)
+            let n: u64 = if kind == 1 { 4 + d.roll(8) } else { 1 + d.roll(64) }
+            b.repeat(kind, back, n)
+        }
+    }
+    b
+}
+
+/// What the kernel makes of a block, or nothing if it finds it broken.
+priv fn unpacked(packed: [u8], size: u64) -> Option<Vec<u8>> {
+    let d: Vec<u8> = packed.to_vec()
+    for _ in 0..ROOM { d.push(0xa5) }
+    let out: Vec<u8> = Vec.filled(size + ROOM, 0u8)
+    if !unpack_block(d.view_of(), mut out.view_of_mut(), 0, packed.len(), size) { return .None }
+    out.truncate(size)
+    .Some(move out)
+}
+
+/// What the package makes of it. The length stands in front of the block there.
+priv fn by_package(packed: [u8], size: u64) -> Option<Vec<u8>> {
+    let d: Vec<u8> = []
+    push_varint(mut d, size)
+    d.push_bytes(packed)
+    let out: Vec<u8> = Vec.filled(size, 0u8)
+    let _ = snappy.decompress_slice(d.view_of(), mut out.view_of_mut()) catch { _ => { return .None } }
+    .Some(move out)
+}
+
+test "every kind of element comes out right" (seed: u64) {
+    let d: Dice = Dice { state: seed + 1 }
+    for elements in [1u64, 2, 7, 60, 900] {
+        let b: Block = Block.made(mut d, elements)
+        let .Some(out) = unpacked(b.packed.view_of(), b.whole.len()) else { assert false; return }
+        assert std.bytes.eq(out.view_of(), b.whole.view_of())
+    }
+}
+
+test "a damaged block is refused exactly when the package refuses it" (seed: u64) {
+    let d: Dice = Dice { state: seed + 100 }
+    let refused: u64 = 0
+    for _ in 0..60 {
+        let b: Block = Block.made(mut d, 40)
+        let packed: Vec<u8> = b.packed.clone()
+        for _ in 0..1 + d.roll(3) { packed[d.roll(packed.len())] = d.roll(256).to_u8() }
+        if d.roll(4) == 0 { packed.truncate(d.roll(packed.len())) }
+        let ours: Option<Vec<u8>> = unpacked(packed.view_of(), b.whole.len())
+        let theirs: Option<Vec<u8>> = by_package(packed.view_of(), b.whole.len())
+        match ours {
+            .None => {
+                assert theirs is .None
+                refused += 1
+            }
+            .Some(x) => {
+                let .Some(y) = theirs else { assert false; return }
+                assert std.bytes.eq(x.view_of(), y.view_of())
+            }
+        }
+    }
+    assert refused > 0 && refused < 60
+}
+
+test "what no packer writes is refused" (seed: u64) {
+    let d: Dice = Dice { state: seed + 150 }
+    let b: Block = Block.made(mut d, 30)
+    let had: u64 = b.whole.len()
+    // Something is left behind the last element that was needed.
+    let more: Vec<u8> = b.packed.clone()
+    more.push(0)
+    assert unpacked(more.view_of(), had) is .None && by_package(more.view_of(), had) is .None
+    for kind in 1..4u64 {
+        // From no bytes back, and from before the start.
+        for back in [0u64, had + 1] {
+            if kind == 1 && back > 2047 { continue }
+            let wrong: Vec<u8> = b.packed.clone()
+            if kind == 1 {
+                wrong.push((1 | ((back >> 8) << 5)).to_u8())
+                wrong.push((back & 255).to_u8())
+            } else {
+                wrong.push((kind | (3 << 2)).to_u8())
+                for i in 0..(if kind == 2 { 2u64 } else { 4 }) { wrong.push(((back >> (i * 8)) & 255).to_u8()) }
+            }
+            assert unpacked(wrong.view_of(), had + 4) is .None && by_package(wrong.view_of(), had + 4) is .None
+        }
+    }
+}
+
+/// Bytes that pack well: words that come again, and some noise.
+priv fn made_text(mut d: Dice, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    while out.len() < size {
+        match d.roll(4) {
+            0 => { for _ in 0..d.roll(90) { out.push(0) } }
+            1 => { for _ in 0..d.roll(70) { out.push(d.roll(256).to_u8()) } }
+            2 => out.push_bytes("m_vecOrigin.m_cellX")
+            _ => {
+                let from: u64 = d.roll(out.len() + 1)
+                let n: u64 = d.roll(out.len() - from + 1)
+                for i in 0..(if n > 200 { 200 } else { n }) { out.push(out[from + i]) }
+            }
+        }
+    }
+    out
+}
+
+test "a frame gives what was packed, wherever it is in the file" (seed: u64) {
+    let d: Dice = Dice { state: seed + 200 }
+    let u: Unpacker = Unpacker {}
+    for size in [0u64, 1, 50, 3000, 70_000] {
+        let whole: Vec<u8> = made_text(mut d, size)
+        for packed in [true, false] {
+            let payload: Vec<u8> = if packed { snappy.compress(whole.view_of())? } else { whole.clone() }
+            let file: Vec<u8> = [9, 9, 9]
+            file.push((DEM_PACKET | (if packed { COMPRESSED } else { 0 })).to_u8())
+            push_varint(mut file, 77)
+            push_varint(mut file, payload.len())
+            file.append_copy(payload)
+            // With nothing behind it, and with enough for the kernel.
+            for behind in [0u64, ROOM - 1, ROOM, 500] {
+                let there: Vec<u8> = file.clone()
+                for _ in 0..behind { there.push(0xff) }
+                let f: Frame = frame_at(there.view_of(), 3)?
+                assert f.tick == 77 && f.end() == file.len()
+                let r: Range = u.unpack(there.view_of(), f)?
+                assert std.bytes.eq(u.buffer.view_of()[r.from..r.to], whole.view_of())
+            }
+        }
+    }
+}
+
+test "what the pen packs comes out as it was" (seed: u64) {
+    let d: Dice = Dice { state: seed + 200 }
+    for elements in [0u64, 1, 2, 9, 200, 2000] {
+        let whole: Vec<u8> = Block.made(mut d, elements).whole
+        // Bytes that never came up before, more than two bytes can count.
+        if d.roll(4) == 0 { for _ in 0..70_000u64 { whole.push(d.roll(256).to_u8()) } }
+        let packed: Vec<u8> = pack(whole.view_of())
+        let again: Vec<u8> = snappy.decompress(packed.view_of(), 1 << 24) catch { _ => { assert false; return } }
+        assert std.bytes.eq(again.view_of(), whole.view_of())
+        // Two thirds of these blocks are copies.
+        assert elements < 200 || whole.len() > 60_000 || packed.len() < whole.len()
+    }
+}

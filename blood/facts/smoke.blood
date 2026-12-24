@@ -1,0 +1,209 @@
+// Kernel: `cloud`
+// Reference: `plain_cloud` in `smoke_tests.blood`, cell by cell
+// Test: `smoke_tests.blood`
+namespace omarcs.facts
+
+// The shape of a smoke. The Demo carries a grid of 32 cells a side around the
+// point where the grenade went off, with the walls the game found in it. The
+// cloud itself is not sent: it spreads from the centre through the free cells.
+//
+// The 32 cells next to each other along x are the bits of one number here, so
+// that most questions about them take one step for all.
+
+/// Rows of a grid: 32 along y in each of 32 layers.
+priv const ROWS: u64 = 1024
+/// Cells a smoke has filled once grown, about half a ball of 144 units on flat ground.
+priv const VOLUME: u64 = 800
+/// No smoke gets further than this from its centre, in hundredths of a cell of 20 units.
+priv const REACH: u64 = 1100
+
+/// Bytes of a cloud: which cells it fills, one bit each, x first, then y, then z.
+/// After those, in the same order, the walls it touches.
+pub const CLOUD: u64 = 8192
+
+/// Cells that were never sent are in neither.
+struct Grid {
+    free: [u32; 1024] = [0; 1024]
+    solid: [u32; 1024] = [0; 1024]
+}
+
+/// A cell that waits for its turn, and the one behind it, plus one.
+@derive(Copy)
+priv struct Waiting { cell: u32, next: u32 }
+
+/// What the growth of a cloud has to remember.
+priv struct Growth {
+    /// The shortest way to each cell so far.
+    near: Vec<u16>
+    settled: [u32; 1024] = [0; 1024]
+    filled: [u32; 1024] = [0; 1024]
+    /// Cells that wait at each distance, as lists: whole hundredths, so there
+    /// are few of them.
+    heads: [u32; 1101] = [0; 1101]
+    waiting: Vec<Waiting> = []
+}
+
+/// Every third bit of a number, starting at `axis`: undoes the game's ordering.
+@inline(always)
+@overflow(wrap)
+priv fn unwoven(value: u64, axis: u64) -> u64 {
+    let v: u64 = value >> axis
+    (v & 1) | ((v >> 2) & 2) | ((v >> 4) & 4)
+}
+
+/// Reads the grid from the frames the game sends as the smoke grows. False if
+/// they are cut off.
+@overflow(wrap)
+fn Grid.read(mut g: Grid, frames: [u8]) -> bool {
+    let at: u64 = 0
+    while frames.len() - at >= 4 {
+        let size: u64 = std.bytes.load_u16_le(frames, at + 2).to_u64()
+        at += 4
+        if frames.len() - at < size { return false }
+        if size < 2 { return false }
+        let end: u64 = at + size
+        let flags: u8 = frames[at + 1]
+        let p: u64 = at + 2
+        at = end
+        if flags & 1 != 0 {
+            // The puffs it starts with, eight bytes each.
+            if p >= end { return false }
+            p += 1 + frames[p].to_u64() * 8
+            if p > end { return false }
+        }
+        if flags & 2 == 0 { continue }
+        if end - p < 2 { return false }
+        let count: u64 = std.bytes.load_u16_le(frames, p).to_u64()
+        p += 2
+        if end - p < count * 10 { return false }
+        for _ in 0..count {
+            g.set(std.bytes.load_u16_le(frames, p).to_u64(), std.bytes.load_u64_le(frames, p + 2))
+            p += 10
+        }
+    }
+    true
+}
+
+/// Notes a block of four cells a side. Its cells come in the game's order: one
+/// bit of x, y and z, then the other bit of each.
+@inline(always)
+@overflow(wrap)
+priv fn Grid.set(mut g: Grid, number: u64, cells: u64) {
+    let x: u32 = (unwoven(number, 0) * 4).to_u32()
+    let row: u64 = unwoven(number, 1) * 4 + unwoven(number, 2) * 4 * 32
+    let block: u32 = 15u32 << x
+    for i in 0..16u64 {
+        // The low half of `i` is y, the high half z.
+        let c: u64 = cells >> (((i & 1) << 1) | ((i & 2) << 3) | (i & 4) | ((i & 8) << 2))
+        let walls: u32 = ((c & 3) | ((c >> 6) & 12)).to_u32() << x
+        let at: u64 = row + (i & 3) + ((i >> 2) << 5)
+        g.solid[at] = (g.solid[at] & ~block) | walls
+        g.free[at] = (g.free[at] & ~block) | (block & ~walls)
+    }
+}
+
+/// Tie-break between cells that are equally far: the Rust version takes the one
+/// with the highest x, then y, then z first.
+@overflow(wrap)
+priv fn order_of(cell: u32) -> u32 { ((cell & 31) << 10) | (cell & 0x3e0) | (cell >> 10) }
+
+/// Fills `out` with the cloud. False if the grid is broken or has no free centre.
+@overflow(wrap)
+pub fn cloud(frames: [u8], mut out: Vec<u8>) -> bool {
+    out.clear()
+    let g: Grid = Grid {}
+    if !g.read(frames) { return false }
+    // The centre is a corner between cells, on the floor more often than not.
+    let start: u32 = 0xffff_ffff
+    for z in [16u32, 17, 15, 18] {
+        for corner in [16u32 + 16 * 32, 15 + 16 * 32, 16 + 15 * 32, 15 + 15 * 32] {
+            let cell: u32 = corner + z * 1024
+            if start == 0xffff_ffff && (g.free[(cell >> 5).to_u64()] >> (cell & 31)) & 1 != 0 { start = cell }
+        }
+    }
+    if start == 0xffff_ffff { return false }
+    let w: Growth = Growth { near: Vec.filled(ROWS * 32, 0xffffu16) }
+    w.grow(g, start)
+    out.reserve(CLOUD)
+    for i in 0..ROWS { out.push_u32_le(w.filled[i]) }
+    // Next to a cell counts across corners too.
+    let wide: [u32; 1024] = [0; 1024]
+    for i in 0..ROWS {
+        let y: u64 = i & 31
+        let row: u32 = w.filled[i] | (if y > 0 { w.filled[i - 1] } else { 0 }) | (if y < 31 { w.filled[i + 1] } else { 0 })
+        wide[i] = row | (row << 1) | (row >> 1)
+    }
+    for i in 0..ROWS {
+        let near: u32 = wide[i] | (if i >= 32 { wide[i - 32] } else { 0 }) | (if i + 32 < ROWS { wide[i + 32] } else { 0 })
+        out.push_u32_le(near & g.solid[i])
+    }
+    true
+}
+
+/// Lets a cloud grow from a cell, the nearest cells first.
+@overflow(wrap)
+priv fn Growth.grow(mut w: Growth, g: Grid, start: u32) {
+    w.waiting.push(Waiting { cell: start, next: 0 })
+    w.heads[0] = 1
+    let volume: u64 = 0
+    let same: Vec<u32> = []
+    for distance in 0..REACH + 1 {
+        let i: u32 = w.heads[distance]
+        if i == 0 { continue }
+        same.clear()
+        while i != 0 {
+            let c: Waiting = w.waiting[(i - 1).to_u64()]
+            let row: u64 = (c.cell >> 5).to_u64()
+            let bit: u32 = 1u32 << (c.cell & 31)
+            if w.settled[row] & bit == 0 {
+                w.settled[row] |= bit
+                same.push(c.cell)
+            }
+            i = c.next
+        }
+        if volume + same.len() > VOLUME {
+            same.sort_by { (a: u32, b: u32) -> std.Ordering => order_of(b).cmp(order_of(a)) }
+            same.truncate(VOLUME - volume)
+        }
+        volume += same.len()
+        for cell in same { w.filled[(cell >> 5).to_u64()] |= 1u32 << (cell & 31) }
+        if volume == VOLUME { return }
+        for cell in same { w.spread(g, cell, distance) }
+    }
+}
+
+/// Lets the free cells around one wait for their turn.
+@overflow(wrap)
+priv fn Growth.spread(mut w: Growth, g: Grid, cell: u32, distance: u64) {
+    let x: u32 = cell & 31
+    let y: u64 = (cell >> 5).to_u64() & 31
+    let z: u64 = (cell >> 10).to_u64()
+    let row: u64 = (cell >> 5).to_u64()
+    // Along x, a cell that is not free also closes the ways past it.
+    let ways: u32 = g.free[row] & (((7u64 << x) >> 1).to_u32())
+    for dz in 0..3u64 {
+        if z + dz < 1 || z + dz > 32 { continue }
+        let layer: u64 = row + dz * 32 - 32
+        // A diagonal step may not squeeze between two walls.
+        if (g.free[layer] >> x) & 1 == 0 { continue }
+        for dy in 0..3u64 {
+            if y + dy < 1 || y + dy > 32 || (g.free[row + dy - 1] >> x) & 1 == 0 { continue }
+            let to: u64 = layer + dy - 1
+            let open: u32 = ways & g.free[to] & ~w.settled[to]
+            let turns: u64 = (if dz != 1 { 1 } else { 0 }) + (if dy != 1 { 1 } else { 0 })
+            while open != 0 {
+                let at: u32 = open.trailing_zeros()
+                open &= open - 1
+                let far: u64 = distance + STEPS[turns + (if at != x { 1 } else { 0 })]
+                let next: u32 = (to.to_u32() << 5) | at
+                if far > REACH || far >= w.near[next.to_u64()].to_u64() { continue }
+                w.near[next.to_u64()] = far.to_u16()
+                w.waiting.push(Waiting { cell: next, next: w.heads[far] })
+                w.heads[far] = w.waiting.len().to_u32()
+            }
+        }
+    }
+}
+
+/// How far it is to a cell that differs in this many directions.
+priv const STEPS: [u64; 4] = [0, 100, 141, 173]

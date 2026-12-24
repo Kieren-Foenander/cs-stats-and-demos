@@ -1,0 +1,214 @@
+namespace omarcs.facts
+
+// The clouds against a version that goes from cell to cell.
+
+priv const SIDE: u32 = 32
+priv const CELLS: u64 = 32768
+priv const MOST_CELLS: u64 = 800
+priv const FURTHEST: u32 = 1100
+
+priv const FREE: u8 = 1
+priv const SOLID: u8 = 2
+
+@overflow(wrap)
+priv fn plainly_unwoven(value: u32, axis: u32) -> u32 {
+    let v: u32 = value >> axis
+    (v & 1) | ((v >> 2) & 2) | ((v >> 4) & 4)
+}
+
+/// Reads the grid. Cells that were never sent stay zero.
+@overflow(wrap)
+priv fn read_grid(frames: [u8], mut grid: Vec<u8>) -> bool {
+    let at: u64 = 0
+    while frames.len() - at >= 4 {
+        let size: u64 = frames[at + 2].to_u64() | (frames[at + 3].to_u64() << 8)
+        at += 4
+        if frames.len() - at < size { return false }
+        if size < 2 { return false }
+        let end: u64 = at + size
+        let flags: u8 = frames[at + 1]
+        let p: u64 = at + 2
+        at = end
+        if flags & 1 != 0 {
+            // The puffs it starts with, eight bytes each.
+            if p >= end { return false }
+            p += 1 + frames[p].to_u64() * 8
+            if p > end { return false }
+        }
+        if flags & 2 == 0 { continue }
+        if end - p < 2 { return false }
+        let count: u64 = frames[p].to_u64() | (frames[p + 1].to_u64() << 8)
+        p += 2
+        if end - p < count * 10 { return false }
+        for _ in 0..count {
+            let number: u32 = frames[p].to_u32() | (frames[p + 1].to_u32() << 8)
+            let x: u32 = plainly_unwoven(number, 0) * 4
+            let y: u32 = plainly_unwoven(number, 1) * 4
+            let z: u32 = plainly_unwoven(number, 2) * 4
+            for bit in 0..64u32 {
+                let solid: bool = (frames[p + 2 + (bit / 8).to_u64()] >> (bit % 8).to_u8()) & 1 == 1
+                let cx: u32 = x + plainly_unwoven(bit, 0)
+                let cy: u32 = y + plainly_unwoven(bit, 1)
+                let cz: u32 = z + plainly_unwoven(bit, 2)
+                if cx < SIDE && cy < SIDE && cz < SIDE {
+                    grid[(cx + cy * SIDE + cz * SIDE * SIDE).to_u64()] = if solid { SOLID } else { FREE }
+                }
+            }
+            p += 10
+        }
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn plain_order_of(cell: u32) -> u32 { ((cell & 31) << 10) | (cell & 0x3e0) | (cell >> 10) }
+
+/// The same as `cloud`, one cell after the other.
+@overflow(wrap)
+priv fn plain_cloud(frames: [u8], mut out: Vec<u8>) -> bool {
+    out.clear()
+    let grid: Vec<u8> = Vec.filled(CELLS, 0u8)
+    if !read_grid(frames, mut grid) { return false }
+    // The centre is a corner between cells, on the floor more often than not.
+    let start: u32 = 0xffff_ffff
+    for z in [16u32, 17, 15, 18] {
+        for corner in [16u32 + 16 * 32, 15 + 16 * 32, 16 + 15 * 32, 15 + 15 * 32] {
+            if start == 0xffff_ffff && grid[(corner + z * 1024).to_u64()] == FREE { start = corner + z * 1024 }
+        }
+    }
+    if start == 0xffff_ffff { return false }
+    for _ in 0..CLOUD { out.push(0) }
+    let settled: Vec<bool> = Vec.filled(CELLS, false)
+    // Cells that wait at each distance, as lists: whole hundredths, so there
+    // are few of them.
+    let heads: Vec<u32> = Vec.filled(FURTHEST.to_u64() + 1, 0u32)
+    let cells: Vec<u32> = [start]
+    let next: Vec<u32> = [0]
+    heads[0] = 1
+    let volume: u64 = 0
+    let same: Vec<u32> = []
+    for distance in 0..FURTHEST + 1 {
+        let i: u32 = heads[distance.to_u64()]
+        if i == 0 { continue }
+        same.clear()
+        while i != 0 {
+            let cell: u32 = cells[(i - 1).to_u64()]
+            if !settled[cell.to_u64()] {
+                settled[cell.to_u64()] = true
+                same.push(cell)
+            }
+            i = next[(i - 1).to_u64()]
+        }
+        if volume + same.len() > MOST_CELLS { same.sort_by { (a: u32, b: u32) -> std.Ordering => plain_order_of(b).cmp(plain_order_of(a)) } }
+        for cell in same {
+            out[(cell / 8).to_u64()] |= 1u8 << (cell % 8).to_u8()
+            volume += 1
+            if volume == MOST_CELLS { break }
+            let x: i32 = (cell & 31).to_i32()
+            let y: i32 = ((cell >> 5) & 31).to_i32()
+            let z: i32 = (cell >> 10).to_i32()
+            for dz in -1..2i32 {
+                if z + dz < 0 || z + dz > 31 || grid[(cell.to_i32() + dz * 1024).to_u64()] != FREE { continue }
+                for dy in -1..2i32 {
+                    if y + dy < 0 || y + dy > 31 || grid[(cell.to_i32() + dy * 32).to_u64()] != FREE { continue }
+                    for dx in -1..2i32 {
+                        // A diagonal step may not squeeze between two walls.
+                        if x + dx < 0 || x + dx > 31 || grid[(cell.to_i32() + dx).to_u64()] != FREE { continue }
+                        let to: u64 = (cell.to_i32() + dx + dy * 32 + dz * 1024).to_u64()
+                        if settled[to] || grid[to] != FREE { continue }
+                        let parts: i32 = dx * dx + dy * dy + dz * dz
+                        let far: u32 = distance + (if parts == 1 { 100 } else if parts == 2 { 141 } else { 173 })
+                        if far > FURTHEST { continue }
+                        cells.push(to.to_u32())
+                        next.push(heads[far.to_u64()])
+                        heads[far.to_u64()] = cells.len().to_u32()
+                    }
+                }
+            }
+        }
+        if volume >= MOST_CELLS { break }
+    }
+    for cell in 0..CELLS.to_u32() {
+        if (out[(cell / 8).to_u64()] >> (cell % 8).to_u8()) & 1 == 0 { continue }
+        let x: i32 = (cell & 31).to_i32()
+        let y: i32 = ((cell >> 5) & 31).to_i32()
+        let z: i32 = (cell >> 10).to_i32()
+        for dz in -1..2i32 {
+            if z + dz < 0 || z + dz > 31 { continue }
+            for dy in -1..2i32 {
+                if y + dy < 0 || y + dy > 31 { continue }
+                for dx in -1..2i32 {
+                    if x + dx < 0 || x + dx > 31 { continue }
+                    let to: u64 = (cell.to_i32() + dx + dy * 32 + dz * 1024).to_u64()
+                    if grid[to] == SOLID { out[4096 + to / 8] |= 1u8 << (to % 8).to_u8() }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Numbers that look like chance, the same ones every time.
+priv struct Dice { state: u64 }
+
+@overflow(wrap)
+priv fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    (d.state >> 33) % sides
+}
+
+/// A grid the way the game sends it, over a few frames: ground below the middle,
+/// and `walls` of a hundred cells solid. Some blocks are never sent.
+@overflow(wrap)
+priv fn made_grid(mut d: Dice, walls: u64, ground: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let number: u64 = 0
+    while number < 512 {
+        let blocks: u64 = 1 + d.roll(200)
+        if number + blocks > 512 { blocks = 512 - number }
+        let puffs: u64 = d.roll(3)
+        let sent: Vec<u8> = []
+        let count: u64 = 0
+        for _ in 0..blocks {
+            // The third bits of a number are its height.
+            let low: bool = plainly_unwoven(number.to_u32(), 2) < 4
+            let cells: u64 = 0
+            for bit in 0..64u64 { if d.roll(100) < walls { cells |= 1u64 << bit } }
+            if low && ground { cells = 0xffff_ffff_ffff_ffff }
+            if d.roll(40) != 0 {
+                sent.push_u16_le(number.to_u16())
+                sent.push_u64_le(cells)
+                count += 1
+            }
+            number += 1
+        }
+        out.push_u16_le(d.roll(65536).to_u16())
+        out.push_u16_le((2 + (if puffs > 0 { 1 + puffs * 8 } else { 0 }) + 2 + sent.len()).to_u16())
+        out.push(d.roll(256).to_u8())
+        out.push(if puffs > 0 { 3 } else { 2 })
+        if puffs > 0 {
+            out.push(puffs.to_u8())
+            for _ in 0..puffs * 8 { out.push(d.roll(256).to_u8()) }
+        }
+        out.push_u16_le(count.to_u16())
+        out.append_copy(sent)
+    }
+    out
+}
+
+test "a cloud is the same as cell by cell" (seed: u64) {
+    let d: Dice = Dice { state: seed + 1 }
+    let fast: Vec<u8> = []
+    let plain: Vec<u8> = []
+    for walls in [0u64, 3, 15, 40, 90] {
+        let grid: Vec<u8> = made_grid(mut d, walls, d.roll(2) == 0)
+        let found: bool = cloud(grid.view_of(), mut fast)
+        assert found == plain_cloud(grid.view_of(), mut plain)
+        assert std.bytes.eq(fast.view_of(), plain.view_of())
+        assert !found || fast.len() == CLOUD
+        // Cut off anywhere, both give up or both see the same grid.
+        let cut: u64 = d.roll(grid.len())
+        assert cloud(grid.view_of()[0..cut], mut fast) == plain_cloud(grid.view_of()[0..cut], mut plain)
+        assert std.bytes.eq(fast.view_of(), plain.view_of())
+    }
+}

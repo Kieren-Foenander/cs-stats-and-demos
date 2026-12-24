@@ -1,0 +1,275 @@
+namespace omarcs.demo
+
+/// Where a value sits: a position in the class, then in the structure or list
+/// found there, and so on.
+@derive(Copy)
+pub struct Path {
+    pub at: [i32; 8] = [-1, 0, 0, 0, 0, 0, 0, 0]
+    /// Level the path ends on.
+    pub last: u64 = 0
+}
+
+/// Values lie at most this many levels down.
+pub const DEEPEST: u64 = 5
+
+/// Ends the paths of an entity.
+pub const OP_STOP: u8 = 39
+
+struct Code { op: u8, bits: str }
+
+/// The Huffman code of every path operation, first bit first.
+const CODES: [Code; 40] = [
+    Code { op: 0, bits: "0" }, Code { op: 39, bits: "10" }, Code { op: 1, bits: "1110" }, Code { op: 11, bits: "1111" },
+    Code { op: 8, bits: "11000" }, Code { op: 4, bits: "11010" }, Code { op: 2, bits: "110010" }, Code { op: 29, bits: "110011" },
+    Code { op: 9, bits: "11011100" }, Code { op: 7, bits: "11011010" }, Code { op: 32, bits: "11011110" },
+    Code { op: 10, bits: "11011001" }, Code { op: 3, bits: "11011111" }, Code { op: 30, bits: "110110000" },
+    Code { op: 31, bits: "110111010" }, Code { op: 12, bits: "110110110" }, Code { op: 26, bits: "110111011" },
+    Code { op: 37, bits: "110110111" }, Code { op: 38, bits: "1101100010" }, Code { op: 36, bits: "11011000111" },
+    Code { op: 5, bits: "110110001101" }, Code { op: 27, bits: "110110001100001" }, Code { op: 6, bits: "110110001100101" },
+    Code { op: 35, bits: "1101100011000000" }, Code { op: 34, bits: "1101100011000001" },
+    Code { op: 25, bits: "1101100011000100" }, Code { op: 24, bits: "1101100011000101" },
+    Code { op: 33, bits: "1101100011000110" }, Code { op: 28, bits: "1101100011000111" },
+    Code { op: 13, bits: "1101100011001000" }, Code { op: 15, bits: "11011000110010010" },
+    Code { op: 14, bits: "11011000110010011" }, Code { op: 21, bits: "11011000110011000" },
+    Code { op: 20, bits: "11011000110011001" }, Code { op: 23, bits: "11011000110011010" },
+    Code { op: 22, bits: "11011000110011011" }, Code { op: 17, bits: "11011000110011100" },
+    Code { op: 16, bits: "11011000110011101" }, Code { op: 19, bits: "11011000110011110" },
+    Code { op: 18, bits: "11011000110011111" },
+]
+
+priv const NEAR_BITS: u64 = 12
+/// Every longer code starts with these 12 bits.
+priv const FAR_PREFIX: u64 = 0b0011_0001_1011
+
+/// Decodes path operations. Codes of up to 12 bits take one look, the handful
+/// of longer ones, which hardly ever occur, a second.
+pub struct Codes {
+    /// By the next 12 bits: the operation, and the length of its code above it.
+    near: Vec<u16>
+    /// By the 5 bits after that.
+    far: Vec<u16>
+}
+
+@overflow(wrap)
+pub fn Codes.new() -> Codes {
+    let c: Codes = Codes { near: Vec.filled(1 << NEAR_BITS, 0u16), far: Vec.filled(32, 0u16) }
+    for code in CODES {
+        let len: u64 = code.bits.len()
+        let value: u64 = 0
+        for i in 0..len { if code.bits.byte(i) == 49 { value |= 1u64 << i } }
+        let entry: u16 = code.op.to_u16() | (len.to_u16() << 8)
+        if len <= NEAR_BITS {
+            for rest in 0..(1u64 << (NEAR_BITS - len)) { c.near[value | (rest << len)] = entry }
+        } else {
+            let short: u64 = len - NEAR_BITS
+            for rest in 0..(1u64 << (5 - short)) { c.far[(value >> NEAR_BITS) | (rest << short)] = entry }
+        }
+    }
+    c
+}
+
+/// The operation at the start of `w`, with the length of its code above it.
+@inline(always)
+@overflow(wrap)
+pub fn Codes.at(c: Codes, w: u64) -> u32 {
+    let e: u16 = c.near[w & 4095]
+    if e == 0 { return c.far[(w >> NEAR_BITS) & 31].to_u32() }
+    e.to_u32()
+}
+
+/// A number in 3 to 35 bits, small ones first.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.path_number(mut b: Bits, d: [u8]) -> i32 {
+    let w: u64 = b.peek(d)
+    if w & 1 != 0 {
+        b.at += 3
+        return ((w >> 1) & 3).to_i32()
+    }
+    if w & 2 != 0 {
+        b.at += 6
+        return ((w >> 2) & 15).to_i32()
+    }
+    if w & 4 != 0 {
+        b.at += 13
+        return ((w >> 3) & 1023).to_i32()
+    }
+    if w & 8 != 0 {
+        b.at += 21
+        return ((w >> 4) & 0x1_ffff).to_i32()
+    }
+    b.at += 35
+    ((w >> 4) & 0x7fff_ffff).to_i32()
+}
+
+/// The next `n` bits, at most 32.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.bits(mut b: Bits, d: [u8], n: u64) -> u32 {
+    let w: u64 = b.peek(d) & ((1u64 << n) - 1)
+    b.at += n
+    w.to_u32()
+}
+
+/// A varint that keeps small negative numbers short. Like the Rust parser it
+/// keeps the sign of a value that fills all 32 bits.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.signed(mut b: Bits, d: [u8]) -> i32 {
+    let v: i32 = b.varint(d).to_i32()
+    (v >> 1) ^ -(v & 1)
+}
+
+priv fn Path.push(mut p: Path, at: i32) fails { Broken } {
+    if p.last >= 6 { fail Broken.Malformed }
+    p.last += 1
+    p.at[p.last] = at
+}
+
+priv fn Path.pop(mut p: Path, n: u64) fails { Broken } {
+    if n > p.last { fail Broken.Malformed }
+    p.last -= n
+}
+
+/// Applies one operation, the way the engine defines it.
+@overflow(wrap)
+pub fn Path.apply(mut p: Path, op: u32, d: [u8], mut b: Bits) fails { Broken } {
+    match op {
+        0 => { p.at[p.last] += 1 }
+        1 => { p.at[p.last] += 2 }
+        2 => { p.at[p.last] += 3 }
+        3 => { p.at[p.last] += 4 }
+        4 => { p.at[p.last] += b.path_number(d) + 5 }
+        5 => { p.push(0)? }
+        6 => { p.push(b.path_number(d))? }
+        7 => {
+            p.at[p.last] += 1
+            p.push(0)?
+        }
+        8 => {
+            p.at[p.last] += 1
+            p.push(b.path_number(d))?
+        }
+        9 => {
+            p.at[p.last] += b.path_number(d)
+            p.push(0)?
+        }
+        10 => {
+            p.at[p.last] += b.path_number(d) + 2
+            p.push(b.path_number(d) + 1)?
+        }
+        11 => {
+            p.at[p.last] += b.bits(d, 3).to_i32() + 2
+            p.push(b.bits(d, 3).to_i32() + 1)?
+        }
+        12 => {
+            p.at[p.last] += b.bits(d, 4).to_i32() + 2
+            p.push(b.bits(d, 4).to_i32() + 1)?
+        }
+        13 => { for _ in 0..2u64 { p.push(b.path_number(d))? } }
+        14 => { for _ in 0..2u64 { p.push(b.bits(d, 5).to_i32())? } }
+        15 => { for _ in 0..3u64 { p.push(b.path_number(d))? } }
+        16 => { for _ in 0..3u64 { p.push(b.bits(d, 5).to_i32())? } }
+        17 => {
+            p.at[p.last] += 1
+            for _ in 0..2u64 { p.push(b.path_number(d))? }
+        }
+        18 => {
+            p.at[p.last] += 1
+            for _ in 0..2u64 { p.push(b.bits(d, 5).to_i32())? }
+        }
+        19 => {
+            p.at[p.last] += 1
+            for _ in 0..3u64 { p.push(b.path_number(d))? }
+        }
+        20 => {
+            p.at[p.last] += 1
+            for _ in 0..3u64 { p.push(b.bits(d, 5).to_i32())? }
+        }
+        21 => {
+            p.at[p.last] += b.ubit_var(d).to_i32() + 2
+            for _ in 0..2u64 { p.push(b.path_number(d))? }
+        }
+        22 => {
+            p.at[p.last] += b.ubit_var(d).to_i32() + 2
+            for _ in 0..2u64 { p.push(b.bits(d, 5).to_i32())? }
+        }
+        23 => {
+            p.at[p.last] += b.ubit_var(d).to_i32() + 2
+            for _ in 0..3u64 { p.push(b.path_number(d))? }
+        }
+        24 => {
+            p.at[p.last] += b.ubit_var(d).to_i32() + 2
+            for _ in 0..3u64 { p.push(b.bits(d, 5).to_i32())? }
+        }
+        25 => {
+            let n: u32 = b.ubit_var(d)
+            p.at[p.last] += b.ubit_var(d).to_i32()
+            for _ in 0..n { p.push(b.path_number(d))? }
+        }
+        26 => {
+            for i in 0..p.last + 1 { if b.bits(d, 1) != 0 { p.at[i] += b.signed(d) + 1 } }
+            let n: u32 = b.ubit_var(d)
+            for _ in 0..n { p.push(b.path_number(d))? }
+        }
+        27 => {
+            p.pop(1)?
+            p.at[p.last] += 1
+        }
+        28 => {
+            p.pop(1)?
+            p.at[p.last] += b.path_number(d) + 1
+        }
+        29 => {
+            p.last = 0
+            p.at[0] += 1
+        }
+        30 => {
+            p.last = 0
+            p.at[0] += b.path_number(d) + 1
+        }
+        31 => {
+            p.last = 0
+            p.at[0] += b.bits(d, 3).to_i32() + 1
+        }
+        32 => {
+            p.last = 0
+            p.at[0] += b.bits(d, 6).to_i32() + 1
+        }
+        33 => {
+            p.pop(b.path_number(d).to_u64())?
+            p.at[p.last] += 1
+        }
+        34 => {
+            p.pop(b.path_number(d).to_u64())?
+            p.at[p.last] += b.signed(d)
+        }
+        35 => {
+            p.pop(b.path_number(d).to_u64())?
+            for i in 0..p.last + 1 { if b.bits(d, 1) != 0 { p.at[i] += b.signed(d) } }
+        }
+        36 => { for i in 0..p.last + 1 { if b.bits(d, 1) != 0 { p.at[i] += b.signed(d) } } }
+        37 => {
+            if p.last == 0 { fail Broken.Malformed }
+            p.at[p.last - 1] += 1
+        }
+        38 => { for i in 0..p.last + 1 { if b.bits(d, 1) != 0 { p.at[i] += b.bits(d, 4).to_i32() - 7 } } }
+        _ => { fail Broken.Malformed }
+    }
+}
+
+/// The entry a path of `class` leads to.
+@overflow(wrap)
+pub fn Schema.entry_at(s: Schema, class: Below, p: Path) -> u64 fails { Broken } {
+    let below: Below = class
+    let at: u64 = 0
+    if p.last > DEEPEST { fail Broken.Malformed }
+    for i in 0..p.last + 1 {
+        let step: u32 = p.at[i].to_u32()
+        let within: u32 = if below.mask == 0 { 0 } else { step }
+        if within >= below.count.to_u32() { fail Broken.Malformed }
+        at = (below.first + within).to_u64()
+        if i < p.last { below = s.below[at] }
+    }
+    at
+}

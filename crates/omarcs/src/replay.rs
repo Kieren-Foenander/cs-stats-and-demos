@@ -12,7 +12,8 @@ use parser::second_pass::replay::{ReplayLog, SoundStart};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::match_facts::PlayerId;
-use entities::{Entities, Life, definition_name};
+pub(crate) use entities::definition_name;
+use entities::{Entities, Life};
 
 /// A value and the ticks at which it became something else.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -188,7 +189,7 @@ pub struct Grenade {
     /// The 20 unit cells a smoke fills, see [`smoke::Cloud`].
     pub cloud: Option<smoke::Cloud>,
     #[serde(skip)]
-    entity: i32,
+    pub(crate) entity: i32,
 }
 
 #[derive(Clone, Debug, Serialize)]

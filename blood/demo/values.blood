@@ -1,0 +1,221 @@
+namespace omarcs.demo
+
+/// Moves past a value without reading it.
+@inline(always)
+@overflow(wrap)
+pub fn Schema.skip(s: Schema, entry: u64, step: u32, d: [u8], mut b: Bits) fails { Broken } {
+    if step & STEP_SLOW != 0 { return s.skip_slow(entry, step, d, mut b)? }
+    if step & STEP_VARINT != 0 { return b.skip_varint(d) }
+    b.at += (step & 255).to_u64()
+}
+
+/// Moves past a varint of any length.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.skip_varint(mut b: Bits, d: [u8]) {
+    // One look shows seven bytes. Only 64-bit numbers take more, ten at most.
+    let ends: u64 = ~b.peek(d) & 0x80_8080_8080_8080
+    if ends == 0 {
+        b.at += 56
+        ends = (~b.peek(d) & 0x8080) | 0x80_0000
+    }
+    b.at += ends.trailing_zeros() + 1
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn Schema.skip_slow(s: Schema, entry: u64, step: u32, d: [u8], mut b: Bits) fails { Broken } {
+    match step_kind(step) {
+        QUANTIZED => { let _ = s.quantized[s.scale[entry].to_u64()].read(d, mut b) }
+        STRING => { while b.bits(d, 8) != 0 { if b.at >= b.end { fail Broken.CutShort } } }
+        BLOCK => {
+            let size: u64 = b.varint(d).to_u64()
+            b.at += size * 8
+        }
+        GAME_MODE => {
+            b.at += 1
+            let _ = b.ubit_var(d)
+        }
+        NORMAL => { let _ = b.normal(d) }
+        COORD => { let _ = b.coord(d) }
+        VECTOR_COORD => { for _ in 0..3u64 { let _ = b.coord(d) } }
+        ANGLES_COORD => {
+            let has: u32 = b.bits(d, 3)
+            for i in 0..3u32 { if (has >> i) & 1 != 0 { let _ = b.coord(d) } }
+        }
+        ANGLES_PRECISE => {
+            let has: u32 = b.bits(d, 3)
+            b.at += has.popcount().to_u64() * 20
+        }
+        _ => { fail Broken.Malformed }
+    }
+}
+
+/// A coordinate: 14 bits and 5 bits of fraction, each only when not zero.
+@overflow(wrap)
+pub fn Bits.coord(mut b: Bits, d: [u8]) -> f32 {
+    let has: u32 = b.bits(d, 2)
+    if has == 0 { return 0.0 }
+    let negative: bool = b.bits(d, 1) != 0
+    let whole: u32 = if has & 1 != 0 { b.bits(d, 14) + 1 } else { 0 }
+    let part: u32 = if has & 2 != 0 { b.bits(d, 5) } else { 0 }
+    let value: f32 = whole.to_f32() + part.to_f32() * (1.0 / 32.0)
+    if negative { -value } else { value }
+}
+
+/// A direction, of which the third part follows from the other two.
+@overflow(wrap)
+pub fn Bits.normal(mut b: Bits, d: [u8]) -> [f32; 3] {
+    let has: u32 = b.bits(d, 2)
+    let x: f32 = if has & 1 != 0 { b.normal_part(d) } else { 0.0 }
+    let y: f32 = if has & 2 != 0 { b.normal_part(d) } else { 0.0 }
+    let negative: bool = b.bits(d, 1) != 0
+    let sum: f32 = x * x + y * y
+    let z: f32 = if sum < 1.0 { (1.0 - sum).sqrt() } else { 0.0 }
+    [x, y, if negative { -z } else { z }]
+}
+
+/// The Rust parser subtracts the one outside the division, and the facts keep that.
+@overflow(wrap)
+priv fn Bits.normal_part(mut b: Bits, d: [u8]) -> f32 {
+    let w: u32 = b.bits(d, 12)
+    let value: f32 = ((w >> 1).to_f64() * (1.0 / 2048.0 - 1.0)).to_f32()
+    if w & 1 != 0 { -value } else { value }
+}
+
+// What a value turns out to be. The Rust parser keeps the same types apart.
+pub const IS_NOTHING: u8 = 0
+pub const IS_U32: u8 = 1
+pub const IS_I32: u8 = 2
+pub const IS_U64: u8 = 3
+pub const IS_BOOL: u8 = 4
+pub const IS_F32: u8 = 5
+pub const IS_VECTOR: u8 = 6
+pub const IS_TEXT: u8 = 7
+
+/// One value that is needed. A text lies in the buffer given to `Schema.read`.
+@derive(Copy)
+pub struct Value {
+    pub form: u8 = 0
+    pub number: u64 = 0
+    pub vector: [f32; 3] = [0.0, 0.0, 0.0]
+}
+
+priv fn number(form: u8, n: u64) -> Value { Value { form, number: n } }
+priv fn float(x: f32) -> Value { Value { form: IS_F32, vector: [x, 0.0, 0.0] } }
+priv fn vector(v: [f32; 3]) -> Value { Value { form: IS_VECTOR, vector: v } }
+
+@inline(always)
+pub fn Value.f32(v: Value) -> f32 { v.vector[0] }
+
+/// The number of a value that is one and is not negative.
+pub fn Value.u32(v: Value) -> Option<u32> {
+    if v.form == IS_U32 { return .Some(v.number.to_u32()) }
+    if v.form == IS_I32 && v.number.to_i64() >= 0 { return .Some(v.number.to_u32()) }
+    .None
+}
+
+pub fn Value.i32(v: Value) -> Option<i32> {
+    if v.form == IS_I32 { return .Some(v.number.to_i32()) }
+    if v.form == IS_U32 && v.number < 0x8000_0000 { return .Some(v.number.to_i32()) }
+    .None
+}
+
+/// A float as it stands in the stream.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.float(mut b: Bits, d: [u8]) -> f32 {
+    let w: u32 = b.peek(d).to_u32()
+    b.at += 32
+    std.f32.from_bits(w)
+}
+
+@overflow(wrap)
+priv fn Bits.three(mut b: Bits, d: [u8]) -> [f32; 3] {
+    let x: f32 = b.float(d)
+    let y: f32 = b.float(d)
+    let z: f32 = b.float(d)
+    [x, y, z]
+}
+
+/// An angle in twenty bits.
+@inline(always)
+@overflow(wrap)
+priv fn Bits.angle(mut b: Bits, d: [u8]) -> f32 {
+    b.bits(d, 20).to_f32() * 360.0 / 1048576.0 - 180.0
+}
+
+/// Reads a value of a kind that most of the needed ones have, or any other.
+@overflow(wrap)
+pub fn Schema.read(s: Schema, entry: u64, step: u32, d: [u8], mut b: Bits, mut text: Vec<u8>) -> Value fails { Broken } {
+    match step_kind(step) {
+        UNSIGNED => number(IS_U32, b.varint(d).to_u64())
+        SIGNED => number(IS_I32, b.signed(d).to_i64().to_u64())
+        UNSIGNED64 => number(IS_U64, b.varint64(d))
+        AMMO => {
+            let n: u64 = b.varint(d).to_u64()
+            number(IS_U32, if n > 0 { n - 1 } else { 0 })
+        }
+        SIM_TIME => float(b.varint(d).to_f32() * (1.0 / 30.0))
+        BOOL => number(IS_BOOL, b.bits(d, 1).to_u64())
+        FLOAT32 => float(b.float(d))
+        VECTOR => vector(b.three(d))
+        EYE_ANGLES => vector(b.three(d))
+        BYTE => number(IS_U32, b.bits(d, 8).to_u64())
+        SIGNED_BYTE => number(IS_I32, b.bits(d, 8).to_u8().to_i8().to_i64().to_u64())
+        BYTE64 => number(IS_U64, b.bits(d, 8).to_u64())
+        FIXED64 => {
+            let low: u64 = b.bits(d, 32).to_u64()
+            number(IS_U64, low | (b.bits(d, 32).to_u64() << 32))
+        }
+        ANGLES_BITS => {
+            let each: u64 = ((step & 255) / 3).to_u64()
+            let x: f32 = std.f32.from_bits(b.bits(d, each))
+            let y: f32 = std.f32.from_bits(b.bits(d, each))
+            vector([x, y, std.f32.from_bits(b.bits(d, each))])
+        }
+        QUANTIZED => float(s.quantized[s.scale[entry].to_u64()].read(d, mut b))
+        COORD => float(b.coord(d))
+        VECTOR_COORD => {
+            let x: f32 = b.coord(d)
+            let y: f32 = b.coord(d)
+            vector([x, y, b.coord(d)])
+        }
+        NORMAL => vector(b.normal(d))
+        ANGLES_COORD => {
+            let has: u32 = b.bits(d, 3)
+            let v: [f32; 3] = [0.0, 0.0, 0.0]
+            for i in 0..3u64 { if (has >> i.to_u32()) & 1 != 0 { v[i] = b.coord(d) } }
+            vector(v)
+        }
+        ANGLES_PRECISE => {
+            let has: u32 = b.bits(d, 3)
+            let v: [f32; 3] = [0.0, 0.0, 0.0]
+            for i in 0..3u64 { if (has >> i.to_u32()) & 1 != 0 { v[i] = b.angle(d) } }
+            vector(v)
+        }
+        STRING => {
+            text.clear()
+            loop {
+                if b.at >= b.end { fail Broken.CutShort }
+                let c: u32 = b.bits(d, 8)
+                if c == 0 { break }
+                text.push(c.to_u8())
+            }
+            Value { form: IS_TEXT }
+        }
+        BLOCK => {
+            text.clear()
+            let size: u64 = b.varint(d).to_u64()
+            if size * 8 > b.left() { fail Broken.CutShort }
+            for _ in 0..size { text.push(b.bits(d, 8).to_u8()) }
+            Value { form: IS_TEXT }
+        }
+        GAME_MODE => {
+            let is: u64 = b.bits(d, 1).to_u64()
+            let _ = b.ubit_var(d)
+            number(IS_BOOL, is)
+        }
+        _ => { fail Broken.Malformed }
+    }
+}

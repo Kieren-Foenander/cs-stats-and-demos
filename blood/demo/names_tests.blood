@@ -1,0 +1,16 @@
+namespace omarcs.demo
+
+test "names keep their number" {
+    let n: Names = Names {}
+    assert n.find("m_iHealth") == NO_NAME
+    assert n.add("m_iHealth") == 0
+    assert n.add("m_iTeamNum") == 1
+    assert n.add("") == 2
+    assert n.add("m_iHealth") == 0
+    for i in 0..500u64 { assert n.add("name $i") == (i + 3).to_u32() }
+    assert n.find("name 499") == 502
+    assert n.find("") == 2
+    assert n.find("m_iHealt") == NO_NAME
+    assert std.bytes.eq(n.at(1), "m_iTeamNum")
+    assert n.len() == 503
+}

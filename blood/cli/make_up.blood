@@ -1,0 +1,20 @@
+namespace omarcs
+
+/// Writes a Demo that nobody played, to compare the parsers on what chance puts
+/// in there.
+fn make_up_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let args: Vec<str> = std.os.args()
+    if args.len() < 4 {
+        std.sys.Stdio.eprintln("usage: omarcs make-up OUT SEED TICKS")
+        return 2
+    }
+    let seed: u64 = omarcs.demo.number_of(args[2])
+    let ticks: u64 = omarcs.demo.number_of(args[3])
+    try {
+        let demo: Vec<u8> = omarcs.demo.make_up(seed, ticks, 1 + seed % 3, 1u64 << (seed % 5) * 2, seed % 2 == 1)?
+        std.sys.Fs.write_atomic(args[1], demo.view_of())?
+        0
+    } catch {
+        _ => { std.sys.Stdio.eprintln("cannot write the Demo"); 1 }
+    }
+}

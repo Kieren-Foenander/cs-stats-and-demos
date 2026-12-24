@@ -1,0 +1,99 @@
+namespace omarcs
+
+// Counts what a Demo is made of: frames by kind and messages by type. This is
+// where docs/blood.md takes its profile from.
+
+@overflow(wrap)
+priv fn messages(d: [u8], len: u64, mut counts: Vec<u64>, mut bytes: Vec<u64>) {
+    let b: omarcs.demo.Bits = omarcs.demo.Bits { at: 0, end: len * 8 }
+    while b.left() > 8 {
+        let kind: u64 = b.ubit_var(d).to_u64()
+        let size: u64 = b.varint(d).to_u64()
+        if kind < counts.len() {
+            counts[kind] += 1
+            bytes[kind] += size
+        }
+        b.at += size * 8
+    }
+}
+
+/// The bytes of field `want` of a protobuf message.
+pub fn field_bytes(d: [u8], want: u32) -> (u64, u64) fails { omarcs.demo.Broken } {
+    let at: u64 = 0
+    while at < d.len() {
+        let tag: u32 = omarcs.demo.varint(d, mut at)?
+        let wire: u32 = tag & 7
+        if wire == 2 {
+            let size: u64 = omarcs.demo.varint(d, mut at)?.to_u64()
+            if tag >> 3 == want { return (at, size) }
+            at += size
+        } else if wire == 0 {
+            let _ = omarcs.demo.varint(d, mut at)?
+        } else if wire == 5 {
+            at += 4
+        } else if wire == 1 {
+            at += 8
+        } else {
+            fail omarcs.demo.Broken.Malformed
+        }
+    }
+    (0, 0)
+}
+
+fn stat_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    try {
+        let map: std.ReadMap = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.os.args()[1]))?
+        defer std.ReadMap.close(move map) ?? ()
+        let d: [u8] = map.view_of()
+        let kinds: Vec<u64> = []
+        let sizes: Vec<u64> = []
+        let raw: Vec<u64> = []
+        for _ in 0..64 { kinds.push(0); sizes.push(0); raw.push(0) }
+        let counts: Vec<u64> = []
+        let bytes: Vec<u64> = []
+        let full_counts: Vec<u64> = []
+        let full_bytes: Vec<u64> = []
+        for _ in 0..512 { counts.push(0); bytes.push(0); full_counts.push(0); full_bytes.push(0) }
+        let out: std.bytes.Bytes = std.bytes.Bytes.zeroed(64_000_000)
+        let at: u64 = omarcs.demo.HEADER_LEN
+        while at < d.len() {
+            let f: omarcs.demo.Frame = omarcs.demo.frame_at(d, at)?
+            at = f.end()
+            if f.kind() == omarcs.demo.DEM_STOP || at > d.len() { break }
+            let k: u64 = f.kind().to_u64()
+            kinds[k] += 1
+            sizes[k] += f.size
+            let n: u64 = f.size
+            if f.is_compressed() {
+                n = snappy.decompress_slice(d[f.at..at], mut out.slice_mut(0, 63_000_000))?
+            } else {
+                out.copy_from_slice(0, d, f.at, f.size)
+            }
+            raw[k] += n
+            if f.kind() == omarcs.demo.DEM_PACKET || f.kind() == omarcs.demo.DEM_SIGNON_PACKET {
+                let (from, size) = field_bytes(out.view_range(0, n), 3)?
+                messages(out.view_range(from, 64_000_000), size, mut counts, mut bytes)
+            }
+            if f.kind() == omarcs.demo.DEM_FULL_PACKET {
+                let (outer, outer_size) = field_bytes(out.view_range(0, n), 2)?
+                let (from, size) = field_bytes(out.view_range(outer, outer + outer_size), 3)?
+                messages(out.view_range(outer + from, 64_000_000), size, mut full_counts, mut full_bytes)
+            }
+        }
+        for k in 0..64 {
+            if kinds[k] > 0 {
+                std.sys.Stdio.write_out("frame $k: ${kinds[k]} x, ${sizes[k]} bytes packed, ${raw[k]} unpacked\n")?
+            }
+        }
+        for k in 0..512 {
+            if counts[k] > 0 { std.sys.Stdio.write_out("message $k: ${counts[k]} x, ${bytes[k]} bytes\n")? }
+        }
+        for k in 0..512 {
+            if full_counts[k] > 0 { std.sys.Stdio.write_out("full packet message $k: ${full_counts[k]} x, ${full_bytes[k]} bytes\n")? }
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read the Demo"); 1 }
+        _ => { std.sys.Stdio.eprintln("the Demo is broken"); 1 }
+    }
+}

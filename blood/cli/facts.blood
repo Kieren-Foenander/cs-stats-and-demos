@@ -1,0 +1,27 @@
+namespace omarcs
+
+/// Reads the facts of a Demo and says how long that took. With a second
+/// argument it also writes them there, for the comparison with the Rust parser.
+fn facts_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    let args: Vec<str> = std.os.args()
+    try {
+        let map: std.ReadMap = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(args[1]))?
+        defer std.ReadMap.close(move map) ?? ()
+        let d: [u8] = map.view_of()
+        let started: u64 = std.perf.now_ns()
+        let omarcs.demo.Reading { outline, parts } = omarcs.demo.read_demo(d)?
+        let read: u64 = std.perf.now_ns()
+        let f: omarcs.facts.MatchFacts = omarcs.facts.MatchFacts.of(outline.map.clone(), move parts, outline.known.schema)
+        let done: u64 = std.perf.now_ns()
+        std.sys.Stdio.write_out("${f.rounds.len()} rounds, ${f.players.len()} players, ${f.kills.len()} kills, ${f.replay.items.len()} items, ${f.replay.grenades.len()} grenades\n")?
+        std.sys.Stdio.write_out("parts ${(read - started) / 1000} us, join ${(done - read) / 1000} us\n")?
+        if args.len() > 2 {
+            let c: omarcs.facts.Columns = omarcs.facts.Columns.of(f)
+            std.sys.Fs.write_atomic(args[2], c.out.view_of())?
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read the Demo or write the facts"); 1 }
+        _ => { std.sys.Stdio.eprintln("the Demo is broken"); 1 }
+    }
+}

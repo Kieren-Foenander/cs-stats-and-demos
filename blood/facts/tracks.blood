@@ -1,0 +1,149 @@
+namespace omarcs.facts
+
+/// A value over time for many owners, one owner after the other: each tick at
+/// which it became something else.
+pub struct Track<T> {
+    /// How many changes each owner has.
+    pub counts: Vec<u32> = []
+    pub ticks: Vec<i32> = []
+    pub values: Vec<T> = []
+    /// Where the current owner starts.
+    start: u64 = 0
+}
+
+/// Goes on to the next owner.
+pub fn Track.close<T>(mut t: Track<T>) {
+    t.counts.push((t.ticks.len() - t.start).to_u32())
+    t.start = t.ticks.len()
+}
+
+/// Puts the owners of another track behind this one's. Both have to be closed.
+fn Track.append<T: std.Copy + std.Clone>(mut t: Track<T>, x: Track<T>) {
+    t.counts.append_copy(x.counts)
+    t.ticks.append_copy(x.ticks)
+    t.values.append_copy(x.values)
+    t.start = t.ticks.len()
+}
+
+fn Track.add<T: std.Copy + std.Clone>(mut t: Track<T>, tick: i32, value: T) {
+    t.ticks.push(tick)
+    t.values.push(value.clone())
+}
+
+/// Whether the current owner has nothing yet, or something else than what `same` finds equal.
+fn Track.is_new<T: std.Copy + std.Clone + std.Eq>(t: Track<T>, value: T) -> bool {
+    t.ticks.len() == t.start || t.values[t.values.len() - 1] != value
+}
+
+fn Track.push<T: std.Copy + std.Clone + std.Eq>(mut t: Track<T>, tick: i32, value: T) { if t.is_new(value) { t.add(tick, value) } }
+
+fn Track.extend(mut t: Track<u32>, steps: Vec<Step>) { for s in steps { t.add(s.tick, s.value) } }
+
+/// Six floats that belong together. Zero and minus zero are the same.
+fn Track.push_six(mut t: Track<[f32; 6]>, tick: i32, value: [f32; 6]) {
+    if t.ticks.len() > t.start {
+        let last: [f32; 6] = t.values[t.values.len() - 1]
+        let same: bool = true
+        for i in 0..6u64 { if last[i] != value[i] { same = false } }
+        if same { return }
+    }
+    t.add(tick, value)
+}
+
+/// The same for three.
+fn Track.push_three(mut t: Track<[f32; 3]>, tick: i32, value: [f32; 3]) {
+    if t.ticks.len() > t.start && omarcs.demo.same(t.values[t.values.len() - 1], value) { return }
+    t.add(tick, value)
+}
+
+/// Lists of items over time.
+pub struct ListTrack {
+    pub counts: Vec<u32> = []
+    pub ticks: Vec<i32> = []
+    /// How many items each list has, and all of them.
+    pub sizes: Vec<u32> = []
+    pub items: Vec<u32> = []
+    start: u64 = 0
+}
+
+fn ListTrack.close(mut t: ListTrack) {
+    t.counts.push((t.ticks.len() - t.start).to_u32())
+    t.start = t.ticks.len()
+}
+
+fn ListTrack.append(mut t: ListTrack, x: ListTrack) {
+    t.counts.append_copy(x.counts)
+    t.ticks.append_copy(x.ticks)
+    t.sizes.append_copy(x.sizes)
+    t.items.append_copy(x.items)
+    t.start = t.ticks.len()
+}
+
+fn ListTrack.push(mut t: ListTrack, tick: i32, items: Vec<u32>) {
+    if t.ticks.len() > t.start {
+        let size: u64 = t.sizes[t.sizes.len() - 1].to_u64()
+        if size == items.len() {
+            let from: u64 = t.items.len() - size
+            let same: bool = true
+            for i in 0..size { if t.items[from + i] != items[i] { same = false } }
+            if same { return }
+        }
+    }
+    t.ticks.push(tick)
+    t.sizes.push(items.len().to_u32())
+    for i in items { t.items.push(i) }
+}
+
+/// A list as it is after some of its changes.
+struct Listing {
+    values: Vec<u32> = []
+    known: Vec<bool> = []
+    /// What it was before the changes of the current tick.
+    old: Vec<u32> = []
+    was_known: Vec<bool> = []
+    length: u32 = 0xffff
+    old_length: u32 = 0
+    has_length: bool = false
+    had_length: bool = false
+}
+
+/// Lists longer than this are not read.
+priv const LONGEST: u64 = 4096
+
+/// Takes the changes of one tick. True if any element ended up different.
+fn Listing.take(mut l: Listing, changes: Vec<ElementStep>, from: u64, to: u64) -> bool {
+    for i in from..to {
+        let c: ElementStep = changes[i]
+        if c.index == omarcs.demo.LENGTH {
+            l.length = c.value & 0xffff
+            l.has_length = true
+            continue
+        }
+        let at: u64 = c.index.to_u64()
+        if at >= LONGEST { continue }
+        while l.values.len() <= at {
+            l.values.push(0)
+            l.known.push(false)
+            l.old.push(0)
+            l.was_known.push(false)
+        }
+        l.values[at] = c.value
+        l.known[at] = true
+    }
+    let changed: bool = l.has_length && (!l.had_length || l.length != l.old_length)
+    l.had_length = l.has_length
+    l.old_length = l.length
+    for i in 0..l.values.len() {
+        if l.known[i] && (!l.was_known[i] || l.values[i] != l.old[i]) { changed = true }
+        l.old[i] = l.values[i]
+        l.was_known[i] = l.known[i]
+    }
+    changed
+}
+
+/// The end of the changes that came with the same tick as the one at `from`.
+fn same_tick(changes: Vec<ElementStep>, from: u64) -> u64 {
+    let to: u64 = from + 1
+    while to < changes.len() && changes[to].tick == changes[from].tick { to += 1 }
+    to
+}

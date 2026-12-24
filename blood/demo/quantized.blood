@@ -1,0 +1,112 @@
+namespace omarcs.demo
+
+priv const ROUND_DOWN: u32 = 1
+priv const ROUND_UP: u32 = 2
+priv const ENCODE_ZERO: u32 = 4
+priv const ENCODE_INTEGERS: u32 = 8
+
+/// A float sent as a step between two bounds. Flags still set after `new` each
+/// cost one bit in front of the step, which stands for a value of its own.
+@derive(Copy)
+pub struct Quantized {
+    pub low: f32
+    pub high: f32
+    pub step: f32
+    pub bits: u32
+    pub flags: u32
+}
+
+/// The bounds and flags follow the engine's own rounding, down to the last bit.
+@overflow(wrap)
+pub fn Quantized.new(bit_count: u32, flags_in: u32, low_in: f32, high_in: f32) -> Quantized {
+    let low: f32 = low_in
+    let high: f32 = high_in
+    let flags: u32 = flags_in
+    let bits: u32 = bit_count
+
+    if flags != 0 {
+        if (low == 0.0 && flags & ROUND_DOWN != 0) || (high == 0.0 && flags & ROUND_UP != 0) {
+            flags &= ~ENCODE_ZERO
+        }
+        if low == 0.0 && flags & ENCODE_ZERO != 0 { flags = (flags | ROUND_DOWN) & ~ENCODE_ZERO }
+        if high == 0.0 && flags & ENCODE_ZERO != 0 { flags = (flags | ROUND_UP) & ~ENCODE_ZERO }
+        if low > 0.0 || high < 0.0 { flags &= ~ENCODE_ZERO }
+        if flags & ENCODE_INTEGERS != 0 { flags &= ~(ROUND_UP | ROUND_DOWN | ENCODE_ZERO) }
+    }
+
+    let steps: u32 = 1u32 << bits
+    if flags & ROUND_DOWN != 0 {
+        high -= (high - low) / steps.to_f32()
+    } else if flags & ROUND_UP != 0 {
+        low += (high - low) / steps.to_f32()
+    }
+    if flags & ENCODE_INTEGERS != 0 {
+        let delta: f32 = high - low
+        if delta < 1.0 { delta = 1.0 }
+        let range: u32 = 1
+        while range.to_f32() < delta { range <<= 1 }
+        while (1u32 << bits) <= range { bits += 1 }
+        steps = 1u32 << bits
+        high = low + (range.to_f32() - range.to_f32() / steps.to_f32())
+    }
+
+    let range: f32 = high - low
+    let top: f32 = (if bits == 32 { 0xffff_fffeu32 } else { (1u32 << bits) - 1 }).to_f32()
+    let scale: f32 = if range.abs() <= 0.0 { top } else { top / range }
+    if scale * range > top {
+        let multipliers: [f32; 5] = [0.9999, 0.99, 0.9, 0.8, 0.7]
+        for m in multipliers {
+            scale = top / range * m
+            if !(scale * range > top) { break }
+        }
+    }
+    let step: f32 = 1.0 / (steps - 1).to_f32()
+
+    if flags & ROUND_DOWN != 0 && quantize(low, high, scale, step, low) == low { flags &= ~ROUND_DOWN }
+    if flags & ROUND_UP != 0 && quantize(low, high, scale, step, high) == high { flags &= ~ROUND_UP }
+    if flags & ENCODE_ZERO != 0 && quantize(low, high, scale, step, 0.0) == 0.0 { flags &= ~ENCODE_ZERO }
+
+    Quantized { low, high, step, bits, flags: flags & (ROUND_DOWN | ROUND_UP | ENCODE_ZERO) }
+}
+
+priv fn quantize(low: f32, high: f32, scale: f32, step: f32, value: f32) -> f32 {
+    if value < low { return low }
+    if value > high { return high }
+    let i: u32 = ((value - low) * scale).to_u32()
+    low + (high - low) * (i.to_f32() * step)
+}
+
+/// Reads one value.
+@inline
+@overflow(wrap)
+pub fn Quantized.read(q: Quantized, d: [u8], mut b: Bits) -> f32 {
+    let w: u64 = b.peek(d)
+    if q.flags != 0 {
+        if q.flags & ROUND_DOWN != 0 {
+            b.at += 1
+            if w & 1 != 0 { return q.low }
+            w >>= 1
+        }
+        if q.flags & ROUND_UP != 0 {
+            b.at += 1
+            if w & 1 != 0 { return q.high }
+            w >>= 1
+        }
+        if q.flags & ENCODE_ZERO != 0 {
+            b.at += 1
+            if w & 1 != 0 { return 0.0 }
+            w >>= 1
+        }
+    }
+    b.at += q.bits.to_u64()
+    let i: u32 = (w & ((1u64 << q.bits) - 1)).to_u32()
+    q.low + (q.high - q.low) * i.to_f32() * q.step
+}
+
+/// The bits a value takes, by its first three.
+@overflow(wrap)
+pub fn Quantized.length(q: Quantized, low: u64) -> u64 {
+    let flags: u64 = (q.flags & (ROUND_DOWN | ROUND_UP | ENCODE_ZERO)).popcount().to_u64()
+    for i in 0..flags { if (low >> i) & 1 != 0 { return i + 1 } }
+    flags + q.bits.to_u64()
+}

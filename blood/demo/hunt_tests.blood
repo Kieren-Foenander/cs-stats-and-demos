@@ -1,0 +1,109 @@
+namespace omarcs.demo
+
+// Finding the parts of Demos that are nothing but frames.
+
+/// A Demo with this many ticks, and where its full packets start.
+priv struct Frames { all: Vec<u8> = [], full: Vec<u64> = [] }
+
+priv fn Frames.add(mut f: Frames, mut d: Dice, kind: u32, tick: u64, size: u64) {
+    f.all.push((kind | (if d.roll(3) == 0 { 0 } else { COMPRESSED })).to_u8())
+    push_varint(mut f.all, tick)
+    push_varint(mut f.all, size)
+    // What is in a packet often looks like the start of a frame itself.
+    for _ in 0..size {
+        let x: u8 = if d.roll(3) == 0 { [7u8, 71, 77, 13, 1, 0][d.roll(6)] } else { d.roll(256).to_u8() }
+        f.all.push(x)
+    }
+}
+
+/// Packets have about `usual` bytes, more in some minutes than in others.
+priv fn Frames.made(mut d: Dice, ticks: u64, usual: u64) -> Frames {
+    let f: Frames = Frames {}
+    f.all.push_bytes(MAGIC)
+    f.all.push_u64_le(0)
+    for size in [200u64, 14, 40_000, 3000, 9000] { f.add(mut d, DEM_SIGNON_PACKET, 0xffff_ffff, size) }
+    f.add(mut d, DEM_SYNC_TICK, 0xffff_ffff, 0)
+    let busy: u64 = usual
+    for tick in 0..ticks + 1 {
+        if tick % 640 == 0 { busy = usual / 4 + d.roll(usual * 2) }
+        // Some ticks have no packet, others two.
+        let packets: u64 = [1u64, 1, 1, 1, 1, 1, 0, 2][d.roll(8)]
+        for _ in 0..packets {
+            let size: u64 = 1 + d.roll(busy * 2)
+            f.add(mut d, DEM_PACKET, tick, size)
+        }
+        if tick % 3840 == 1 {
+            f.full.push(f.all.len())
+            let size: u64 = 20_000 + d.roll(60_000)
+            f.add(mut d, DEM_FULL_PACKET, tick, size)
+        }
+    }
+    f.add(mut d, DEM_STOP, ticks, 0)
+    let info: u64 = f.all.len()
+    let ticks_said: Vec<u8> = [16]
+    push_varint(mut ticks_said, ticks)
+    f.all.push(DEM_FILE_INFO.to_u8())
+    push_varint(mut f.all, ticks)
+    push_varint(mut f.all, ticks_said.len())
+    f.all.append_copy(ticks_said)
+    std.bytes.store_u32_le_slice(mut f.all, 8, info.to_u32())
+    f
+}
+
+test "a few looks find the same parts as going through everything" (seed: u64) {
+    let d: Dice = Dice { state: seed + 1 }
+    // In the first of them, one look sees more than one full packet.
+    let ticks: u64 = 9000 + d.roll(9000)
+    let f: Frames = Frames.made(mut d, ticks, 4 + seed * 25)
+    let demo: [u8] = f.all.view_of()
+    let special: Vec<Spotted> = walk(demo, HEADER_LEN, demo.len())?.special
+    let walked: Vec<u64> = []
+    for x in special { if x.kind == DEM_FULL_PACKET { walked.push(x.from.to_u64()) } }
+    assert walked == f.full
+    let .Some(found) = find_parts(demo) else { assert false; return }
+    assert found == f.full
+}
+
+test "a walk through pieces is the same as one through everything" (seed: u64) {
+    let d: Dice = Dice { state: seed + 50 }
+    let f: Frames = Frames.made(mut d, 5000, 50)
+    let demo: [u8] = f.all.view_of()
+    let whole: Walk = walk(demo, HEADER_LEN, demo.len())?
+    let pieces: Walk = Walk {}
+    while !pieces.stopped {
+        let from: u64 = pieces.to
+        let to: u64 = if from + 90_000 < demo.len() { from + 90_000 } else { demo.len() }
+        pieces.go(demo[from..to], from, if to == demo.len() { to } else { to - 16 })?
+    }
+    assert whole.stopped && whole.to == pieces.to && whole.special.len() == pieces.special.len()
+    for i in 0..whole.special.len() { assert whole.special[i].from == pieces.special[i].from && whole.special[i].to == pieces.special[i].to }
+}
+
+test "a Demo without a missing full packet or an end is not guessed" {
+    let d: Dice = Dice { state: 5 }
+    let f: Frames = Frames.made(mut d, 9000, 60)
+    // One full packet becomes an ordinary one.
+    let other: Vec<u8> = f.all.clone()
+    other[f.full[1]] = DEM_PACKET.to_u8()
+    assert find_parts(other.view_of()) is .None
+    // The recording stopped before it could say how long it was.
+    let cut: Vec<u8> = f.all.clone()
+    cut.truncate(cut.len() - 200)
+    assert find_parts(cut.view_of()) is .None
+    let unsaid: Vec<u8> = f.all.clone()
+    std.bytes.store_u32_le_slice(mut unsaid, 8, 0u32)
+    assert find_parts(unsaid.view_of()) is .None
+}
+
+test "what comes before the first packet is found" {
+    let d: Dice = Dice { state: 9 }
+    let f: Frames = Frames.made(mut d, 10, 60)
+    let demo: [u8] = f.all.view_of()
+    let until: u64 = preface(demo)
+    let first: Frame = frame_at(demo, until)?
+    assert first.kind() == DEM_PACKET
+    assert walk(demo, HEADER_LEN, until)?.special.len() == 6
+    // Too little of it, or none at all.
+    assert preface(demo[0..until]) == 0
+    assert preface(demo[0..100]) == 0
+}

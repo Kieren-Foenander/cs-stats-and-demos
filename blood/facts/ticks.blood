@@ -1,0 +1,97 @@
+namespace omarcs.facts
+
+// The rows of the players that lie in rounds. Each part of a Demo has written its
+// own, one column after the other, before anybody knew where the rounds are. So
+// what is left is to say which of them count, and to agree on the numbers of the
+// weapons.
+
+/// Rows of one part that lie in one round, and their share of `Rows.seen_by`.
+@repr(C)
+@derive(Copy)
+pub struct Span {
+    pub part: u32
+    pub round: u32
+    pub from: u32
+    pub to: u32
+    pub seen_from: u32
+    pub seen_to: u32
+}
+
+/// The first row of the tick at `at` in `Rows.ticks`, or behind all rows.
+@overflow(wrap)
+priv fn row_of(rows: omarcs.demo.Rows, at: u64) -> u32 {
+    if at >= rows.ticks.len() { return rows.len.to_u32() }
+    let i: u64 = rows.stretches.view_of().partition_point { s => s.tick.to_u64() <= at } - 1
+    let s: omarcs.demo.Stretch = rows.stretches[i]
+    s.row + (at.to_u32() - s.tick) * s.count
+}
+
+/// Finds which rows lie in rounds. A round ends at the latest where the next starts.
+fn MatchFacts.find_spans(mut f: MatchFacts) {
+    for p in 0..f.history.parts.len() {
+        for r in 0..f.rounds.len() {
+            let start: i32 = f.rounds[r].start_tick
+            let end: i32 = f.rounds[r].official_end_tick
+            if r + 1 < f.rounds.len() && f.rounds[r + 1].start_tick <= end { end = f.rounds[r + 1].start_tick - 1 }
+            let ticks: [i32] = f.history.parts[p].rows.ticks.view_of()
+            let from: u64 = ticks.partition_point { tick => tick < start }
+            let to: u64 = ticks.partition_point { tick => tick <= end }
+            if from >= to { continue }
+            f.spans.push(Span {
+                part: p.to_u32(), round: r.to_u32(),
+                from: row_of(f.history.parts[p].rows, from), to: row_of(f.history.parts[p].rows, to),
+                seen_from: f.history.parts[p].rows.seen_before[from], seen_to: f.history.parts[p].rows.seen_before[to],
+            })
+        }
+    }
+}
+
+/// The spans of one part.
+pub fn MatchFacts.spans_of(f: MatchFacts, part: u64) -> [Span] {
+    let from: u64 = f.spans.view_of().partition_point { s => s.part.to_u64() < part }
+    let to: u64 = f.spans.view_of().partition_point { s => s.part.to_u64() <= part }
+    f.spans.view_of()[from..to]
+}
+
+/// A weapon, and the first row in a round where somebody holds it.
+@derive(Copy)
+priv struct Appearance { row: u64, which: u64 }
+
+/// Turns the weapons in the rows of a part into numbers of `all`. Those count in
+/// the order the names come up in rounds, one part after the other.
+pub fn number_weapons(mut all: omarcs.demo.Names, weapons: [omarcs.demo.Held], mut held: [u16], spans: [Span]) {
+    let order: Vec<Appearance> = []
+    for which in 0..weapons.len() {
+        let row: u64 = weapons[which].row.to_u64()
+        for s in spans {
+            let (from, to) = (s.from.to_u64(), s.to.to_u64())
+            if to <= row { continue }
+            // It came up before the round. That does not mean it is still there.
+            if row < from { row = from }
+            while row < to && held[row].to_u64() != which { row += 1 }
+            if row == to { continue }
+            order.push(Appearance { row, which })
+            break
+        }
+    }
+    order.sort_by { (a: Appearance, b: Appearance) -> std.Ordering => a.row.cmp(b.row) }
+    let numbers: Vec<u16> = Vec.filled(weapons.len(), 0u16)
+    let is_new: bool = false
+    for x in order {
+        numbers[x.which] = all.add(item_name(weapons[x.which].definition)).to_u16()
+        if numbers[x.which].to_u64() != x.which { is_new = true }
+    }
+    if !is_new { return }
+    for s in spans { for row in s.from.to_u64()..s.to.to_u64() { held[row] = numbers[held[row].to_u64()] } }
+}
+
+/// Numbers the weapons of all parts.
+fn MatchFacts.number_all_weapons(mut f: MatchFacts) {
+    let weapons: omarcs.demo.Names = omarcs.demo.Names {}
+    for p in 0..f.history.parts.len() {
+        let held: Vec<u16> = std.mem.take(mut f.history.parts[p].rows.weapon)
+        number_weapons(mut weapons, f.history.parts[p].rows.weapons.view_of(), mut held.view_of_mut(), f.spans_of(p))
+        f.history.parts[p].rows.weapon = move held
+    }
+    f.weapons = move weapons
+}

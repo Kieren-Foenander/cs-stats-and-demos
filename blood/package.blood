@@ -1,0 +1,7 @@
+Package {
+    name: "omarcs"
+    entry: "omarcs.main"
+    toolchain: "0.0.21"
+    ffi: Ffi { symbols: ["omarcs_*"] }
+    deps: [Dep { name: "snappy", source: .Blood }]
+}

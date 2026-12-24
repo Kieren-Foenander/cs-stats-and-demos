@@ -1,0 +1,796 @@
+namespace omarcs.facts
+
+// Writes all facts as named columns, in the format the comparison with the
+// Rust parser reads (see blood-compare/src/columns.rs).
+
+pub struct Columns { pub out: Vec<u8> }
+
+/// What stands in front of the values of a column.
+priv fn Columns.head(mut c: Columns, name: str, kind: u8, count: u64, bytes: u64) {
+    c.out.push_u16_le(name.len().to_u16())
+    c.out.push_bytes(name)
+    c.out.push(kind)
+    c.out.push_u64_le(count)
+    c.out.push_u64_le(bytes)
+}
+
+/// Starts a column whose values take so many bytes, and returns where they go.
+priv fn Columns.begin(mut c: Columns, name: str, kind: u8, count: u64, bytes: u64) -> u64 {
+    c.head(name, kind, count, bytes)
+    let at: u64 = c.out.len()
+    c.out.resize_u8(at + bytes, 0)
+    at
+}
+
+priv fn put_u64(mut out: [u8], at: u64, v: u64) { std.bytes.store_u64_le_slice(mut out, at, v) }
+priv fn put_u32(mut out: [u8], at: u64, v: u32) { std.bytes.store_u32_le_slice(mut out, at, v) }
+
+fn Columns.wide(mut c: Columns, name: str, values: Vec<u64>) {
+    let at: u64 = c.begin(name, 113, values.len(), values.len() * 8)
+    for v in values {
+        put_u64(mut c.out, at, v)
+        at += 8
+    }
+}
+
+fn Columns.bits(mut c: Columns, name: str, kind: u8, values: Vec<u32>) {
+    let at: u64 = c.begin(name, kind, values.len(), values.len() * 4)
+    for v in values {
+        put_u32(mut c.out, at, v)
+        at += 4
+    }
+}
+
+fn Columns.unsigned(mut c: Columns, name: str, values: Vec<u32>) { c.bits(name, 117, values) }
+
+fn Columns.signed(mut c: Columns, name: str, values: Vec<i32>) {
+    let at: u64 = c.begin(name, 105, values.len(), values.len() * 4)
+    for v in values {
+        put_u32(mut c.out, at, v.to_u32())
+        at += 4
+    }
+}
+
+fn Columns.floats(mut c: Columns, name: str, values: Vec<f32>) {
+    let at: u64 = c.begin(name, 102, values.len(), values.len() * 4)
+    for v in values {
+        put_u32(mut c.out, at, v.to_bits())
+        at += 4
+    }
+}
+
+fn Columns.bytes(mut c: Columns, name: str, values: Vec<u8>) {
+    let at: u64 = c.begin(name, 98, values.len(), values.len())
+    for v in values {
+        c.out[at] = v
+        at += 1
+    }
+}
+
+/// Text by the numbers of its names. `NO_NAME` is empty.
+fn Columns.texts(mut c: Columns, name: str, names: omarcs.demo.Names, values: Vec<u32>) {
+    let total: u64 = 0
+    for v in values { if v != omarcs.demo.NO_NAME { total += names.at(v.to_u64()).len() } }
+    let at: u64 = c.begin(name, 116, values.len(), values.len() * 4 + total)
+    let end: u64 = 0
+    let text: u64 = at + values.len() * 4
+    for v in values {
+        if v != omarcs.demo.NO_NAME {
+            let bytes: [u8] = names.at(v.to_u64())
+            for i in 0..bytes.len() { c.out[text + end + i] = bytes[i] }
+            end += bytes.len()
+        }
+        put_u32(mut c.out, at, end.to_u32())
+        at += 4
+    }
+}
+
+/// Text that lies ready, with the end of each string.
+fn Columns.ready(mut c: Columns, name: str, text: Vec<u8>, ends: Vec<u32>) {
+    let at: u64 = c.begin(name, 116, ends.len(), ends.len() * 4 + text.len())
+    for v in ends {
+        put_u32(mut c.out, at, v)
+        at += 4
+    }
+    for i in 0..text.len() { c.out[at + i] = text[i] }
+}
+
+/// The four columns of a track, but for its values.
+priv fn Columns.changes(mut c: Columns, name: str, counts: Vec<u32>, ticks: Vec<i32>) {
+    c.unsigned("${name}.changes", counts)
+    c.signed("${name}.tick", ticks)
+}
+
+priv fn Columns.number_track(mut c: Columns, name: str, kind: u8, t: Track<u32>) {
+    c.changes(name, t.counts, t.ticks)
+    c.bits("${name}.value", kind, t.values)
+}
+
+priv fn Columns.flag_track(mut c: Columns, name: str, t: Track<u32>) {
+    c.changes(name, t.counts, t.ticks)
+    let flags: Vec<u8> = Vec.with_capacity(t.values.len())
+    for v in t.values { flags.push(if v != 0 { 1 } else { 0 }) }
+    c.bytes("${name}.value", flags)
+}
+
+priv fn Columns.six_track(mut c: Columns, name: str, t: Track<[f32; 6]>) {
+    c.changes(name, t.counts, t.ticks)
+    let flat: Vec<f32> = Vec.with_capacity(t.values.len() * 6)
+    for v in t.values { for i in 0..6u64 { flat.push(v[i]) } }
+    c.floats("${name}.value", flat)
+}
+
+/// All facts of a Demo.
+pub fn Columns.of(f: MatchFacts) -> Columns {
+    let c: Columns = Columns.before_ticks(f)
+    c.add_ticks(f)
+    c.after_ticks(f)
+    c
+}
+
+pub fn Columns.before_ticks(f: MatchFacts) -> Columns {
+    let c: Columns = Columns { out: [] }
+    c.out.push_bytes("OCFACTS1")
+    c.add_match(f)
+    c.add_events(f)
+    c
+}
+
+pub fn Columns.after_ticks(mut c: Columns, f: MatchFacts) {
+    c.add_players(f)
+    c.add_items(f)
+    c.add_grenades(f)
+    c.add_rest(f)
+}
+
+priv fn Columns.add_match(mut c: Columns, f: MatchFacts) {
+    let map: Vec<u8> = f.map.clone()
+    c.ready("match.map", map, [f.map.len().to_u32()])
+    c.wide("match.tick_rows", [f.tick_rows])
+    let ids: Vec<u64> = []
+    let names: Vec<u32> = []
+    for x in f.players {
+        ids.push(x.steam_id)
+        names.push(x.name)
+    }
+    c.wide("players.steam_id", ids)
+    c.texts("players.name", f.history.names, names)
+    let numbers: Vec<u32> = []
+    let starts: Vec<i32> = []
+    let known: Vec<u8> = []
+    let freezes: Vec<i32> = []
+    let ends: Vec<i32> = []
+    let officials: Vec<i32> = []
+    let winners: Vec<u8> = []
+    let reasons: Vec<u32> = []
+    for x in f.rounds {
+        numbers.push(numbers.len().to_u32() + 1)
+        starts.push(x.start_tick)
+        known.push(if x.freeze_end_tick is .Some(_) { 1 } else { 0 })
+        freezes.push(x.freeze_end_tick ?? 0)
+        ends.push(x.end_tick)
+        officials.push(x.official_end_tick)
+        winners.push(x.winner)
+        reasons.push(x.reason)
+    }
+    c.unsigned("rounds.number", numbers)
+    c.signed("rounds.start_tick", starts)
+    c.bytes("rounds.freeze_end_tick.known", known)
+    c.signed("rounds.freeze_end_tick", freezes)
+    c.signed("rounds.end_tick", ends)
+    c.signed("rounds.official_end_tick", officials)
+    c.bytes("rounds.winner", winners)
+    c.texts("rounds.reason", f.history.names, reasons)
+}
+
+/// Columns most kinds of events have.
+priv struct EventColumns {
+    ticks: Vec<i32> = []
+    attackers: Vec<u64> = []
+    victims: Vec<u64> = []
+    attacker_sides: Vec<u8> = []
+    victim_sides: Vec<u8> = []
+    weapons: Vec<u32> = []
+}
+
+priv fn EventColumns.add(mut e: EventColumns, tick: i32, attacker: omarcs.demo.Somebody, victim: omarcs.demo.Somebody) {
+    e.ticks.push(tick)
+    e.attackers.push(attacker.steam_id)
+    e.victims.push(victim.steam_id)
+    e.attacker_sides.push(attacker.side)
+    e.victim_sides.push(victim.side)
+}
+
+priv fn flag(is: bool) -> u8 { if is { 1 } else { 0 } }
+
+priv fn Columns.add_events(mut c: Columns, f: MatchFacts) {
+    let e: EventColumns = EventColumns {}
+    let assisters: Vec<u64> = []
+    let flags: [Vec<u8>; 6] = [[], [], [], [], [], []]
+    for x in f.kills {
+        e.add(x.tick, x.attacker, x.victim)
+        e.weapons.push(x.weapon)
+        assisters.push(x.assister)
+        flags[0].push(flag(x.headshot))
+        flags[1].push(flag(x.through_smoke))
+        flags[2].push(flag(x.through_wall))
+        flags[3].push(flag(x.no_scope))
+        flags[4].push(flag(x.attacker_blind))
+        flags[5].push(flag(x.flash_assist))
+    }
+    c.signed("kills.tick", e.ticks)
+    c.wide("kills.attacker", e.attackers)
+    c.wide("kills.victim", e.victims)
+    c.wide("kills.assister", assisters)
+    c.bytes("kills.attacker_side", e.attacker_sides)
+    c.bytes("kills.victim_side", e.victim_sides)
+    c.texts("kills.weapon", f.history.names, e.weapons)
+    c.bytes("kills.headshot", flags[0])
+    c.bytes("kills.through_smoke", flags[1])
+    c.bytes("kills.through_wall", flags[2])
+    c.bytes("kills.no_scope", flags[3])
+    c.bytes("kills.attacker_blind", flags[4])
+    c.bytes("kills.flash_assist", flags[5])
+
+    let d: EventColumns = EventColumns {}
+    let health: Vec<i32> = []
+    for x in f.damages {
+        d.add(x.tick, x.attacker, x.victim)
+        d.weapons.push(x.weapon)
+        health.push(x.health)
+    }
+    c.signed("damages.tick", d.ticks)
+    c.wide("damages.attacker", d.attackers)
+    c.wide("damages.victim", d.victims)
+    c.bytes("damages.attacker_side", d.attacker_sides)
+    c.bytes("damages.victim_side", d.victim_sides)
+    c.texts("damages.weapon", f.history.names, d.weapons)
+    c.signed("damages.health_damage", health)
+
+    let b: EventColumns = EventColumns {}
+    let seconds: Vec<f32> = []
+    for x in f.blinds {
+        b.add(x.tick, x.attacker, x.victim)
+        seconds.push(x.seconds)
+    }
+    c.signed("blinds.tick", b.ticks)
+    c.wide("blinds.attacker", b.attackers)
+    c.wide("blinds.victim", b.victims)
+    c.bytes("blinds.attacker_side", b.attacker_sides)
+    c.bytes("blinds.victim_side", b.victim_sides)
+    c.floats("blinds.duration_seconds", seconds)
+
+    let s: EventColumns = EventColumns {}
+    for x in f.shots {
+        s.add(x.tick, x.player, x.player)
+        s.weapons.push(x.weapon)
+    }
+    c.signed("shots.tick", s.ticks)
+    c.wide("shots.player", s.attackers)
+    c.bytes("shots.side", s.attacker_sides)
+    c.texts("shots.weapon", f.history.names, s.weapons)
+    c.add_bullets(f)
+    c.add_hits(f)
+}
+
+priv fn Columns.add_bullets(mut c: Columns, f: MatchFacts) {
+    let ticks: Vec<i32> = []
+    let players: Vec<u64> = []
+    let known: [Vec<u8>; 4] = [[], [], [], []]
+    let items: Vec<i32> = []
+    let origins: Vec<f32> = []
+    let angles: Vec<f32> = []
+    let seeds: Vec<u32> = []
+    let inaccuracies: Vec<f32> = []
+    let spreads: Vec<f32> = []
+    let recoils: Vec<f32> = []
+    let attack_ticks: Vec<i32> = []
+    let rewinds: Vec<f32> = []
+    for x in f.bullets {
+        ticks.push(x.tick)
+        players.push(x.player)
+        known[0].push(flag(x.knows & omarcs.demo.KNOWS_ITEM != 0))
+        known[1].push(flag(x.knows & omarcs.demo.KNOWS_SEED != 0))
+        known[2].push(flag(x.knows & omarcs.demo.KNOWS_ATTACK_TICK != 0))
+        known[3].push(flag(x.knows & omarcs.demo.KNOWS_REWIND != 0))
+        items.push(x.item)
+        for i in 0..3u64 {
+            origins.push(x.origin[i])
+            angles.push(x.angles[i])
+        }
+        seeds.push(x.seed)
+        inaccuracies.push(x.inaccuracy)
+        spreads.push(x.spread)
+        recoils.push(x.recoil_index)
+        attack_ticks.push(x.attack_tick)
+        rewinds.push(x.rewind)
+    }
+    c.signed("bullets.tick", ticks)
+    c.wide("bullets.player", players)
+    c.bytes("bullets.item_definition.known", known[0])
+    c.signed("bullets.item_definition", items)
+    c.floats("bullets.origin", origins)
+    c.floats("bullets.angles", angles)
+    c.bytes("bullets.seed.known", known[1])
+    c.unsigned("bullets.seed", seeds)
+    c.floats("bullets.inaccuracy", inaccuracies)
+    c.floats("bullets.spread", spreads)
+    c.floats("bullets.recoil_index", recoils)
+    c.bytes("bullets.attack_tick.known", known[2])
+    c.signed("bullets.attack_tick", attack_ticks)
+    c.bytes("bullets.rewind_ticks.known", known[3])
+    c.floats("bullets.rewind_ticks", rewinds)
+}
+
+priv fn Columns.add_hits(mut c: Columns, f: MatchFacts) {
+    let ticks: Vec<i32> = []
+    let attackers: Vec<u64> = []
+    let victims: Vec<u64> = []
+    let known: Vec<u8> = []
+    let attack_ticks: Vec<i32> = []
+    let directions: Vec<f32> = []
+    let distances: Vec<f32> = []
+    let penetrations: Vec<i32> = []
+    let groups: Vec<i32> = []
+    let damages: Vec<i32> = []
+    let kills: Vec<u8> = []
+    for i in 0..f.hits.len() {
+        let x: omarcs.demo.BulletHit = f.hits[i]
+        ticks.push(x.tick)
+        attackers.push(x.attacker)
+        victims.push(x.victim)
+        known.push(flag(x.has_attack_tick))
+        attack_ticks.push(x.attack_tick)
+        for axis in 0..3u64 { directions.push(x.direction[axis]) }
+        distances.push(x.distance)
+        penetrations.push(x.penetrations)
+        groups.push(f.details[i].group)
+        damages.push(f.details[i].damage)
+        kills.push(flag(f.details[i].kill))
+    }
+    c.signed("bullet_hits.tick", ticks)
+    c.wide("bullet_hits.attacker", attackers)
+    c.wide("bullet_hits.victim", victims)
+    c.bytes("bullet_hits.attack_tick.known", known)
+    c.signed("bullet_hits.attack_tick", attack_ticks)
+    c.floats("bullet_hits.direction", directions)
+    c.floats("bullet_hits.distance", distances)
+    c.signed("bullet_hits.penetrations", penetrations)
+    c.signed("bullet_hits.hit_group", groups)
+    c.signed("bullet_hits.damage", damages)
+    c.bytes("bullet_hits.kill", kills)
+    let players: Vec<u64> = []
+    let ranks: [Vec<i32>; 4] = [[], [], [], []]
+    for x in f.ranks {
+        players.push(x.player)
+        ranks[0].push(x.kind)
+        ranks[1].push(x.before)
+        ranks[2].push(x.after)
+        ranks[3].push(x.wins)
+    }
+    c.wide("ranks.player", players)
+    c.signed("ranks.kind", ranks[0])
+    c.signed("ranks.before", ranks[1])
+    c.signed("ranks.after", ranks[2])
+    c.signed("ranks.wins", ranks[3])
+}
+
+priv struct TickColumn { name: str, kind: u8, width: u64 }
+
+/// The columns of the ticks before the names of the weapons, which have a row's
+/// width, and those after them.
+priv const TICK_COLUMNS: [TickColumn; 16] = [
+    TickColumn { name: "ticks.tick", kind: 105, width: 4 }, TickColumn { name: "ticks.round", kind: 104, width: 2 },
+    TickColumn { name: "ticks.player", kind: 113, width: 8 }, TickColumn { name: "ticks.side", kind: 98, width: 1 },
+    TickColumn { name: "ticks.health", kind: 98, width: 1 }, TickColumn { name: "ticks.x", kind: 102, width: 4 },
+    TickColumn { name: "ticks.y", kind: 102, width: 4 }, TickColumn { name: "ticks.z", kind: 102, width: 4 },
+    TickColumn { name: "ticks.pitch", kind: 102, width: 4 }, TickColumn { name: "ticks.yaw", kind: 102, width: 4 },
+    TickColumn { name: "ticks.duck", kind: 102, width: 4 }, TickColumn { name: "ticks.velocity", kind: 102, width: 4 },
+    TickColumn { name: "ticks.shots_fired", kind: 104, width: 2 }, TickColumn { name: "ticks.weapon", kind: 104, width: 2 },
+    TickColumn { name: "ticks.spotted_count", kind: 98, width: 1 }, TickColumn { name: "ticks.spotted_by", kind: 113, width: 8 },
+]
+
+/// Leaves out the values of the ticks, for those who have them elsewhere. `ends`
+/// gets where the values of each column belong.
+pub fn Columns.tick_heads(mut c: Columns, weapons: omarcs.demo.Names, rows: u64, spotted: u64, mut ends: [u32]) {
+    for i in 0..TICK_COLUMNS.len() {
+        if i == 14 { c.weapon_names(weapons) }
+        let count: u64 = if i == 15 { spotted } else { rows }
+        c.head(TICK_COLUMNS[i].name, TICK_COLUMNS[i].kind, count, count * TICK_COLUMNS[i].width)
+        ends[i] = c.out.len().to_u32()
+    }
+}
+
+/// Adds a column of the rows that lie in rounds: its share of each span.
+priv fn Columns.rows_column(mut c: Columns, i: u64, count: u64, f: MatchFacts) {
+    c.head(TICK_COLUMNS[i].name, TICK_COLUMNS[i].kind, count, count * TICK_COLUMNS[i].width)
+    for s in f.spans {
+        let (from, to) = (s.from.to_u64(), s.to.to_u64())
+        let r: omarcs.demo.Rows = f.history.parts[s.part.to_u64()].rows
+        match i {
+            0 => { for v in r.tick.view_of()[from..to] { c.out.push_u32_le(v.to_u32()) } }
+            1 => { for _ in from..to { c.out.push_u16_le(s.round.to_u16()) } }
+            2 => { for v in r.player.view_of()[from..to] { c.out.push_u64_le(v) } }
+            3 => c.out.push_bytes(r.side.view_of()[from..to])
+            4 => c.out.push_bytes(r.health.view_of()[from..to])
+            5 => c.more_floats(r.x.view_of()[from..to])
+            6 => c.more_floats(r.y.view_of()[from..to])
+            7 => c.more_floats(r.z.view_of()[from..to])
+            8 => c.more_floats(r.pitch.view_of()[from..to])
+            9 => c.more_floats(r.yaw.view_of()[from..to])
+            10 => c.more_floats(r.duck.view_of()[from..to])
+            11 => c.more_floats(r.velocity.view_of()[from..to])
+            12 => { for v in r.shots.view_of()[from..to] { c.out.push_u16_le(v) } }
+            13 => { for v in r.weapon.view_of()[from..to] { c.out.push_u16_le(v) } }
+            14 => c.out.push_bytes(r.seen_count.view_of()[from..to])
+            _ => { for v in r.seen_by.view_of()[s.seen_from.to_u64()..s.seen_to.to_u64()] { c.out.push_u64_le(v) } }
+        }
+    }
+}
+
+priv fn Columns.more_floats(mut c: Columns, values: [f32]) { for v in values { c.out.push_u32_le(v.to_bits()) } }
+
+priv fn Columns.add_ticks(mut c: Columns, f: MatchFacts) {
+    let rows: u64 = 0
+    let seen: u64 = 0
+    for s in f.spans {
+        rows += (s.to - s.from).to_u64()
+        seen += (s.seen_to - s.seen_from).to_u64()
+    }
+    c.out.reserve(rows * 52 + seen * 8 + 4096)
+    for i in 0..TICK_COLUMNS.len() {
+        if i == 14 { c.weapon_names(f.weapons) }
+        c.rows_column(i, if i == 15 { seen } else { rows }, f)
+    }
+}
+
+pub fn Columns.weapon_names(mut c: Columns, weapons: omarcs.demo.Names) {
+    let numbers: Vec<u32> = []
+    for i in 0..weapons.len().to_u32() { numbers.push(i) }
+    c.texts("ticks.weapon_names", weapons, numbers)
+}
+
+/// Finishes: number, pattern and wear, each with whether it is there.
+priv struct PaintColumns { known: Vec<u8> = [], kits: Vec<u32> = [], seeds: Vec<u32> = [], wears: Vec<f32> = [] }
+
+priv fn PaintColumns.add(mut p: PaintColumns, paint: Option<Paint>) {
+    let x: Paint = paint ?? Paint { kit: 0, seed: 0, wear: 0.0 }
+    p.known.push(flag(paint is .Some(_)))
+    p.kits.push(x.kit)
+    p.seeds.push(x.seed)
+    p.wears.push(x.wear)
+}
+
+priv fn Columns.paints(mut c: Columns, name: str, p: PaintColumns) {
+    c.bytes("${name}.kit.known", p.known)
+    c.unsigned("${name}.kit", p.kits)
+    c.bytes("${name}.seed.known", p.known)
+    c.unsigned("${name}.seed", p.seeds)
+    c.bytes("${name}.wear.known", p.known)
+    c.floats("${name}.wear", p.wears)
+}
+
+priv fn Columns.add_players(mut c: Columns, f: MatchFacts) {
+    let players: Vec<u64> = []
+    let models: [omarcs.demo.Names; 2] = [omarcs.demo.Names {}, omarcs.demo.Names {}]
+    let model_numbers: [Vec<u32>; 2] = [[], []]
+    let gloves_known: Vec<u8> = []
+    let gloves: Vec<u32> = []
+    let paints: PaintColumns = PaintColumns {}
+    let crosshairs: Vec<u32> = []
+    let left_handed: Vec<u8> = []
+    let viewmodels: Vec<f32> = []
+    let colors: Vec<i32> = []
+    for x in f.replay.looks {
+        players.push(x.player)
+        for side in 0..2u64 {
+            let hash: u64 = x.model[side]
+            model_numbers[side].push(if x.has_model[side] { models[side].add("$hash") } else { omarcs.demo.NO_NAME })
+        }
+        gloves_known.push(flag(x.gloves != 0))
+        gloves.push(x.gloves)
+        paints.add(x.glove_paint)
+        crosshairs.push(x.crosshair)
+        left_handed.push(flag(x.left_handed))
+        for i in 0..4u64 { viewmodels.push(x.viewmodel[i]) }
+        colors.push(x.color)
+    }
+    c.wide("looks.player", players)
+    c.texts("looks.model.T", models[0], model_numbers[0])
+    c.texts("looks.model.CT", models[1], model_numbers[1])
+    c.bytes("looks.gloves.known", gloves_known)
+    c.unsigned("looks.gloves", gloves)
+    c.paints("looks.glove_paint", paints)
+    c.texts("looks.crosshair", f.history.names, crosshairs)
+    c.bytes("looks.left_handed", left_handed)
+    c.floats("looks.viewmodel", viewmodels)
+    c.signed("looks.color", colors)
+
+    c.wide("tracks.player", players)
+    c.number_track("tracks.armor", 105, f.replay.players.armor)
+    c.number_track("tracks.money", 105, f.replay.players.money)
+    c.number_track("tracks.spent", 105, f.replay.players.spent)
+    c.number_track("tracks.equipment", 117, f.replay.players.equipment)
+    c.number_track("tracks.flashes", 102, f.replay.players.flashes)
+    c.number_track("tracks.zoom", 117, f.replay.players.zoom)
+    c.flag_track("tracks.helmet", f.replay.players.helmet)
+    c.flag_track("tracks.kit", f.replay.players.kit)
+    c.flag_track("tracks.scoped", f.replay.players.scoped)
+    c.flag_track("tracks.walking", f.replay.players.walking)
+    c.flag_track("tracks.airborne", f.replay.players.airborne)
+    c.changes("tracks.place", f.replay.players.place.counts, f.replay.players.place.ticks)
+    c.texts("tracks.place.value", f.history.names, f.replay.players.place.values)
+    c.changes("tracks.carried", f.replay.players.carried.counts, f.replay.players.carried.ticks)
+    c.unsigned("tracks.carried.value.count", f.replay.players.carried.sizes)
+    c.unsigned("tracks.carried.value", f.replay.players.carried.items)
+    c.number_track("tracks.held", 117, f.replay.players.held)
+    c.six_track("tracks.punch", f.replay.players.punch)
+    c.changes("tracks.push", f.replay.players.push.counts, f.replay.players.push.ticks)
+    let pushes: Vec<f32> = Vec.with_capacity(f.replay.players.push.values.len() * 3)
+    for v in f.replay.players.push.values { for i in 0..3u64 { pushes.push(v[i]) } }
+    c.floats("tracks.push.value", pushes)
+}
+
+priv fn Columns.add_items(mut c: Columns, f: MatchFacts) {
+    let definitions: Vec<u32> = []
+    let names: omarcs.demo.Names = omarcs.demo.Names {}
+    let name_numbers: Vec<u32> = []
+    let paints: PaintColumns = PaintColumns {}
+    let stat_known: Vec<u8> = []
+    let stats: Vec<u32> = []
+    let sticker_counts: Vec<u32> = []
+    let charm_known: Vec<u8> = []
+    let charm_kits: Vec<u32> = []
+    let charm_seeds: Vec<u32> = []
+    let held_known: Vec<u8> = []
+    let held: Vec<u32> = []
+    let charm_offsets: Vec<f32> = []
+    let tags: Vec<u32> = []
+    let owners: Vec<u64> = []
+    let from: Vec<i32> = []
+    let to: Vec<i32> = []
+    for x in f.replay.items {
+        definitions.push(x.definition)
+        name_numbers.push(names.add(item_name(x.definition)))
+        paints.add(x.paint)
+        stat_known.push(flag(x.stat_trak is .Some(_)))
+        stats.push(x.stat_trak ?? 0)
+        sticker_counts.push(x.stickers)
+        let charm: Charm = x.charm ?? Charm { kit: 0, seed: 0, sticker: 0, offset: [0.0, 0.0, 0.0] }
+        charm_known.push(flag(x.charm is .Some(_)))
+        charm_kits.push(charm.kit)
+        charm_seeds.push(charm.seed)
+        held_known.push(flag(charm.sticker != 0))
+        held.push(charm.sticker)
+        for i in 0..3u64 { charm_offsets.push(charm.offset[i]) }
+        tags.push(x.name_tag)
+        owners.push(x.first_owner)
+        from.push(x.from)
+        to.push(x.to)
+    }
+    c.unsigned("items.definition", definitions)
+    c.texts("items.name", names, name_numbers)
+    c.paints("items.paint", paints)
+    c.bytes("items.stat_trak.known", stat_known)
+    c.unsigned("items.stat_trak", stats)
+    c.unsigned("items.stickers", sticker_counts)
+    c.add_stickers(f)
+    c.bytes("items.charm.kit.known", charm_known)
+    c.unsigned("items.charm.kit", charm_kits)
+    c.bytes("items.charm.seed.known", charm_known)
+    c.unsigned("items.charm.seed", charm_seeds)
+    c.bytes("items.charm.sticker.known", held_known)
+    c.unsigned("items.charm.sticker", held)
+    c.floats("items.charm.offset", charm_offsets)
+    c.texts("items.name_tag", f.history.names, tags)
+    c.wide("items.first_owner", owners)
+    c.signed("items.from", from)
+    c.signed("items.to", to)
+    c.changes("items.holder", f.replay.item_tracks.holder.counts, f.replay.item_tracks.holder.ticks)
+    c.wide("items.holder.value", f.replay.item_tracks.holder.values)
+    c.number_track("items.clip", 117, f.replay.item_tracks.clip)
+    c.number_track("items.reserve", 105, f.replay.item_tracks.reserve)
+    c.flag_track("items.reloading", f.replay.item_tracks.reloading)
+    c.flag_track("items.silenced", f.replay.item_tracks.silenced)
+    c.six_track("items.lying", f.replay.item_tracks.lying)
+}
+
+priv fn Columns.add_stickers(mut c: Columns, f: MatchFacts) {
+    let slots: Vec<u32> = []
+    let places: Vec<u32> = []
+    let kits: Vec<u32> = []
+    let wears: Vec<f32> = []
+    let offsets: Vec<f32> = []
+    let rotations: Vec<f32> = []
+    for x in f.replay.stickers {
+        slots.push(x.slot)
+        places.push(x.place)
+        kits.push(x.kit)
+        wears.push(x.wear)
+        offsets.push(x.offset[0])
+        offsets.push(x.offset[1])
+        rotations.push(x.rotation)
+    }
+    c.unsigned("stickers.slot", slots)
+    c.unsigned("stickers.place", places)
+    c.unsigned("stickers.kit", kits)
+    c.floats("stickers.wear", wears)
+    c.floats("stickers.offset", offsets)
+    c.floats("stickers.rotation", rotations)
+}
+
+priv fn Columns.add_grenades(mut c: Columns, f: MatchFacts) {
+    let kinds: Vec<u8> = []
+    let throwers: Vec<u64> = []
+    let thrown: Vec<i32> = []
+    let origins: Vec<f32> = []
+    let velocities: Vec<f32> = []
+    let points: Vec<u32> = []
+    let path_ticks: Vec<i32> = []
+    let path: Vec<f32> = []
+    let bounce_counts: Vec<u32> = []
+    let bounces: Vec<i32> = []
+    let popped_known: Vec<u8> = []
+    let popped: Vec<i32> = []
+    let positions: Vec<f32> = []
+    let ended: Vec<i32> = []
+    let clouds: Vec<u8> = []
+    let cloud_ends: Vec<u32> = []
+    for x in f.replay.grenades {
+        kinds.push(x.kind)
+        throwers.push(x.thrower)
+        thrown.push(x.thrown)
+        for i in 0..3u64 {
+            origins.push(x.origin[i])
+            velocities.push(x.velocity[i])
+            positions.push(x.position[i])
+        }
+        points.push(x.points)
+        for i in x.path.to_u64()..(x.path + x.points).to_u64() {
+            path_ticks.push(f.replay.path[i].tick)
+            for axis in 0..3u64 { path.push(f.replay.path[i].at[axis]) }
+        }
+        bounce_counts.push(x.bounces)
+        for i in x.bounce.to_u64()..(x.bounce + x.bounces).to_u64() { bounces.push(f.replay.bounces[i]) }
+        popped_known.push(flag(x.popped is .Some(_)))
+        popped.push(x.popped ?? 0)
+        ended.push(x.ended)
+        if x.cloud != 0 {
+            let at: u64 = (x.cloud - 1).to_u64() * CLOUD
+            base64(mut clouds, f.replay.clouds.view_of()[at..at + CLOUD])
+        }
+        cloud_ends.push(clouds.len().to_u32())
+    }
+    c.bytes("grenades.kind", kinds)
+    c.wide("grenades.thrower", throwers)
+    c.signed("grenades.thrown", thrown)
+    c.floats("grenades.origin", origins)
+    c.floats("grenades.velocity", velocities)
+    c.unsigned("grenades.path.points", points)
+    c.signed("grenades.path.tick", path_ticks)
+    c.floats("grenades.path", path)
+    c.unsigned("grenades.bounces", bounce_counts)
+    c.signed("grenades.bounces.tick", bounces)
+    c.bytes("grenades.popped.known", popped_known)
+    c.signed("grenades.popped", popped)
+    c.floats("grenades.position", positions)
+    c.signed("grenades.ended", ended)
+    c.ready("grenades.cloud", clouds, cloud_ends)
+}
+
+/// The way the website gets a cloud.
+@overflow(wrap)
+fn base64(mut out: Vec<u8>, d: [u8]) {
+    let digits: [u8] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let at: u64 = 0
+    while at < d.len() {
+        let count: u64 = if d.len() - at < 3 { d.len() - at } else { 3 }
+        let value: u32 = 0
+        for i in 0..3u64 { value = (value << 8) | (if i < count { d[at + i].to_u32() } else { 0 }) }
+        for i in 0..4u64 {
+            let digit: u64 = ((value >> (18 - 6 * i).to_u32()) & 63).to_u64()
+            out.push(if i <= count { digits[digit] } else { 61 })
+        }
+        at += 3
+    }
+}
+
+priv fn Columns.add_rest(mut c: Columns, f: MatchFacts) {
+    let throwers: Vec<u64> = []
+    let from: Vec<i32> = []
+    let to: Vec<i32> = []
+    let counts: Vec<u32> = []
+    let flame_at: Vec<f32> = []
+    let flame_from: Vec<i32> = []
+    let flame_to: Vec<i32> = []
+    for x in f.replay.fires {
+        throwers.push(x.thrower)
+        from.push(x.from)
+        to.push(x.to)
+        counts.push(x.flames)
+        for i in x.flame.to_u64()..(x.flame + x.flames).to_u64() {
+            for axis in 0..3u64 { flame_at.push(f.replay.flames[i].at[axis]) }
+            flame_from.push(f.replay.flames[i].from)
+            flame_to.push(f.replay.flames[i].to)
+        }
+    }
+    c.wide("fires.thrower", throwers)
+    c.signed("fires.from", from)
+    c.signed("fires.to", to)
+    c.unsigned("fires.flames", counts)
+    c.floats("flames.at", flame_at)
+    c.signed("flames.from", flame_from)
+    c.signed("flames.to", flame_to)
+
+    let bomb_from: Vec<i32> = []
+    let bomb_to: Vec<i32> = []
+    let sites: Vec<u8> = []
+    let bomb_at: Vec<f32> = []
+    let angles: Vec<f32> = []
+    let seconds: Vec<f32> = []
+    for x in f.replay.bombs {
+        bomb_from.push(x.from)
+        bomb_to.push(x.to)
+        sites.push(x.site)
+        for axis in 0..3u64 {
+            bomb_at.push(x.at[axis])
+            angles.push(x.angles[axis])
+        }
+        seconds.push(x.seconds)
+    }
+    c.signed("bombs.from", bomb_from)
+    c.signed("bombs.to", bomb_to)
+    c.bytes("bombs.site", sites)
+    c.floats("bombs.at", bomb_at)
+    c.floats("bombs.angles", angles)
+    c.floats("bombs.seconds", seconds)
+
+    let moment_ticks: Vec<i32> = []
+    let moments: Vec<u8> = []
+    let moment_players: Vec<u64> = []
+    for x in f.bomb_moments {
+        moment_ticks.push(x.tick)
+        moments.push(x.moment)
+        moment_players.push(x.player)
+    }
+    c.signed("bomb_events.tick", moment_ticks)
+    c.bytes("bomb_events.moment", moments)
+    c.wide("bomb_events.player", moment_players)
+
+    let names: omarcs.demo.Names = omarcs.demo.Names {}
+    let bought_ticks: Vec<i32> = []
+    let buyers: Vec<u64> = []
+    let items: Vec<u32> = []
+    let costs: Vec<i32> = []
+    let refunded: Vec<u8> = []
+    for x in f.purchases {
+        bought_ticks.push(x.tick)
+        buyers.push(x.player)
+        items.push(names.add(item_name(x.item)))
+        costs.push(x.cost)
+        refunded.push(flag(x.refunded))
+    }
+    c.signed("purchases.tick", bought_ticks)
+    c.wide("purchases.player", buyers)
+    c.texts("purchases.item", names, items)
+    c.signed("purchases.cost", costs)
+    c.bytes("purchases.refunded", refunded)
+
+    let sound_ticks: Vec<i32> = []
+    let sound_names: Vec<u32> = []
+    let sound_players: Vec<u64> = []
+    let sound_known: Vec<u8> = []
+    let sound_at: Vec<f32> = []
+    for x in f.sounds {
+        sound_ticks.push(x.tick)
+        sound_names.push(x.name)
+        sound_players.push(x.player)
+        sound_known.push(flag(x.known))
+        for axis in 0..3u64 { sound_at.push(x.at[axis]) }
+    }
+    c.signed("sounds.tick", sound_ticks)
+    c.unsigned("sounds.name", sound_names)
+    c.wide("sounds.player", sound_players)
+    c.bytes("sounds.at.known", sound_known)
+    c.floats("sounds.at", sound_at)
+}

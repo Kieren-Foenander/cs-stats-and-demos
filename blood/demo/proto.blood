@@ -1,0 +1,69 @@
+namespace omarcs.demo
+
+/// Walks the fields of one protobuf message without building it.
+///
+/// `next` moves to a field. For a number its value is in `value`; for bytes
+/// and nested messages it lies between `from` and `to`.
+@derive(Copy)
+pub struct Proto {
+    at: u64
+    end: u64
+    pub field: u32 = 0
+    pub wire: u32 = 0
+    pub value: u64 = 0
+    pub from: u64 = 0
+    pub to: u64 = 0
+}
+
+pub fn Proto.over(from: u64, to: u64) -> Proto { Proto { at: from, end: to } }
+
+/// The fields of the nested message `p` stands on.
+pub fn Proto.inner(p: Proto) -> Proto { Proto { at: p.from, end: p.to } }
+
+@overflow(wrap)
+priv fn Proto.read_varint(mut p: Proto, d: [u8]) -> u64 fails { Broken } {
+    let value: u64 = 0
+    let shift: u64 = 0
+    while shift < 70 {
+        if p.at >= p.end || p.at >= d.len() { fail Broken.CutShort }
+        let b: u64 = d[p.at].to_u64()
+        p.at += 1
+        if shift < 64 { value |= (b & 127) << shift }
+        if b < 128 { return value }
+        shift += 7
+    }
+    fail Broken.Malformed
+}
+
+/// Moves to the next field. False at the end of the message.
+@overflow(wrap)
+pub fn Proto.next(mut p: Proto, d: [u8]) -> bool fails { Broken } {
+    if p.at >= p.end { return false }
+    let tag: u64 = p.read_varint(d)?
+    p.field = (tag >> 3).to_u32()
+    p.wire = (tag & 7).to_u32()
+    if p.wire == 0 {
+        p.value = p.read_varint(d)?
+    } else if p.wire == 2 {
+        let size: u64 = p.read_varint(d)?
+        if size > p.end - p.at { fail Broken.CutShort }
+        p.from = p.at
+        p.to = p.at + size
+        p.at = p.to
+    } else if p.wire == 5 {
+        if p.end - p.at < 4 { fail Broken.CutShort }
+        p.value = std.bytes.load_u32_le(d, p.at).to_u64()
+        p.at += 4
+    } else if p.wire == 1 {
+        if p.end - p.at < 8 { fail Broken.CutShort }
+        p.value = std.bytes.load_u64_le(d, p.at)
+        p.at += 8
+    } else {
+        fail Broken.Malformed
+    }
+    true
+}
+
+pub fn Proto.u32(p: Proto) -> u32 { p.value.to_u32() }
+pub fn Proto.i32(p: Proto) -> i32 { p.value.to_i32() }
+pub fn Proto.f32(p: Proto) -> f32 { std.f32.from_bits(p.value.to_u32()) }

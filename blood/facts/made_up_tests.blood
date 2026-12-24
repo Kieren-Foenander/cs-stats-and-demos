@@ -1,0 +1,25 @@
+namespace omarcs.facts
+
+// Whole Demos that chance made, see `demo/made_up.blood`.
+
+/// The file of facts of a Demo.
+priv fn facts_of(demo: [u8], plainly: bool) -> Vec<u8> needs { std.tasks.Tasks } fails { omarcs.demo.Broken } {
+    let o: omarcs.demo.Outline = omarcs.demo.Outline.read(demo)?
+    o.known.plainly = plainly
+    let parts: Vec<omarcs.demo.Segment> = o.read_parts(demo)?
+    let f: MatchFacts = MatchFacts.of(o.map.clone(), move parts, o.known.schema)
+    let c: Columns = Columns.of(f)
+    move c.out
+}
+
+test "the fast ways through a Demo find what the plain one does" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        let demo: Vec<u8> = omarcs.demo.make_up(seed + 1, 4200, 4, [1u64, 4, 16, 64][seed % 4], seed % 2 == 1)?
+        let fast: Vec<u8> = facts_of(demo.view_of(), false)?
+        let plain: Vec<u8> = facts_of(demo.view_of(), true)?
+        // Without rounds and players there would be next to nothing in there.
+        assert plain.len() > 40_000
+        let same: bool = fast == plain
+        assert same
+    }
+}

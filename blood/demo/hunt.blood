@@ -1,0 +1,221 @@
+namespace omarcs.demo
+
+// Finds the full packets of a Demo, where its parts start, without going
+// through everything in between.
+//
+// The game writes one on every 3840th tick, and the end of a file says how many
+// ticks it has. So it is clear which ticks to look for, and each look at some
+// frames tells how far on the next one has to be. Whoever reads the parts finds
+// out whether these were all: then each ends where the next one starts.
+
+/// Full packets are this far apart, and the first has tick 1.
+priv const TICKS_APART: i32 = 3840
+/// How much of a Demo one look takes in.
+pub const LOOK: u64 = 1 << 17
+/// Nobody has to look this often, unless something is odd.
+priv const MOST_LOOKS: u32 = 40
+
+/// The search for one of them.
+@derive(Copy)
+struct Hunt {
+    tick: i32
+    /// Where a frame starts that is not behind it, and the least tick that has.
+    low: u64
+    low_tick: i32
+    /// A place behind it.
+    high: u64
+    high_tick: i32
+    /// Where to look next, and how often somebody did.
+    at: u64
+    looks: u32 = 0
+    /// How much earlier than it seems best, as nothing before it was found there.
+    back: u64 = 0
+    /// Where it is, once found, and where it ends.
+    found: u64 = 0
+    end: u64 = 0
+}
+
+/// The search for all of them, in a Demo of which only pieces are at hand.
+pub struct Hunts {
+    size: u64
+    all: Vec<Hunt> = []
+    /// Something was not as it should be.
+    pub lost: bool = false
+}
+
+/// A piece of a Demo somebody wants to see.
+@derive(Copy)
+pub struct Wish { pub hunt: u64, pub from: u64, pub to: u64 }
+
+/// How many ticks a Demo has. `tail` are its last bytes, up to the end.
+@overflow(wrap)
+priv fn ticks_of(head: [u8], tail: [u8], size: u64) -> i32 fails { Broken } {
+    let info: u64 = std.bytes.load_u32_le(head, 8).to_u64()
+    if info < HEADER_LEN || info >= size || size - info > tail.len() { fail Broken.Malformed }
+    let f: Frame = frame_at(tail, tail.len() - (size - info))?
+    if f.cmd != DEM_FILE_INFO || f.end() > tail.len() { fail Broken.Malformed }
+    let ticks: i32 = 0
+    let p: Proto = Proto.over(f.at, f.end())
+    while p.next(tail)? { if p.field == 2 { ticks = p.i32() } }
+    if ticks < 1 { fail Broken.Malformed }
+    ticks
+}
+
+/// Starts the search with the first bytes of a Demo and its last ones.
+@overflow(wrap)
+pub fn Hunts.start(head: [u8], tail: [u8], size: u64) -> Hunts {
+    let h: Hunts = Hunts { size }
+    let ticks: i32 = 0
+    if head.len() >= HEADER_LEN { ticks = ticks_of(head, tail, size) catch { _ => 0 } }
+    if ticks == 0 {
+        h.lost = true
+        return h
+    }
+    let tick: i32 = 1
+    while tick <= ticks {
+        let x: Hunt = Hunt { tick, low: HEADER_LEN, low_tick: 0, high: size, high_tick: ticks + 1, at: HEADER_LEN }
+        x.aim()
+        h.all.push(x)
+        tick += TICKS_APART
+    }
+    h
+}
+
+/// Picks where to look next: as far between the two places as the tick is.
+@overflow(wrap)
+priv fn Hunt.aim(mut x: Hunt) {
+    let ticks: u64 = (x.tick - x.low_tick).to_u64()
+    if ticks <= 16 || x.high - x.low <= LOOK {
+        x.at = x.low
+        return
+    }
+    // Such steps can get ever shorter without getting there. Halves cannot.
+    let halve: bool = x.looks > 3 && x.looks & 1 == 0
+    let ahead: u64 = if halve { (x.high - x.low) / 2 } else { (x.high - x.low) / (x.high_tick - x.low_tick).to_u64() * ticks }
+    // Looking half a window earlier has the best chance to see both sides.
+    x.at = if ahead > LOOK / 2 + x.back { x.low + ahead - LOOK / 2 - x.back } else { x.low }
+}
+
+/// Tells each hunt what the others came across.
+priv fn Hunts.share(mut h: Hunts) {
+    for i in 0..h.all.len() {
+        let x: Hunt = h.all[i]
+        if x.found != 0 { continue }
+        for y in h.all {
+            if y.low_tick < x.tick && y.low > x.low {
+                x.low = y.low
+                x.low_tick = y.low_tick
+            }
+            if y.high_tick > x.tick && y.high < x.high {
+                x.high = y.high
+                x.high_tick = y.high_tick
+            }
+        }
+        x.aim()
+        h.all[i] = x
+    }
+}
+
+/// What to look at next. None is left when all are found or nothing is certain.
+pub fn Hunts.wishes(mut h: Hunts, mut out: Vec<Wish>) {
+    out.clear()
+    if h.lost { return }
+    h.share()
+    for i in 0..h.all.len() {
+        let x: Hunt = h.all[i]
+        if x.found == 0 { out.push(Wish { hunt: i, from: x.at, to: if x.at + LOOK < h.size { x.at + LOOK } else { h.size } }) }
+    }
+}
+
+/// Looks at the piece of the Demo that hunt `i` asked for, or more. It starts at `base`.
+@overflow(wrap)
+pub fn Hunts.look(mut h: Hunts, i: u64, piece: [u8], base: u64) {
+    let x: Hunt = h.all[i]
+    x.looks += 1
+    if x.looks > MOST_LOOKS || x.at < base || x.at - base > piece.len() {
+        h.lost = true
+        return
+    }
+    let until: u64 = if x.at - base + LOOK < piece.len() { x.at - base + LOOK } else { piece.len() }
+    let d: [u8] = piece[0..until]
+    let at: u64 = x.at - base
+    // Whether the frame at `at` is known not to be behind the one to find.
+    let sure: bool = x.at == x.low
+    if !sure {
+        at = find_frame(d, at, x.low_tick, x.high_tick)
+        x.back += LOOK / 2
+    }
+    // A frame whose header is cut off belongs to the next look.
+    while at + 16 <= until {
+        let f: Frame = frame_at(d, at) catch { _ => { break } }
+        if f.kind() == DEM_FULL_PACKET && f.tick == x.tick {
+            x.found = base + at
+            x.end = base + f.end()
+            x.high = x.found
+            x.high_tick = x.tick
+            x.low = x.end
+            x.low_tick = x.tick
+            h.all[i] = x
+            return
+        }
+        if f.tick > x.tick || f.kind() == DEM_STOP {
+            if sure { h.lost = true }
+            x.high = base + at
+            x.high_tick = f.tick
+            break
+        }
+        // Where this one ends, the next one starts.
+        sure = true
+        x.back = 0
+        at = f.end()
+        x.low = base + at
+        if f.tick > x.low_tick { x.low_tick = f.tick }
+    }
+    if x.low >= x.high { h.lost = true }
+    h.all[i] = x
+}
+
+/// Where the full packet that hunt `i` is for starts and ends. Zero as long as
+/// nobody found it.
+pub fn Hunts.place_of(h: Hunts, i: u64) -> (u64, u64) { (h.all[i].found, h.all[i].end) }
+
+/// Where the full packets start, and where each of them ends.
+pub fn Hunts.found(h: Hunts) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for x in h.all { out.push((x.found, x.end)) }
+    out
+}
+
+/// Finds the full packets of a Demo that is all there.
+fn find_parts(demo: [u8]) -> Option<Vec<u64>> {
+    let h: Hunts = Hunts.start(demo, demo, demo.len())
+    let _ = h.follow(demo)
+    if h.lost { return .None }
+    let out: Vec<u64> = []
+    for x in h.all { out.push(x.found) }
+    .Some(move out)
+}
+
+/// Looks until everything is found, and says how often all of them had to wait
+/// for the Demo.
+@overflow(wrap)
+priv fn Hunts.follow(mut h: Hunts, demo: [u8]) -> u64 {
+    let wishes: Vec<Wish> = []
+    let rounds: u64 = 0
+    loop {
+        h.wishes(mut wishes)
+        if wishes.len() == 0 { return rounds }
+        for w in wishes { h.look(w.hunt, demo, 0) }
+        rounds += 1
+    }
+}
+
+/// How many looks a Demo takes, and in how many rounds.
+@overflow(wrap)
+pub fn looks(demo: [u8]) -> (u64, u64) {
+    let h: Hunts = Hunts.start(demo, demo, demo.len())
+    let rounds: u64 = h.follow(demo)
+    let n: u64 = 0
+    for x in h.all { n += x.looks.to_u64() }
+    (n, rounds)
+}

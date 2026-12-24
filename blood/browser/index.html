@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Read a demo in the browser</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #14161a; color: #e6e6e6; }
+  body { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+  label { display: block; padding: 3rem 1rem; border: 2px dashed #4a5160; border-radius: 8px; text-align: center; cursor: pointer; }
+  label.over { border-color: #d9a441; }
+  input[type="file"] { display: none; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.25rem 0.5rem; text-align: right; border-bottom: 1px solid #2a2f38; }
+  th:first-child, td:first-child { text-align: left; }
+  .quiet { color: #9aa3b2; }
+</style>
+<h1>Read a demo in the browser</h1>
+<label id="drop"><input type="file" id="file" accept=".dem">Drop a <b>.dem</b> here, or click to choose one. It stays on this computer.</label>
+<p id="state" class="quiet">Starting…</p>
+<table id="players" hidden></table>
+<script type="module" src="page.js"></script>
+</html>

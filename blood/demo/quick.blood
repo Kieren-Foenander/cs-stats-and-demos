@@ -1,0 +1,229 @@
+namespace omarcs.demo
+
+// The loop that reads ordinary updates, which is where most of the time goes.
+//
+// It calls nothing and keeps all it needs in a few numbers. It leaves alone
+// whatever is out of the ordinary: new and removed entities, strides nobody has
+// seen yet, values that hardly ever change. `Segment.read_entities` does such an
+// update the general way and comes back.
+
+/// How far an entity message has been read.
+@derive(Copy)
+struct Cursor {
+    /// Position and end, both in bits.
+    at: u64
+    end: u64
+    /// The entity of the last update.
+    entity: u64 = 0xffff_ffff_ffff_ffff
+    /// Updates still to come.
+    left: u32
+    /// Whether an update had a value that the Rust parser logs.
+    logs: bool = false
+}
+
+/// The strides of the update at hand that name values worth a look.
+@derive(Copy)
+struct Trail {
+    first: [u32; 64] = [0; 64]
+    count: [u32; 64] = [0; 64]
+    /// Bits of all other values before them.
+    before: [u32; 64] = [0; 64]
+    /// How many varints the last one stands for, if it is `BY_VARINTS`.
+    run: [u32; 64] = [0; 64]
+}
+
+/// The code of the operation that ends the paths, in two bits.
+const STOP: u64 = 1
+
+@inline(always)
+@overflow(wrap)
+fn look(d: [u8], at: u64) -> u64 { std.bytes.load_u64_le(d, at >> 3) >> (at & 7) }
+
+/// Reads updates up to the first one that is not ordinary.
+@overflow(wrap)
+fn quick(
+    mut c: Cursor, slots: [Slot], pool: [Stride], items: [Item], found: [u32], runs: [u16; 4096], nth: [u8; 1024],
+    mut guesses: [u32; 4096], mut near: [u32; 8192], mut trail: Trail, mut lanes: Lanes, schema: Schema, d: [u8], vis_bits: bool,
+) {
+    let at: u64 = c.at
+    let entity: u64 = c.entity
+    let left: u32 = c.left
+    let logs: bool = c.logs
+    // An update that may come again for the next entity, bit by bit the same.
+    let same_bits: u64 = 1
+    let same_mask: u64 = 0
+    let same_len: u64 = 0
+    let same_step: u64 = 0
+    let same_start: u32 = 0
+    while left > 0 {
+        let w: u64 = look(d, at)
+        if w & same_mask == same_bits {
+            let next: u64 = entity + same_step
+            if next < slots.len() && slots[next].start == same_start {
+                entity = next
+                at += same_len
+                left -= 1
+                continue
+            }
+        }
+        // How many entities further on, in 6, 10, 14 or 34 bits, and what for.
+        let wide: u64 = (0x1c08_0400u64 >> ((w >> 1) & 24)) & 31
+        let step: u64 = 1 + ((w & 15) | (((w >> 6) & ((1u64 << wide) - 1)) << 4))
+        let next: u64 = entity + step
+        if (w >> (6 + wide)) & 3 != 0 || next >= slots.len() { break }
+        let p: u64 = at + 8 + wide
+        if vis_bits {
+            p += 2
+            if (w >> (8 + wide)) & 1 != 0 {
+                entity = next
+                at = p
+                left -= 1
+                continue
+            }
+        }
+        let start: u32 = slots[next].start
+        if start == 0 { break }
+
+        // Which values.
+        let n: u64 = 0
+        let fixed: u64 = 0
+        let flags: u8 = 0
+        let from: u32 = start - 1
+        let guess: u64 = guess_at(next, 0)
+        let lost: bool = false
+        loop {
+            let w: u64 = look(d, p)
+            let last: u32 = guesses[guess & 4095]
+            let i: u64 = (last & 0xffff).to_u64()
+            if !pool[i].fits(from, w) {
+                if w & 3 == STOP {
+                    p += 2
+                    break
+                }
+                i = (last >> 16).to_u64()
+                if !pool[i].fits(from, w) {
+                    let last_like_it: u64 = near_at(from, w) & 8191
+                    i = near[last_like_it].to_u64()
+                    if !pool[i].fits(from, w) {
+                        i = seek(found, pool, w, from)
+                        if i == NO_STRIDE {
+                            lost = true
+                            break
+                        }
+                        near[last_like_it] = i.to_u32()
+                    }
+                }
+                guesses[guess & 4095] = (last << 16) | i.to_u32()
+            }
+            p += pool[i].len.to_u64()
+            flags |= pool[i].flags
+            let rest: u64 = pool[i].rest.to_u64()
+            if pool[i].count != 0 {
+                trail.first[n & 63] = pool[i].first
+                trail.count[n & 63] = pool[i].count.to_u32()
+                trail.before[n & 63] = fixed.to_u32()
+                n += 1
+                fixed = rest
+            } else {
+                fixed += rest
+            }
+            if pool[i].end == DONE { break }
+            if pool[i].end >= IN_BYTES {
+                let w: u64 = look(d, p)
+                let e: u64 = runs[w & 4095].to_u64()
+                let more: u64 = 0
+                while e != 0 {
+                    p += e & 15
+                    more += e >> 4
+                    if p > c.end { break }
+                    w = look(d, p)
+                    e = runs[w & 4095].to_u64()
+                }
+                if pool[i].end == IN_BYTES { fixed += more << 3 } else { trail.run[(n - 1) & 63] = more.to_u32() + 1 }
+                if w & 3 == STOP {
+                    p += 2
+                    break
+                }
+            }
+            from = pool[i].to
+            guess = guess_at(next, i)
+            if n >= 64 || p > c.end {
+                lost = true
+                break
+            }
+        }
+        if lost || flags & HARD != 0 { break }
+
+        // And the values themselves.
+        for j in 0..n {
+            p += trail.before[j & 63].to_u64()
+            let i: u64 = trail.first[j & 63].to_u64()
+            let to: u64 = i + trail.count[j & 63].to_u64()
+            while i < to {
+                p += items[i].skip.to_u64()
+                let w: u64 = look(d, p)
+                let way: u8 = items[i].way
+                if way == BY_LENGTHS {
+                    p += (items[i].lengths >> ((w & 7) << 3)) & 255
+                } else if way == BY_VARINT {
+                    let ends: u64 = ~w & 0x80_8080_8080_8080
+                    if ends == 0 {
+                        p += 56
+                        ends = (~look(d, p) & 0x8080) | 0x80_0000
+                    }
+                    p += ends.trailing_zeros() + 1
+                } else if way == BY_VARINTS {
+                    p = past(d, p, trail.run[j & 63], nth)
+                } else if way < TO_EYES {
+                    lanes.place(slots[next].place, (way - TO_PLACE).to_u64(), std.f32.from_bits(w.to_u32()))
+                    p += 32
+                } else if way == TO_EYES {
+                    let has_pitch: u64 = w & 1
+                    let has_yaw: u64 = (w >> 1) & 1
+                    let l: u64 = (slots[next].place & 127).to_u64()
+                    lanes.pitch[l] = if has_pitch != 0 { angle_of(w >> 3) } else { 0.0 }
+                    lanes.yaw[l] = if has_yaw != 0 { angle_of(w >> (3 + has_pitch * 20)) } else { 0.0 }
+                    p += (items[i].lengths >> ((w & 7) << 3)) & 255
+                } else {
+                    let b: Bits = Bits { at: p, end: c.end }
+                    let q: Quantized = schema.quantized[schema.scale[items[i].entry.to_u64()].to_u64()]
+                    lanes.duck[(slots[next].place & 127).to_u64()] = q.read(d, mut b)
+                    p = b.at
+                }
+                i += 1
+            }
+        }
+        p += fixed
+        if p > c.end { break }
+        logs = logs || flags & LOGS != 0
+        if flags & TAKES == 0 && p - at <= 56 {
+            same_len = p - at
+            same_mask = (1u64 << same_len) - 1
+            same_bits = w & same_mask
+            same_step = step
+            same_start = start
+        }
+        entity = next
+        at = p
+        left -= 1
+    }
+    c.at = at
+    c.entity = entity
+    c.left = left
+    c.logs = logs
+}
+
+/// An angle in twenty bits.
+@inline(always)
+@overflow(wrap)
+priv fn angle_of(w: u64) -> f32 { (w & 0xf_ffff).to_u32().to_f32() * 360.0 / 1048576.0 - 180.0 }
+
+/// Notes where in its block of the map a body is.
+@inline(always)
+@overflow(wrap)
+priv fn Lanes.place(mut l: Lanes, place: u32, axis: u64, value: f32) {
+    let i: u64 = (place & 127).to_u64()
+    l.inside[axis][i] = value
+    l.knows[i] |= KNOWS_INSIDE_X << axis.to_u32()
+    if l.knows[i] & (KNOWS_CELL_X << axis.to_u32()) != 0 { l.at[axis][i] = l.cell[axis][i] + value }
+}

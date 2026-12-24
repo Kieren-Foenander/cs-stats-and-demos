@@ -1,0 +1,626 @@
+namespace omarcs.facts
+
+// Everything besides the players' movement that a replay shows: grenades and
+// what they leave behind, the bomb, guns and their skins, money and armour.
+
+/// How a player looks and plays, as the Demo last knew it.
+@derive(Copy)
+pub struct Look {
+    pub player: u64
+    /// The model file for each side, by the game's own hash of its name.
+    pub model: [u64; 2] = [0, 0]
+    pub has_model: [bool; 2] = [false, false]
+    /// Zero for the ones every player has.
+    pub gloves: u32 = 0
+    pub glove_paint: Option<Paint> = .None
+    pub crosshair: u32 = omarcs.demo.NO_NAME
+    pub left_handed: bool = false
+    pub viewmodel: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub color: i32 = 0
+}
+
+/// What changes about the players over time, for each of them in the order of `Replay.looks`.
+pub struct PlayerTracks {
+    pub armor: Track<u32> = Track<u32> {}
+    pub helmet: Track<u32> = Track<u32> {}
+    pub kit: Track<u32> = Track<u32> {}
+    pub money: Track<u32> = Track<u32> {}
+    pub spent: Track<u32> = Track<u32> {}
+    pub equipment: Track<u32> = Track<u32> {}
+    /// Seconds of blindness, at the tick each flash landed.
+    pub flashes: Track<u32> = Track<u32> {}
+    pub scoped: Track<u32> = Track<u32> {}
+    pub zoom: Track<u32> = Track<u32> {}
+    pub walking: Track<u32> = Track<u32> {}
+    pub airborne: Track<u32> = Track<u32> {}
+    pub place: Track<u32> = Track<u32> {}
+    pub carried: ListTrack = ListTrack {}
+    /// The item in hand, one higher so that zero is none.
+    pub held: Track<u32> = Track<u32> {}
+    /// Aim punch: the angle and its speed.
+    pub punch: Track<[f32; 6]> = Track<[f32; 6]> {}
+    /// What pushed their body as they died, as mass times speed.
+    pub push: Track<[f32; 3]> = Track<[f32; 3]> {}
+}
+
+@derive(Copy)
+pub struct Item {
+    pub definition: u32
+    pub paint: Option<Paint>
+    /// Kills on its counter, when it has one.
+    pub stat_trak: Option<u32>
+    pub stickers: u32
+    pub charm: Option<Charm>
+    pub name_tag: u32
+    /// Zero when not known.
+    pub first_owner: u64
+    pub from: i32
+    pub to: i32
+}
+
+pub struct ItemTracks {
+    /// Who carries it, zero for nobody.
+    pub holder: Track<u64> = Track<u64> {}
+    pub clip: Track<u32> = Track<u32> {}
+    pub reserve: Track<u32> = Track<u32> {}
+    pub reloading: Track<u32> = Track<u32> {}
+    pub silenced: Track<u32> = Track<u32> {}
+    /// Where it lies while nobody carries it: position and rotation.
+    pub lying: Track<[f32; 6]> = Track<[f32; 6]> {}
+}
+
+pub const SMOKE: u8 = 0
+pub const FLASH: u8 = 1
+pub const HE: u8 = 2
+pub const MOLOTOV: u8 = 3
+pub const INCENDIARY: u8 = 4
+pub const DECOY: u8 = 5
+
+@derive(Copy)
+pub struct Grenade {
+    pub kind: u8
+    pub thrower: u64
+    pub thrown: i32
+    /// Where and how fast it left the hand.
+    pub origin: [f32; 3]
+    pub velocity: [f32; 3]
+    /// Its points in `Replay.path` and its bounces in `Replay.bounces`.
+    pub path: u32
+    pub points: u32
+    pub bounce: u32
+    pub bounces: u32
+    /// When it went off. A grenade still in the air at the end of the round never does.
+    pub popped: Option<i32>
+    pub position: [f32; 3]
+    pub ended: i32
+    /// Its cloud in `Replay.clouds`, plus one.
+    pub cloud: u32
+    entity: u32
+}
+
+@derive(Copy)
+pub struct Flame { pub at: [f32; 3], pub from: i32, pub to: i32 }
+
+@derive(Copy)
+pub struct Fire { pub thrower: u64, pub from: i32, pub to: i32, pub flame: u32, pub flames: u32 }
+
+@derive(Copy)
+pub struct PlantedBomb {
+    pub from: i32
+    pub to: i32
+    /// 65 for A, 66 for B.
+    pub site: u8
+    pub at: [f32; 3]
+    pub angles: [f32; 3]
+    pub seconds: f32
+}
+
+pub struct Replay {
+    pub looks: Vec<Look> = []
+    pub players: PlayerTracks = PlayerTracks {}
+    pub items: Vec<Item> = []
+    pub stickers: Vec<Sticker> = []
+    pub item_tracks: ItemTracks = ItemTracks {}
+    pub grenades: Vec<Grenade> = []
+    pub path: Vec<PointStep> = []
+    pub bounces: Vec<i32> = []
+    pub clouds: Vec<u8> = []
+    pub fires: Vec<Fire> = []
+    pub flames: Vec<Flame> = []
+    pub bombs: Vec<PlantedBomb> = []
+}
+
+/// Rounded to tenths, which is all a replay needs.
+pub fn tenths(value: f32) -> f32 { (value * 10.0).round() / 10.0 }
+
+pub fn rounded(p: [f32; 3]) -> [f32; 3] { [tenths(p[0]), tenths(p[1]), tenths(p[2])] }
+
+/// Lists that are filled again for every life.
+priv struct Scratch {
+    steps: Vec<Step> = []
+    wides: Vec<WideStep> = []
+    vectors: Vec<VectorStep> = []
+    more: Vec<VectorStep> = []
+    elements: Vec<ElementStep> = []
+    points: Vec<PointStep> = []
+    places: Vec<[f32; 3]> = []
+    known: Vec<bool> = []
+    bytes: Vec<u8> = []
+    cloud: Vec<u8> = []
+}
+
+// What a thing is for the replay.
+priv const AN_ITEM: u32 = 0
+priv const A_FIRE: u32 = 1
+priv const A_BOMB: u32 = 2
+priv const A_GRENADE: u32 = 3
+/// A projectile that is no grenade anybody throws.
+priv const NO_THING: u32 = 4
+
+priv fn thing_of(class: [u8]) -> (u32, u8) {
+    if std.bytes.eq(class, "CInferno") { return (A_FIRE, 0) }
+    if std.bytes.eq(class, "CPlantedC4") { return (A_BOMB, 0) }
+    if std.bytes.eq(class, "CSmokeGrenadeProjectile") { return (A_GRENADE, SMOKE) }
+    if std.bytes.eq(class, "CFlashbangProjectile") { return (A_GRENADE, FLASH) }
+    if std.bytes.eq(class, "CHEGrenadeProjectile") { return (A_GRENADE, HE) }
+    if std.bytes.eq(class, "CMolotovProjectile") { return (A_GRENADE, MOLOTOV) }
+    if std.bytes.eq(class, "CDecoyProjectile") { return (A_GRENADE, DECOY) }
+    if std.bytes.ends_with(class, "Projectile") { return (NO_THING, 0) }
+    (AN_ITEM, 0)
+}
+
+/// Makes a replay from the lives of all entities.
+///
+/// Every life can be looked at on its own, so runs of them go side by side, each
+/// into a replay of its own, and those are put together in order.
+pub fn Replay.build(h: History, schema: omarcs.demo.Schema) -> Replay needs { std.tasks.Tasks } {
+    let things: Vec<(u32, u8)> = Vec.with_capacity(h.lives.len())
+    // By life: the item it is, plus one.
+    let item_of: Vec<u32> = Vec.with_capacity(h.lives.len())
+    let items: u32 = 0
+    for i in 0..h.lives.len() {
+        let thing: (u32, u8) = (NO_THING, 0)
+        if h.lives[i].role == omarcs.demo.THING {
+            thing = thing_of(schema.names.at(schema.classes[h.lives[i].class.to_u64()].name.to_u64()))
+        }
+        if thing.0 == AN_ITEM { items += 1 }
+        things.push(thing)
+        item_of.push(if thing.0 == AN_ITEM { items } else { 0 })
+    }
+    let owner: Vec<u64> = h.owners()
+    let ids: Vec<u64> = []
+    for id in owner { if id != 0 && !ids.contains(id) { ids.push(id) } }
+    ids.sort_unstable()
+
+    let run: u64 = h.lives.len() / (std.tasks.Tasks.width() * 8) + 1
+    let jobs: Vec<Job> = []
+    let from: u64 = 0
+    while from < h.lives.len() {
+        jobs.push(Job { from, to: if from + run < h.lives.len() { from + run } else { h.lives.len() } })
+        from += run
+    }
+    for id in ids { jobs.push(Job { player: id }) }
+    let done: Vec<Replay> = std.tasks.par_map_dynamic(jobs.view_of(), 1) { job =>
+        let r: Replay = Replay {}
+        let s: Scratch = Scratch {}
+        if job.player != 0 { r.add_player(h, owner, job.player, item_of, mut s) }
+        for i in job.from..job.to {
+            let (what, kind) = things[i]
+            match what {
+                A_FIRE => r.add_fire(h, h.lives[i], mut s)
+                A_BOMB => r.add_bomb(h, h.lives[i], mut s)
+                A_GRENADE => r.add_grenade(h, h.lives[i], kind, mut s)
+                AN_ITEM => r.add_item(h, h.lives[i], mut s)
+                _ => {}
+            }
+        }
+        r
+    }
+    let r: Replay = Replay {}
+    for x in done { r.append(x) }
+    r.grenades.sort_by { (a: Grenade, b: Grenade) -> std.Ordering => a.thrown.cmp(b.thrown) }
+    r.fires.sort_by { (a: Fire, b: Fire) -> std.Ordering => a.from.cmp(b.from) }
+    r
+}
+
+/// Some lives to go through, or a player.
+@derive(Copy)
+priv struct Job { from: u64 = 0, to: u64 = 0, player: u64 = 0 }
+
+/// Puts another replay behind this one.
+priv fn Replay.append(mut r: Replay, x: Replay) {
+    r.looks.append_copy(x.looks)
+    r.players.append(x.players)
+    r.items.append_copy(x.items)
+    r.stickers.append_copy(x.stickers)
+    r.item_tracks.append(x.item_tracks)
+    let path: u32 = r.path.len().to_u32()
+    let bounce: u32 = r.bounces.len().to_u32()
+    let cloud: u32 = (r.clouds.len() / CLOUD).to_u32()
+    for g in x.grenades {
+        let moved: Grenade = g
+        moved.path += path
+        moved.bounce += bounce
+        if moved.cloud != 0 { moved.cloud += cloud }
+        r.grenades.push(moved)
+    }
+    r.path.append_copy(x.path)
+    r.bounces.append_copy(x.bounces)
+    r.clouds.append_copy(x.clouds)
+    let flame: u32 = r.flames.len().to_u32()
+    for f in x.fires {
+        let moved: Fire = f
+        moved.flame += flame
+        r.fires.push(moved)
+    }
+    r.flames.append_copy(x.flames)
+    r.bombs.append_copy(x.bombs)
+}
+
+priv fn PlayerTracks.append(mut p: PlayerTracks, x: PlayerTracks) {
+    p.armor.append(x.armor)
+    p.helmet.append(x.helmet)
+    p.kit.append(x.kit)
+    p.money.append(x.money)
+    p.spent.append(x.spent)
+    p.equipment.append(x.equipment)
+    p.flashes.append(x.flashes)
+    p.scoped.append(x.scoped)
+    p.zoom.append(x.zoom)
+    p.walking.append(x.walking)
+    p.airborne.append(x.airborne)
+    p.place.append(x.place)
+    p.carried.append(x.carried)
+    p.held.append(x.held)
+    p.punch.append(x.punch)
+    p.push.append(x.push)
+}
+
+priv fn ItemTracks.append(mut t: ItemTracks, x: ItemTracks) {
+    t.holder.append(x.holder)
+    t.clip.append(x.clip)
+    t.reserve.append(x.reserve)
+    t.reloading.append(x.reloading)
+    t.silenced.append(x.silenced)
+    t.lying.append(x.lying)
+}
+
+/// The last value of the list, or what it is when there is none.
+priv fn last(steps: Vec<Step>, none: u32) -> u32 { if steps.len() > 0 { steps[steps.len() - 1].value } else { none } }
+
+priv fn last_vector(steps: Vec<VectorStep>) -> [f32; 3] {
+    if steps.len() > 0 { steps[steps.len() - 1].value } else { [0.0, 0.0, 0.0] }
+}
+
+/// Counts up to the last step at or before a tick. Ticks have to come in order.
+priv fn reach(steps: Vec<Step>, mut at: u64, tick: i32) { while at < steps.len() && steps[at].tick <= tick { at += 1 } }
+
+priv fn Replay.add_item(mut r: Replay, h: History, life: Life, mut s: Scratch) {
+    let attributes: Attributes = h.attributes(life, omarcs.demo.T_ATTRIBUTE, omarcs.demo.T_ATTRIBUTE_VALUE)
+    h.steps(life, omarcs.demo.T_ITEM, SAME_BITS, mut s.steps)
+    let definition: u32 = last(s.steps, 0)
+    h.steps(life, omarcs.demo.T_OWNER_LOW, SAME_BITS, mut s.steps)
+    let owner: u64 = last(s.steps, 0).to_u64()
+    h.steps(life, omarcs.demo.T_OWNER_HIGH, SAME_BITS, mut s.steps)
+    owner |= last(s.steps, 0).to_u64() << 32
+    h.steps(life, omarcs.demo.T_NAME_TAG, SAME_NAME, mut s.steps)
+    let name_tag: u32 = last(s.steps, omarcs.demo.NO_NAME)
+    r.items.push(Item {
+        definition, paint: attributes.paint(), stat_trak: attributes.find(80),
+        stickers: attributes.stickers(mut r.stickers), charm: attributes.charm(),
+        name_tag, first_owner: owner, from: life.from, to: life.to,
+    })
+    h.steps(life, omarcs.demo.T_CLIP, SAME_BITS, mut s.steps)
+    r.item_tracks.clip.extend(s.steps)
+    r.item_tracks.clip.close()
+    h.steps(life, omarcs.demo.T_RELOADING, SAME_BITS, mut s.steps)
+    r.item_tracks.reloading.extend(s.steps)
+    r.item_tracks.reloading.close()
+    h.steps(life, omarcs.demo.T_SILENCED, SAME_BITS, mut s.steps)
+    r.item_tracks.silenced.extend(s.steps)
+    r.item_tracks.silenced.close()
+
+    h.elements(life, omarcs.demo.T_RESERVE, mut s.elements)
+    let list: Listing = Listing {}
+    let at: u64 = 0
+    while at < s.elements.len() {
+        let to: u64 = same_tick(s.elements, at)
+        if list.take(s.elements, at, to) {
+            let ammo: u32 = 0
+            for i in 0..list.values.len() {
+                if list.known[i] && i < list.length.to_u64() {
+                    ammo = list.values[i]
+                    break
+                }
+            }
+            r.item_tracks.reserve.push(s.elements[at].tick, ammo)
+        }
+        at = to
+    }
+    r.item_tracks.reserve.close()
+
+    // Whoever holds it, then where it lies whenever nobody does.
+    let first: u64 = r.item_tracks.holder.ticks.len()
+    h.steps(life, omarcs.demo.T_OWNER, SAME_BITS, mut s.steps)
+    for i in 0..s.steps.len() { r.item_tracks.holder.push(s.steps[i].tick, h.player(s.steps[i].value, s.steps[i].tick)) }
+    let holders: u64 = r.item_tracks.holder.ticks.len()
+    r.item_tracks.holder.close()
+    h.points(life, mut s.points)
+    h.vector_steps(life, omarcs.demo.T_ROTATION, mut s.vectors)
+    let held: u64 = first
+    let turns: u64 = 0
+    for i in 0..s.points.len() {
+        let p: PointStep = s.points[i]
+        while held < holders && r.item_tracks.holder.ticks[held] <= p.tick { held += 1 }
+        while turns < s.vectors.len() && s.vectors[turns].tick <= p.tick { turns += 1 }
+        if held > first && r.item_tracks.holder.values[held - 1] != 0 { continue }
+        let turned: [f32; 3] = if turns > 0 { s.vectors[turns - 1].value } else { [0.0, 0.0, 0.0] }
+        let at: [f32; 3] = rounded(p.at)
+        let angles: [f32; 3] = rounded(turned)
+        r.item_tracks.lying.push_six(p.tick, [at[0], at[1], at[2], angles[0], angles[1], angles[2]])
+    }
+    r.item_tracks.lying.close()
+}
+
+/// Who a thing last belonged to, zero for nobody.
+priv fn thrower_of(h: History, handles: Vec<Step>) -> u64 {
+    let i: u64 = handles.len()
+    while i > 0 {
+        i -= 1
+        let player: u64 = h.player(handles[i].value, handles[i].tick)
+        if player != 0 { return player }
+    }
+    0
+}
+
+priv fn Replay.add_grenade(mut r: Replay, h: History, life: Life, thrown_as: u8, mut s: Scratch) {
+    let kind: u8 = thrown_as
+    if kind == MOLOTOV {
+        h.steps(life, omarcs.demo.T_INCENDIARY, SAME_BITS, mut s.steps)
+        if last(s.steps, 0) != 0 { kind = INCENDIARY }
+    }
+    h.vector_steps(life, omarcs.demo.T_ORIGIN, mut s.vectors)
+    let origin: [f32; 3] = rounded(last_vector(s.vectors))
+    h.vector_steps(life, omarcs.demo.T_VELOCITY, mut s.vectors)
+    let velocity: [f32; 3] = rounded(last_vector(s.vectors))
+
+    let path: u64 = r.path.len()
+    h.points(life, mut s.points)
+    for i in 0..s.points.len() {
+        let at: [f32; 3] = rounded(s.points[i].at)
+        if r.path.len() > path && omarcs.demo.same(r.path[r.path.len() - 1].at, at) { continue }
+        r.path.push(PointStep { tick: s.points[i].tick, at })
+    }
+    let bounce: u64 = r.bounces.len()
+    h.steps(life, omarcs.demo.T_BOUNCES, SAME_BITS, mut s.steps)
+    for i in 0..s.steps.len() { if s.steps[i].value.to_i32() > 0 { r.bounces.push(s.steps[i].tick) } }
+
+    let cloud_number: u32 = 0
+    if h.cloud(life, mut s.bytes, mut s.cloud) {
+        r.clouds.push_bytes(s.cloud.view_of())
+        cloud_number = (r.clouds.len() / CLOUD).to_u32()
+    }
+    h.steps(life, omarcs.demo.T_THROWER, SAME_BITS, mut s.steps)
+    // A fire grenade is gone the moment it breaks; the others report it themselves.
+    let burst: bool = (kind == MOLOTOV || kind == INCENDIARY) && life.ended
+    r.grenades.push(Grenade {
+        kind, thrower: thrower_of(h, s.steps), thrown: life.from, origin, velocity,
+        path: path.to_u32(), points: (r.path.len() - path).to_u32(),
+        bounce: bounce.to_u32(), bounces: (r.bounces.len() - bounce).to_u32(),
+        popped: if burst { .Some(life.to) } else { .None },
+        position: if r.path.len() > path { r.path[r.path.len() - 1].at } else { [0.0, 0.0, 0.0] },
+        ended: life.to, cloud: cloud_number, entity: life.entity,
+    })
+}
+
+priv fn Replay.add_fire(mut r: Replay, h: History, life: Life, mut s: Scratch) {
+    h.steps(life, omarcs.demo.T_FIRE_COUNT, SAME_BITS, mut s.steps)
+    if s.steps.len() == 0 { return }
+    let count: i32 = s.steps[0].value.to_i32()
+    for i in 0..s.steps.len() { if s.steps[i].value.to_i32() > count { count = s.steps[i].value.to_i32() } }
+    if count < 0 || count > 0xffff { return }
+    h.last_places(life, omarcs.demo.T_FIRE_AT, mut s.places, mut s.known)
+    h.elements(life, omarcs.demo.T_BURNING, mut s.elements)
+    let flame: u64 = r.flames.len()
+    let from: i32 = 0x7fff_ffff
+    let to: i32 = -0x7fff_ffff
+    for index in 0..count.to_u32() {
+        let i: u64 = index.to_u64()
+        if i >= s.places.len() || !s.known[i] { continue }
+        let burning: (i32, i32, bool) = burning_time(s.elements, index, life.to)
+        if !burning.2 { continue }
+        r.flames.push(Flame { at: rounded(s.places[i]), from: burning.0, to: burning.1 })
+        if burning.0 < from { from = burning.0 }
+        if burning.1 > to { to = burning.1 }
+    }
+    if r.flames.len() == flame { return }
+    h.steps(life, omarcs.demo.T_OWNER, SAME_BITS, mut s.steps)
+    r.fires.push(Fire {
+        thrower: thrower_of(h, s.steps), from, to,
+        flame: flame.to_u32(), flames: (r.flames.len() - flame).to_u32(),
+    })
+}
+
+/// When a flame starts and stops, and whether it ever burned.
+priv fn burning_time(changes: Vec<ElementStep>, index: u32, end: i32) -> (i32, i32, bool) {
+    let started: bool = false
+    let from: i32 = 0
+    let i: u64 = 0
+    while i < changes.len() {
+        let c: ElementStep = changes[i]
+        i += 1
+        if c.index != index { continue }
+        // Only the last value within a tick was ever real.
+        let j: u64 = i
+        let later: bool = false
+        while j < changes.len() && changes[j].tick == c.tick {
+            if changes[j].index == index { later = true }
+            j += 1
+        }
+        if later { continue }
+        if c.value != 0 && !started {
+            started = true
+            from = c.tick
+        } else if c.value == 0 && started {
+            return (from, c.tick, true)
+        }
+    }
+    (from, end, started)
+}
+
+priv fn Replay.add_bomb(mut r: Replay, h: History, life: Life, mut s: Scratch) {
+    h.points(life, mut s.points)
+    if s.points.len() == 0 { return }
+    h.steps(life, omarcs.demo.T_BOMB_SITE, SAME_BITS, mut s.steps)
+    let site: u32 = last(s.steps, 0)
+    h.steps(life, omarcs.demo.T_TIMER, SAME_FLOAT, mut s.steps)
+    let seconds: f32 = std.f32.from_bits(last(s.steps, (40.0f32).to_bits()))
+    h.vector_steps(life, omarcs.demo.T_ROTATION, mut s.vectors)
+    r.bombs.push(PlantedBomb {
+        from: life.from, to: life.to, site: if site == 1 { 66 } else { 65 },
+        at: rounded(s.points[s.points.len() - 1].at), angles: last_vector(s.vectors), seconds,
+    })
+}
+
+/// By life: whose body or controller it is, zero for nobody.
+priv fn History.owners(h: History) -> Vec<u64> {
+    let owner: Vec<u64> = Vec.with_capacity(h.lives.len())
+    let wides: Vec<WideStep> = []
+    for i in 0..h.lives.len() {
+        let id: u64 = 0
+        if h.lives[i].role == omarcs.demo.PAWN { id = h.player_of(i) }
+        if h.lives[i].role == omarcs.demo.CONTROLLER {
+            h.wide_steps(h.lives[i], omarcs.demo.C_STEAM_ID, mut wides)
+            if wides.len() > 0 { id = wides[wides.len() - 1].value }
+        }
+        owner.push(id)
+    }
+    owner
+}
+
+priv fn Replay.add_player(mut r: Replay, h: History, owner: Vec<u64>, id: u64, item_of: Vec<u32>, mut s: Scratch) {
+    let look: Look = Look { player: id }
+    for i in 0..h.lives.len() {
+        if owner[i] == id && h.lives[i].role == omarcs.demo.PAWN { r.add_body(h, h.lives[i], item_of, mut look, mut s) }
+    }
+    for i in 0..h.lives.len() {
+        if owner[i] == id && h.lives[i].role == omarcs.demo.CONTROLLER { r.add_controller(h, h.lives[i], mut look, mut s) }
+    }
+    r.looks.push(look)
+    r.players.close()
+}
+
+priv fn PlayerTracks.close(mut p: PlayerTracks) {
+    p.armor.close()
+    p.helmet.close()
+    p.kit.close()
+    p.money.close()
+    p.spent.close()
+    p.equipment.close()
+    p.flashes.close()
+    p.scoped.close()
+    p.zoom.close()
+    p.walking.close()
+    p.airborne.close()
+    p.place.close()
+    p.carried.close()
+    p.held.close()
+    p.punch.close()
+    p.push.close()
+}
+
+priv fn Replay.add_controller(mut r: Replay, h: History, life: Life, mut look: Look, mut s: Scratch) {
+    h.steps(life, omarcs.demo.C_CROSSHAIR, SAME_NAME, mut s.steps)
+    look.crosshair = last(s.steps, look.crosshair)
+    h.steps(life, omarcs.demo.C_COLOR, SAME_BITS, mut s.steps)
+    look.color = last(s.steps, 0xffff_ffff).to_i32()
+    h.steps(life, omarcs.demo.C_MONEY, SAME_BITS, mut s.steps)
+    r.players.money.extend(s.steps)
+    h.steps(life, omarcs.demo.C_SPENT, SAME_BITS, mut s.steps)
+    r.players.spent.extend(s.steps)
+}
+
+priv fn Replay.add_body(mut r: Replay, h: History, life: Life, item_of: Vec<u32>, mut look: Look, mut s: Scratch) {
+    h.steps(life, omarcs.demo.P_TEAM, SAME_BITS, mut s.steps)
+    h.wide_steps(life, omarcs.demo.P_MODEL, mut s.wides)
+    let sides: u64 = 0
+    for i in 0..s.wides.len() {
+        reach(s.steps, mut sides, s.wides[i].tick)
+        let side: u32 = if sides > 0 { s.steps[sides - 1].value } else { 0 }
+        if side != 2 && side != 3 { continue }
+        look.model[(side - 2).to_u64()] = s.wides[i].value
+        look.has_model[(side - 2).to_u64()] = true
+    }
+    h.steps(life, omarcs.demo.P_GLOVES, SAME_BITS, mut s.steps)
+    look.gloves = last(s.steps, 0)
+    look.glove_paint = h.attributes(life, omarcs.demo.P_ATTRIBUTE, omarcs.demo.P_ATTRIBUTE_VALUE).paint()
+    h.steps(life, omarcs.demo.P_LEFT_HANDED, SAME_BITS, mut s.steps)
+    look.left_handed = last(s.steps, 0) != 0
+    for i in 0..4u8 {
+        h.steps(life, omarcs.demo.P_VIEW_FOV + i, SAME_FLOAT, mut s.steps)
+        look.viewmodel[i.to_u64()] = std.f32.from_bits(last(s.steps, 0))
+    }
+
+    h.steps(life, omarcs.demo.P_ARMOR, SAME_BITS, mut s.steps)
+    r.players.armor.extend(s.steps)
+    h.steps(life, omarcs.demo.P_HELMET, SAME_BITS, mut s.steps)
+    r.players.helmet.extend(s.steps)
+    h.steps(life, omarcs.demo.P_DEFUSER, SAME_BITS, mut s.steps)
+    r.players.kit.extend(s.steps)
+    h.steps(life, omarcs.demo.P_EQUIPMENT, SAME_BITS, mut s.steps)
+    r.players.equipment.extend(s.steps)
+    h.steps(life, omarcs.demo.P_SCOPED, SAME_BITS, mut s.steps)
+    r.players.scoped.extend(s.steps)
+    h.steps(life, omarcs.demo.P_ZOOM, SAME_BITS, mut s.steps)
+    r.players.zoom.extend(s.steps)
+    h.steps(life, omarcs.demo.P_WALKING, SAME_BITS, mut s.steps)
+    r.players.walking.extend(s.steps)
+    h.steps(life, omarcs.demo.P_FLASH, SAME_FLOAT, mut s.steps)
+    r.players.flashes.extend(s.steps)
+    h.steps(life, omarcs.demo.P_GROUND, SAME_BITS, mut s.steps)
+    for i in 0..s.steps.len() { r.players.airborne.push(s.steps[i].tick, if s.steps[i].value == NOTHING { 1 } else { 0 }) }
+    h.steps(life, omarcs.demo.P_PLACE, SAME_NAME, mut s.steps)
+    for i in 0..s.steps.len() { r.players.place.push(s.steps[i].tick, s.steps[i].value) }
+    h.steps(life, omarcs.demo.P_ACTIVE, SAME_BITS, mut s.steps)
+    for i in 0..s.steps.len() { r.players.held.push(s.steps[i].tick, item_at(h, item_of, s.steps[i].value, s.steps[i].tick)) }
+
+    h.elements(life, omarcs.demo.P_WEAPONS, mut s.elements)
+    let list: Listing = Listing {}
+    let items: Vec<u32> = []
+    let at: u64 = 0
+    while at < s.elements.len() {
+        let to: u64 = same_tick(s.elements, at)
+        let tick: i32 = s.elements[at].tick
+        if list.take(s.elements, at, to) {
+            items.clear()
+            for i in 0..list.values.len() {
+                if !list.known[i] || i >= list.length.to_u64() { continue }
+                let item: u32 = item_at(h, item_of, list.values[i], tick)
+                if item != 0 { items.push(item - 1) }
+            }
+            r.players.carried.push(tick, items)
+        }
+        at = to
+    }
+
+    h.vector_steps(life, omarcs.demo.P_PUNCH, mut s.vectors)
+    h.vector_steps(life, omarcs.demo.P_PUNCH_SPEED, mut s.more)
+    let speeds: u64 = 0
+    for i in 0..s.vectors.len() {
+        let v: VectorStep = s.vectors[i]
+        while speeds < s.more.len() && s.more[speeds].tick <= v.tick { speeds += 1 }
+        let speed: [f32; 3] = if speeds > 0 { s.more[speeds - 1].value } else { [0.0, 0.0, 0.0] }
+        r.players.punch.push_six(v.tick, [v.value[0], v.value[1], v.value[2], speed[0], speed[1], speed[2]])
+    }
+
+    h.vector_steps(life, omarcs.demo.P_PUSH, mut s.vectors)
+    for i in 0..s.vectors.len() {
+        let v: VectorStep = s.vectors[i]
+        r.players.push.push_three(v.tick, [v.value[0].round(), v.value[1].round(), v.value[2].round()])
+    }
+}
+
+/// The item a handle refers to, plus one.
+priv fn item_at(h: History, item_of: Vec<u32>, handle: u32, tick: i32) -> u32 {
+    if h.resolve(handle, tick) is .Some(life) { item_of[life] } else { 0 }
+}

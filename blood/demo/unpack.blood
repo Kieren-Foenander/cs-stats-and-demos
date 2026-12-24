@@ -1,0 +1,185 @@
+// Kernel: `write_pairs`
+// Reference: `write_one`, and the `snappy` package
+// Test: `unpack_tests.blood`
+namespace omarcs.demo
+
+// Unpacks frames.
+//
+// A Snappy block is a row of elements, and in a Demo those take turns: some bytes
+// as they are, then a few bytes that came before, then bytes as they are again.
+// So the kernel takes two of them at a time, without asking which kind comes
+// next. Whatever does not fit goes one element at a time.
+
+/// The most an unpacked frame can have.
+priv const MOST_UNPACKED: u64 = 1 << 30
+/// Room the kernel needs behind the packed bytes and the unpacked ones.
+const ROOM: u64 = 80
+
+/// How far a block has been unpacked.
+@derive(Copy)
+struct Unpacked {
+    /// Position in the packed bytes, and in the others.
+    at: u64
+    to: u64 = 0
+}
+
+/// Unpacks a whole block. `d` and `out` go on for `ROOM` bytes behind `len` and
+/// `size`. False if the block is broken.
+fn unpack_block(d: [u8], mut out: [u8], from: u64, len: u64, size: u64) -> bool {
+    let u: Unpacked = Unpacked { at: from }
+    while u.to < size {
+        write_pairs(d, mut out, mut u, len, size)
+        if u.to >= size { break }
+        if !write_one(d, mut out, mut u, len, size) { return false }
+    }
+    u.at == len && u.to == size
+}
+
+/// Unpacks up to an element that does not fit the usual order.
+@overflow(wrap)
+fn write_pairs(d: [u8], mut out: [u8], mut u: Unpacked, len: u64, size: u64) {
+    let p: u64 = u.at
+    let op: u64 = u.to
+    // The longest pair this loop does without another look has 60 bytes and then 11.
+    while p + 72 <= len && op + 72 <= size {
+        let tag: u64 = d[p].to_u64()
+        if tag & 3 != 0 { break }
+        let n: u64 = (tag >> 2) + 1
+        if n <= 60 {
+            std.simd.u8x32.store(std.simd.u8x32.load(d, p + 1), mut out, op)
+            std.simd.u8x32.store(std.simd.u8x32.load(d, p + 33), mut out, op + 32)
+            p += n + 1
+        } else {
+            // One byte or two behind the tag say how long it is.
+            let w: u64 = std.bytes.load_u16_le(d, p + 1).to_u64()
+            let from: u64 = p + n - 59
+            if n > 62 { break }
+            n = (if n == 61 { w & 255 } else { w }) + 1
+            if from + n + 8 > len || op + n + 16 > size { break }
+            let i: u64 = 0
+            loop {
+                std.simd.u8x32.store(std.simd.u8x32.load(d, from + i), mut out, op + i)
+                std.simd.u8x32.store(std.simd.u8x32.load(d, from + i + 32), mut out, op + i + 32)
+                i += 64
+                if i >= n { break }
+            }
+            p = from + n
+        }
+        op += n
+        let w: u64 = std.bytes.load_u16_le(d, p).to_u64()
+        let m: u64 = ((w >> 2) & 7) + 4
+        let back: u64 = ((w & 0xe0) << 3) | (w >> 8)
+        // Bytes that repeat themselves go the other way.
+        if w & 3 != 1 || back < m || back > op { break }
+        std.simd.u8x16.store(std.simd.u8x16.load(out, op - back), mut out, op)
+        p += 2
+        op += m
+    }
+    u.at = p
+    u.to = op
+}
+
+/// Unpacks one element. False if it is broken.
+@overflow(wrap)
+fn write_one(d: [u8], mut out: [u8], mut u: Unpacked, len: u64, size: u64) -> bool {
+    let p: u64 = u.at
+    let op: u64 = u.to
+    if p >= len { return false }
+    let tag: u64 = d[p].to_u64()
+    let kind: u64 = tag & 3
+    let n: u64 = (tag >> 2) + 1
+    if kind == 0 {
+        p += 1
+        if n > 60 {
+            let more: u64 = n - 60
+            n = (std.bytes.load_u32_le(d, p).to_u64() & ((1u64 << (more * 8)) - 1)) + 1
+            p += more
+        }
+        if p + n > len || n > size - op { return false }
+        let i: u64 = 0
+        while i < n {
+            std.simd.u8x32.store(std.simd.u8x32.load(d, p + i), mut out, op + i)
+            i += 32
+        }
+        u = Unpacked { at: p + n, to: op + n }
+        return true
+    }
+    let back: u64 = 0
+    if kind == 1 {
+        n = ((tag >> 2) & 7) + 4
+        back = ((tag & 0xe0) << 3) | d[p + 1].to_u64()
+        p += 2
+    } else if kind == 2 {
+        back = std.bytes.load_u16_le(d, p + 1).to_u64()
+        p += 3
+    } else {
+        back = std.bytes.load_u32_le(d, p + 1).to_u64()
+        p += 5
+    }
+    if back == 0 || back > op || n > size - op { return false }
+    let i: u64 = 0
+    if back < 8 {
+        // A short pattern, until it is long enough to be read from.
+        while i < 8 {
+            out[op + i] = out[op + i - back]
+            i += 1
+        }
+        back *= (7 + back) / back
+    }
+    if back >= 32 {
+        while i < n {
+            std.simd.u8x32.store(std.simd.u8x32.load(out, op + i - back), mut out, op + i)
+            i += 32
+        }
+    } else {
+        while i < n {
+            std.bytes.store_u64_le_slice(mut out, op + i, std.bytes.load_u64_le(out, op + i - back))
+            i += 8
+        }
+    }
+    u = Unpacked { at: p, to: op + n }
+    true
+}
+
+/// Unpacks frames, one after the other, into the same buffer.
+struct Unpacker { buffer: Vec<u8> = [] }
+
+/// What there is to read of a packet, in bits from the start of the unpacked
+/// frame.
+@derive(Copy)
+struct Rest {
+    bits: Bits
+    /// The frame was not packed: it is where it was in the Demo.
+    in_place: bool = false
+}
+
+/// Finds the messages of the packet in a frame.
+@overflow(wrap)
+fn Unpacker.open(mut u: Unpacker, demo: [u8], f: Frame) -> Rest fails { Broken } {
+    if !f.is_compressed() && f.end() + ROOM <= demo.len() {
+        let packet: Range = range_of(demo, Range { from: f.at, to: f.end() }, 3)?
+        return Rest { bits: Bits { at: (packet.from - f.at) * 8, end: (packet.to - f.at) * 8 }, in_place: true }
+    }
+    let whole: Range = u.unpack(demo, f)?
+    let packet: Range = range_of(u.buffer.view_of(), whole, 3)?
+    Rest { bits: Bits { at: packet.from * 8, end: packet.to * 8 } }
+}
+
+/// Unpacks a frame.
+@overflow(wrap)
+fn Unpacker.unpack(mut u: Unpacker, demo: [u8], f: Frame) -> Range fails { Broken } {
+    let size: u64 = f.size
+    let from: u64 = f.at
+    if f.is_compressed() { size = varint(demo[0..f.end()], mut from)?.to_u64() }
+    if size > MOST_UNPACKED { fail Broken.Malformed }
+    if u.buffer.len() < size + ROOM { u.buffer = Vec.filled(size + size / 2 + ROOM, 0u8) }
+    if !f.is_compressed() {
+        let _ = std.slice.copy_from(mut u.buffer.slice_mut(0, size), demo[f.at..f.end()])
+    } else if f.end() + ROOM <= demo.len() {
+        if !unpack_block(demo[from..f.end() + ROOM], mut u.buffer.slice_mut(0, size + ROOM), 0, f.end() - from, size) { fail Broken.Malformed }
+    } else {
+        // Too close to the end of the file for the kernel.
+        let _ = snappy.decompress_slice(demo[f.at..f.end()], mut u.buffer.slice_mut(0, size)) catch { _ => { fail Broken.Malformed } }
+    }
+    Range { from: 0, to: size }
+}

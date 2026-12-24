@@ -1,0 +1,70 @@
+namespace omarcs.demo
+
+// Reading a part whose bytes come in pieces, as they do from a file in the
+// browser. Nothing happens in these Demos, but there is a sound now and then.
+
+/// Adds a frame with a packet of sounds, whose names count up.
+priv fn add_sounds(mut demo: Vec<u8>, mut d: Dice, tick: u64, mut name: u64) {
+    let p: Pen = Pen {}
+    // Most frames have a few, some more than a short piece holds.
+    let count: u64 = if d.roll(20) == 0 { 400 } else { d.roll(5) }
+    for _ in 0..count {
+        let body: Vec<u8> = []
+        push_number(mut body, 2, name)
+        name += 1
+        p.message(NET_SOUND, body.view_of())
+    }
+    let packet: Vec<u8> = []
+    push_field(mut packet, 3, (move p).done().view_of())
+    let is_packed: bool = d.roll(3) != 0
+    let payload: Vec<u8> = if is_packed { snappy.compress(packet.view_of()) catch { _ => { assert false; return } } } else { move packet }
+    demo.push((DEM_PACKET | (if is_packed { COMPRESSED } else { 0 })).to_u8())
+    push_varint(mut demo, tick)
+    push_varint(mut demo, payload.len())
+    demo.append_copy(payload)
+}
+
+priv fn nothing_known() -> Known {
+    Known { schema: Schema {}, codes: Codes.new(), events: EventList {}, tables: Tables {}, kinds: [] }
+}
+
+/// Reads a part in pieces. Each starts where the last whole frame before it ended.
+priv fn in_pieces(demo: [u8], k: Known, mut d: Dice, from: u64, to: u64, usual: u64) -> Segment fails { Broken } {
+    let t: Strides = Strides.new(k)
+    let r: Reader = Reader.start(k, Rows {}, from, to, demo.len(), false)
+    let until: u64 = if to + ROOM < demo.len() { to + ROOM } else { demo.len() }
+    let end: u64 = from
+    while end < until {
+        end += 1 + d.roll(usual * 2)
+        if end > until { end = until }
+        let base: u64 = if r.at < end { r.at } else { end }
+        r.go(k, mut t, demo[base..end], base)?
+    }
+    r.done()
+}
+
+test "a part in pieces is the same as one at once" (seed: u64) {
+    let d: Dice = Dice { state: seed + 400 }
+    let k: Known = nothing_known()
+    let demo: Vec<u8> = []
+    let starts: Vec<u64> = []
+    let name: u64 = 1
+    for tick in 0..400u64 {
+        starts.push(demo.len())
+        add_sounds(mut demo, mut d, tick, mut name)
+    }
+    let part: u64 = starts[300]
+    for to in [part, demo.len()] {
+        let t: Strides = Strides.new(k)
+        let whole: Segment = Segment.read(demo.view_of(), k, mut t, 0, to, false)?
+        assert whole.end == to && !whole.odd && whole.sounds.len() > 500
+        for i in 0..whole.sounds.len() { assert whole.sounds[i].name == i.to_u32() + 1 }
+        for usual in [1u64, 30, 700, 20_000] {
+            let s: Segment = in_pieces(demo.view_of(), k, mut d, 0, to, usual)?
+            assert s.end == to && !s.odd && s.sounds.len() == whole.sounds.len()
+            for i in 0..s.sounds.len() { assert s.sounds[i].name == whole.sounds[i].name && s.sounds[i].tick == whole.sounds[i].tick }
+        }
+    }
+    // The next part cannot start within a frame.
+    for usual in [30u64, 20_000] { assert in_pieces(demo.view_of(), k, mut d, 0, part + 1, usual)?.odd }
+}

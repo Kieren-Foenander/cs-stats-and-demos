@@ -1,0 +1,53 @@
+namespace omarcs.demo
+
+/// Where an entity update lies, in bits from the start of the packet's buffer.
+@derive(Copy)
+pub struct EntityData {
+    pub bits: Bits
+    pub updates: u32 = 0
+    /// Older Demos put two bits before most updates.
+    pub vis_bits: bool = false
+}
+
+/// Finds the entity data inside a `CSVCMsg_PacketEntities` that starts at any bit.
+@overflow(wrap)
+pub fn EntityData.find(d: [u8], from: u64, to: u64) -> EntityData fails { Broken } {
+    let b: Bits = Bits { at: from, end: to }
+    let e: EntityData = EntityData { bits: Bits { at: to, end: to } }
+    while b.at < to {
+        let tag: u32 = b.varint(d)
+        let wire: u32 = tag & 7
+        if wire == 0 {
+            let value: u64 = b.varint64(d)
+            if tag >> 3 == 2 { e.updates = value.to_u32() }
+            if tag >> 3 == 16 { e.vis_bits = value != 0 }
+        } else if wire == 2 {
+            let size: u64 = b.varint(d).to_u64() * 8
+            if size > b.left() { fail Broken.CutShort }
+            if tag >> 3 == 7 { e.bits = Bits { at: b.at, end: b.at + size } }
+            b.at += size
+        } else if wire == 5 {
+            b.at += 32
+        } else if wire == 1 {
+            b.at += 64
+        } else {
+            fail Broken.Malformed
+        }
+    }
+    e
+}
+
+/// A varint of up to ten bytes.
+@overflow(wrap)
+pub fn Bits.varint64(mut b: Bits, d: [u8]) -> u64 {
+    let value: u64 = 0
+    let shift: u64 = 0
+    while shift < 70 {
+        let byte: u64 = b.peek(d) & 255
+        b.at += 8
+        if shift < 64 { value |= (byte & 127) << shift }
+        if byte < 128 { break }
+        shift += 7
+    }
+    value
+}
