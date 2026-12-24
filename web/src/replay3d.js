@@ -101,6 +101,7 @@ export class ReplayStage extends Stage {
 
   setMode(mode) {
     if (mode === "free" && this.mode !== "free") this.fly.start();
+    if (mode !== "free" && this.fly.caught) document.exitPointerLock();
     this.mode = mode;
   }
 
@@ -210,14 +211,23 @@ export class ReplayStage extends Stage {
 
 const KEYS = { KeyW: [0, 0, -1], KeyS: [0, 0, 1], KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyE: [0, 1, 0], KeyQ: [0, -1, 0] };
 
-/** Flying: drag to look, WASD to move, shift to go faster, the wheel for speed. */
+/** How far the view turns for a pixel of mouse, in radians, and how long a press is still a click, in milliseconds. */
+const TURN = 0.0026;
+const CLICK = 220;
+/** Metres a second: how fast it flies at first, and what the wheel can make of it. */
+const [CRUISE, SLOWEST, FASTEST] = [14, 1.5, 80];
+
+/**
+ * Flying as in the game: the mouse looks, WASD moves, shift is faster and alt slower, the wheel sets the speed.
+ * A click on the picture catches the mouse until the next one or Esc; holding a button down works as well.
+ */
 class Fly {
   constructor(stage) {
     this.stage = stage;
     this.pressed = new Set();
     this.angles = new THREE.Euler(0, 0, 0, "YXZ");
     this.position = new THREE.Vector3();
-    this.speed = 6;
+    this.speed = Number(localStorage.getItem("fly-speed")) || CRUISE;
     this.last = 0;
     const canvas = stage.renderer.domElement;
     const listen = (target, type, react, options) => {
@@ -227,37 +237,58 @@ class Fly {
     this.undo = [
       listen(canvas, "pointerdown", (event) => {
         if (event.button > 0) return;
+        if (this.caught) return document.exitPointerLock();
         // Dragging takes off from whatever is on screen.
         if (stage.mode !== "free") this.pending = [event.clientX, event.clientY];
         canvas.setPointerCapture(event.pointerId);
         this.drag = [event.clientX, event.clientY];
+        this.pressedAt = event.timeStamp;
       }),
       listen(canvas, "pointermove", (event) => {
-        if (!this.drag) return;
         const { clientX: x, clientY: y } = event;
+        if (this.caught) return this.turn(event.movementX, event.movementY);
+        if (!this.drag) return;
         if (this.pending) {
           if (Math.hypot(x - this.pending[0], y - this.pending[1]) < 6) return;
           this.pending = null;
           stage.onTakeOff?.();
         }
-        const scale = radians(stage.camera.fov) / stage.size.height;
-        this.angles.y += (x - this.drag[0]) * scale;
-        this.angles.x = Math.max(-1.55, Math.min(1.55, this.angles.x + (y - this.drag[1]) * scale));
+        this.turn(x - this.drag[0], y - this.drag[1]);
         this.drag = [x, y];
       }),
-      listen(canvas, "pointerup", () => (this.drag = this.pending = null)),
+      listen(canvas, "pointerup", (event) => {
+        const click = this.drag && event.pointerType === "mouse" && event.timeStamp - this.pressedAt < CLICK;
+        this.drag = this.pending = null;
+        // Where the browser refuses, dragging still works.
+        if (click && stage.mode === "free") Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+      }),
       listen(canvas, "pointercancel", () => (this.drag = this.pending = null)),
       listen(canvas, "wheel", (event) => {
         if (stage.mode !== "free") return;
         event.preventDefault();
-        this.speed = Math.max(1, Math.min(40, this.speed * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
+        this.speed = Math.max(SLOWEST, Math.min(FASTEST, this.speed * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
+        localStorage.setItem("fly-speed", this.speed);
       }, { passive: false }),
       listen(window, "keydown", ({ code, target, ctrlKey, metaKey }) => KEYS[code] && !ctrlKey && !metaKey && !/INPUT|SELECT|TEXTAREA/.test(target.tagName) && this.pressed.add(code)),
       listen(window, "keyup", ({ code }) => this.pressed.delete(code)),
-      listen(window, "blur", () => this.pressed.clear()),
-      listen(window, "keydown", ({ key }) => key === "Shift" && (this.fast = true)),
-      listen(window, "keyup", ({ key }) => key === "Shift" && (this.fast = false)),
+      listen(window, "blur", () => {
+        this.pressed.clear();
+        this.hurry = 1;
+      }),
+      ...["keydown", "keyup"].map((type) => listen(window, type, ({ shiftKey, altKey }) => (this.hurry = shiftKey ? 3 : altKey ? 0.3 : 1))),
     ];
+  }
+
+  /** Whether the mouse is held by the picture, as in the game. */
+  get caught() {
+    return document.pointerLockElement === this.stage.renderer.domElement;
+  }
+
+  /** Mouse to the right looks right, mouse up looks up; zoomed in, it turns less. */
+  turn(right, down) {
+    const scale = TURN * Math.min(1, this.stage.camera.fov / FREE_FOV);
+    this.angles.y -= right * scale;
+    this.angles.x = Math.max(-1.55, Math.min(1.55, this.angles.x - down * scale));
   }
 
   /** Whether a key that moves the camera is down. */
@@ -279,7 +310,7 @@ class Fly {
     const way = new THREE.Vector3();
     for (const code of this.pressed) way.add(new THREE.Vector3(...KEYS[code]));
     way.applyEuler(this.angles);
-    this.glide = (this.glide ?? new THREE.Vector3()).lerp(way.multiplyScalar(this.speed * (this.fast ? 3 : 1)), 1 - Math.exp(-seconds * 12));
+    this.glide = (this.glide ?? new THREE.Vector3()).lerp(way.multiplyScalar(this.speed * (this.hurry ?? 1)), 1 - Math.exp(-seconds * 12));
     this.position.addScaledVector(this.glide, seconds);
     this.fov = (this.fov ?? FREE_FOV) + (FREE_FOV - (this.fov ?? FREE_FOV)) * (1 - Math.exp(-seconds * 6));
     const { camera } = this.stage;
@@ -289,6 +320,7 @@ class Fly {
   }
 
   dispose() {
+    if (this.caught) document.exitPointerLock();
     for (const undo of this.undo) undo();
   }
 }
