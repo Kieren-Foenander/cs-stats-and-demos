@@ -14,11 +14,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use super::cut::{Cut, Reel, cut};
+use super::cut::{Reel, plan};
 use super::library::{self, Status};
 use super::montage::Film;
-use super::script::{CaptionStyle, Script};
-use super::set::Set;
+use super::script::CaptionStyle;
 use crate::loaded::LoadedMatch;
 use crate::{config, serve};
 
@@ -110,13 +109,6 @@ impl Studio {
         }
         Ok(json!({}))
     }
-}
-
-/// Puts a script on film without drawing it yet.
-pub fn plan(script: &Script, loaded: &LoadedMatch) -> Result<Cut> {
-    let mut set = Set::new(&loaded.facts, loaded.player, loaded.mesh.as_ref());
-    set.hero = set.player(&script.hero)?;
-    cut(&set, script)
 }
 
 /// Runs a job for a stored movie and keeps its status up to date. Returns the

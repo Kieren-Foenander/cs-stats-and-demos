@@ -19,6 +19,7 @@ pub mod loaded;
 pub mod match_facts;
 pub mod mechanics;
 pub mod metrics;
+pub mod movie;
 pub mod parser_adapter;
 pub mod replay;
 pub mod report;
@@ -31,8 +32,6 @@ pub mod application;
 pub mod autofetch;
 #[cfg(not(target_family = "wasm"))]
 pub mod config;
-#[cfg(not(target_family = "wasm"))]
-pub mod movie;
 #[cfg(not(target_family = "wasm"))]
 pub mod serve;
 #[cfg(not(target_family = "wasm"))]

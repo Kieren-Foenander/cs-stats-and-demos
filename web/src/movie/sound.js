@@ -59,7 +59,8 @@ export async function montageSound({ clips, parts, seconds }) {
     if (index && (enter === "whip" || enter === "flash")) whoosh(context, noise, start - RISE, enter === "whip" ? 0.34 : 0.22);
   }
   const mix = await context.startRendering();
-  return mixdown(mix, parts ? await music(parts, seconds, clips.flatMap(({ hits }) => hits), true) : null);
+  // Songs this loud get louder still when they are packed for a video.
+  return mixdown(mix, parts ? await music(parts, seconds, clips.flatMap(({ hits }) => hits), true) : null, { ceiling: -2.5 });
 }
 
 async function piece(file) {

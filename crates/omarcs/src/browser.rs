@@ -20,9 +20,11 @@ use crate::bunzip;
 use crate::columns::Columns;
 use crate::game::world::World;
 use crate::game::{self, install::Install};
+use crate::geometry::Mesh;
 use crate::insights::{self, MatchInsights, odds::Odds, view};
-use crate::loaded::LoadedMatch;
+use crate::loaded::{self, LoadedMatch};
 use crate::match_facts::MatchFacts;
+use crate::movie::{cut, files, library, mcp, montage, web};
 use crate::report::{self, ReportMeta};
 use crate::{load, metrics, parser_adapter};
 
@@ -166,6 +168,38 @@ calls! {
             _ => bail!("nothing in the game is called {address}"),
         }))
     };
+    /// `{files, matches}`: what the page has kept of movies, and which matches
+    /// there are. Matches can be told again at any time.
+    movies_open => |given| {
+        let given = serde_json::from_slice::<Movies>(&given)?;
+        if let Some(files) = given.files {
+            files::fill(files);
+        }
+        loaded::know(given.matches);
+        Ok(Answer::Json(json!({})))
+    };
+    /// A message of the Model Context Protocol, and the answer to it. `files`
+    /// are the ones it changed.
+    agent => |given| {
+        let message = serde_json::from_slice(&given)?;
+        let answer = mcp::answer(&message);
+        Ok(Answer::Json(json!({ "answer": answer, "files": files::news() })))
+    };
+    /// What the pages ask about movies: `""` for all, or the id of one.
+    movies => |given| {
+        Ok(Answer::Json(match std::str::from_utf8(&given)? {
+            "" => web::list()?,
+            id => web::one(id)?,
+        }))
+    };
+    /// `{id, status}`: how far a movie is.
+    movie_status => |given| {
+        let (id, status) = serde_json::from_slice::<(String, library::Status)>(&given)?;
+        library::set_status(&id, &status)?;
+        Ok(Answer::Json(json!({ "files": files::news() })))
+    };
+    /// A movie or a montage by its id, ready to be filmed.
+    film => |id| reels(std::str::from_utf8(&id)?).map(Answer::Json);
     /// Reads a map, and says how it and the scenery around it are drawn.
     open_map => |given| {
         // The one before goes first, as with Demos.
@@ -189,9 +223,40 @@ calls! {
     };
 }
 
+/// The walls of a map in the visitor's CS2.
+pub fn walls(map: &str) -> Result<Mesh> {
+    GAME.with(|game| game.walls(map))
+}
+
 fn told(world: &World) -> Result<Value> {
     let lists = world.lists.iter().map(Vec::len).collect::<Vec<_>>();
     Ok(json!({ "description": world.description, "lists": lists }))
+}
+
+#[derive(Deserialize)]
+struct Movies {
+    files: Option<BTreeMap<String, (u64, String)>>,
+    matches: Vec<Value>,
+}
+
+/// Everything the page needs for filming: one reel after another, when each
+/// begins, and the music over all of them.
+fn reels(id: &str) -> Result<Value> {
+    if library::is_montage(id) {
+        let film = montage::plan(&library::open_montage(id)?)?;
+        return Ok(json!({
+            "seconds": film.seconds,
+            "music": film.score.as_ref().map(|score| &score.files),
+            "parts": film.score.as_ref().map(|score| &score.parts),
+            "starts": film.starts,
+            "reels": film.clips.iter().map(|cut| &cut.reel).collect::<Vec<_>>(),
+        }));
+    }
+    let script = library::open(id)?;
+    let cut = cut::plan(&script, &LoadedMatch::open(&script.match_id)?)?;
+    Ok(
+        json!({ "seconds": cut.reel.seconds, "music": null, "parts": null, "starts": [0.0], "reels": [cut.reel] }),
+    )
 }
 
 fn with(act: impl FnOnce(&mut Open) -> Result<Answer>) -> Result<Answer> {

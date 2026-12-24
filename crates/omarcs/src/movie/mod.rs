@@ -8,9 +8,11 @@
 
 pub mod cut;
 pub mod direct;
+pub mod files;
 pub mod library;
 pub mod mcp;
 pub mod montage;
+#[cfg(not(target_family = "wasm"))]
 pub mod render;
 pub mod rig;
 pub mod script;
@@ -20,14 +22,15 @@ pub mod wall;
 pub mod web;
 
 use anyhow::{Context, Result, bail};
+#[cfg(not(target_family = "wasm"))]
 use clap::Subcommand;
 use serde_json::{Value, json};
 
 use crate::highlights::Highlight;
-use crate::loaded::{LoadedMatch, report};
-use crate::storage::Store;
+use crate::loaded::{self, LoadedMatch};
 use script::{Look, Music, Script};
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Subcommand)]
 pub enum Action {
     /// List the best highlights of all matches.
@@ -84,6 +87,7 @@ pub enum Action {
     List,
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn run(action: Action) -> Result<u8> {
     let print = |value: &Value| -> Result<()> {
         println!("{}", serde_json::to_string_pretty(value)?);
@@ -142,7 +146,7 @@ pub fn run(action: Action) -> Result<u8> {
         }
         Action::Show { id } => {
             let script = library::open(&id)?;
-            let cut = render::plan(&script, &LoadedMatch::open(&script.match_id)?)?;
+            let cut = cut::plan(&script, &LoadedMatch::open(&script.match_id)?)?;
             print(&json!({ "script": script, "movie": cut::describe(&cut) }))?;
         }
         Action::Look { id, shots, each } => println!(
@@ -160,6 +164,7 @@ pub fn run(action: Action) -> Result<u8> {
     Ok(0)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn a_song(told: &str) -> Option<montage::Song> {
     let (clip, rest) = told.split_once('=')?;
     let (track, lands) = rest.rsplit_once('@')?;
@@ -230,7 +235,7 @@ pub fn write_script(order: &Order, loaded: &LoadedMatch) -> Result<cut::Cut> {
 
 /// Checks a script by cutting it, and saves it as it was filmed.
 pub fn keep(script: Script, loaded: &LoadedMatch) -> Result<cut::Cut> {
-    let mut made = render::plan(&script, loaded)?;
+    let mut made = cut::plan(&script, loaded)?;
     library::save(&mut made.script)?;
     made.reel.id.clone_from(&made.script.id);
     Ok(made)
@@ -244,14 +249,14 @@ pub fn highlights(
     most: usize,
 ) -> Result<Vec<Value>> {
     let reports = match match_id {
-        Some(id) => vec![report(id)?],
-        None => Store::open(None)?.matches(1000)?,
+        Some(id) => vec![loaded::report(id)?],
+        None => loaded::reports()?,
     };
     let mut found = reports
         .iter()
         .filter(|report| map.is_none_or(|map| report["map"].as_str().is_some_and(|name| name.contains(map))))
         .flat_map(|report| {
-            let there = report["path"].as_str().is_some_and(|path| std::path::Path::new(path).is_file());
+            let there = loaded::can_open(report);
             report["highlights"].as_array().into_iter().flatten().map(move |highlight| {
                 json!({
                     "highlight": highlight["id"],
@@ -261,6 +266,7 @@ pub fn highlights(
                     "score": format!("{}:{}", report["stats"]["roundsFor"], report["stats"]["roundsAgainst"]),
                     "round": highlight["round"],
                     "labels": highlight["labels"],
+                    "with": highlight["with"],
                     "kills": highlight["kills"],
                     "killTicks": highlight["killTicks"],
                     "startTick": highlight["startTick"],

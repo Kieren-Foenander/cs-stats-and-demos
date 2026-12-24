@@ -2,19 +2,22 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use super::library;
 use super::montage::{Montage, clip_id};
-use super::render;
-use super::script::{Look, Music};
-use super::{Order, highlights as find, order};
+#[cfg(not(target_family = "wasm"))]
+use super::{
+    Order, highlights as find, order, render,
+    script::{Look, Music},
+};
+use super::{files, library};
 
 pub fn folder(id: &str) -> Result<PathBuf> {
     library::folder(id)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn field(query: &str, name: &str) -> Option<String> {
     query
         .split('&')
@@ -29,6 +32,7 @@ fn field(query: &str, name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn highlights(query: &str) -> Result<Value> {
     let least = field(query, "kills")
         .and_then(|kills| kills.parse().ok())
@@ -54,8 +58,8 @@ fn card(script: &super::script::Script, status: &library::Status, when: u64) -> 
         "id": script.id, "title": script.title, "subtitle": script.subtitle, "map": script.map,
         "matchId": script.match_id, "round": script.shots.first().map(|shot| shot.round),
         "shots": script.shots.len(), "changed": when, "status": status,
-        "poster": folder(&script.id).is_ok_and(|folder| folder.join("poster.jpg").is_file()),
-        "ready": folder(&script.id).is_ok_and(|folder| folder.join("movie.mp4").is_file()),
+        "poster": folder(&script.id).is_ok_and(|folder| files::exists(&folder.join("poster.jpg"))),
+        "ready": folder(&script.id).is_ok_and(|folder| files::exists(&folder.join("movie.mp4"))),
         "made": library::made(&script.id),
     })
 }
@@ -71,7 +75,7 @@ fn of(montage: &Montage) -> Result<Value> {
     about["subtitle"] = json!(format!("Montage of {} highlights", montage.clips.len()));
     about["clips"] = json!(montage.clips.len());
     for (what, file) in [("poster", "poster.jpg"), ("ready", "movie.mp4")] {
-        about[what] = json!(folder(id)?.join(file).is_file());
+        about[what] = json!(files::exists(&folder(id)?.join(file)));
     }
     about["made"] = json!(library::made(id));
     Ok(about)
@@ -105,6 +109,7 @@ pub fn one(id: &str) -> Result<Value> {
 
 /// `make?match=…&highlight=…&music=…` writes a script and films it;
 /// `<id>/render` films one that is there.
+#[cfg(not(target_family = "wasm"))]
 pub fn act(what: &[&str], query: &str, _body: &[u8]) -> Result<Value> {
     match what {
         ["make"] => {
@@ -122,6 +127,6 @@ pub fn act(what: &[&str], query: &str, _body: &[u8]) -> Result<Value> {
             render::start(id, field(query, "draft").is_some())?;
             one(id)
         }
-        _ => bail!("there is no such action"),
+        _ => anyhow::bail!("there is no such action"),
     }
 }

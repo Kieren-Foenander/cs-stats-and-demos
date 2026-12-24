@@ -612,8 +612,10 @@ impl Story<'_> {
             .any(|gun| kill.weapon.contains(gun))
             && !kill.no_scope;
         let covered = kill.through_smoke || kill.through_wall;
-        (covered || kill.no_scope || (away > FAR && !scoped)).then(|| {
-            let zoom = if scoped {
+        // A scope comes down with the shot, before anybody has fallen.
+        let far = if scoped { 1.2 * FAR } else { FAR };
+        (covered || kill.no_scope || away > far).then(|| {
+            let zoom = if scoped && away <= far {
                 1.0
             } else {
                 (away / PLAIN).clamp(1.0, 4.0)

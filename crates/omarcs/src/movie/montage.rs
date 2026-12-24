@@ -7,22 +7,27 @@
 //! with a clip, so that its drop lands on a kill of it.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+#[cfg(not(target_family = "wasm"))]
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
+#[cfg(not(target_family = "wasm"))]
 use std::thread;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::cut::{Cut, Part, Score, describe};
+use super::cut::{self, Cut, Part, Score, describe};
 use super::direct::{self, Place, Wish};
 use super::script::{Caption, CaptionStyle, Look, Music, Script};
 use super::set::Set;
-use super::{library, render};
+use super::{files, library};
 use crate::loaded::LoadedMatch;
 
 /// Matches read ahead of the one that is being cut.
+#[cfg(not(target_family = "wasm"))]
 const AHEAD: usize = 2;
 /// The most a drop may miss its kill by, in seconds.
 const CLOSE: f32 = 0.02;
@@ -109,7 +114,25 @@ pub fn clip_id(id: &str, clip: usize) -> String {
     format!("{id}.{clip}")
 }
 
+/// Does something with every match in order. In the browser there is one pair
+/// of hands.
+#[cfg(target_family = "wasm")]
+fn each<T>(
+    matches: &[String],
+    mut work: impl FnMut(usize, &LoadedMatch) -> Result<T>,
+) -> Result<Vec<T>> {
+    matches
+        .iter()
+        .enumerate()
+        .map(|(index, id)| work(index, &LoadedMatch::open(id)?))
+        .collect()
+}
+
+#[cfg(target_family = "wasm")]
+use each as all;
+
 /// Reads matches a little ahead, as that takes longer than cutting them.
+#[cfg(not(target_family = "wasm"))]
 fn each<T: Send>(
     matches: &[String],
     mut work: impl FnMut(usize, &LoadedMatch) -> Result<T>,
@@ -140,6 +163,7 @@ fn each<T: Send>(
 }
 
 /// Does something with every match, several at a time, in any order.
+#[cfg(not(target_family = "wasm"))]
 fn all<T: Send>(
     matches: &[String],
     work: impl Fn(usize, &LoadedMatch) -> Result<T> + Sync,
@@ -287,7 +311,7 @@ fn clip_about(
         },
     )?;
     // Choosing cameras takes long, so it is done here, once.
-    render::plan(&script, loaded)
+    cut::plan(&script, loaded)
 }
 
 /// Writes a montage about some Highlights, in the order they come in. Without
@@ -520,7 +544,7 @@ fn with(playing: Option<&Music>, script: &Script, loaded: &LoadedMatch) -> Resul
         sync,
         ..music.clone()
     });
-    render::plan(&script, loaded)
+    cut::plan(&script, loaded)
 }
 
 /// A clip that a new song starts with.
@@ -668,12 +692,12 @@ pub fn suited() -> Value {
 pub fn told(film: &Film) -> Result<Value> {
     let about = about(film);
     let kept = json!({ "key": key(&film.montage)?, "about": about });
-    library::write(&kept_at(&film.montage)?, &serde_json::to_vec(&kept)?)?;
+    files::write(&kept_at(&film.montage)?, &serde_json::to_vec(&kept)?)?;
     Ok(about)
 }
 
 pub fn known(montage: &Montage) -> Option<Value> {
-    let bytes = std::fs::read(kept_at(montage).ok()?).ok()?;
+    let bytes = files::read(&kept_at(montage).ok()?).ok()?;
     let mut kept = serde_json::from_slice::<Value>(&bytes).ok()?;
     (kept["key"] == key(montage).ok()?).then(|| kept["about"].take())
 }

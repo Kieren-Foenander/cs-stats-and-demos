@@ -1,38 +1,51 @@
 //! Lets an AI agent look for highlights and make movies of them: the Model
-//! Context Protocol over standard input and output, one message a line.
+//! Context Protocol over standard input and output, one message a line. On the
+//! website the page passes the messages on, and answers itself what has to do
+//! with pictures.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_family = "wasm"))]
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(not(target_family = "wasm"))]
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+#[cfg(not(target_family = "wasm"))]
+use super::render;
 use super::script::{Look, Music, Script};
 use super::set::{RATE, Set};
-use super::{Order, cut, highlights, keep, library, montage, render, web, write_script};
-use crate::loaded::LoadedMatch;
+use super::{Order, cut, highlights, keep, library, montage, web, write_script};
+use crate::loaded::{self, LoadedMatch};
 use crate::match_facts::{PlayerId, Side};
 use crate::replay::BombMoment;
-use crate::storage::Store;
 
 /// Versions of the protocol in which everything used here is the same.
 const VERSIONS: [&str; 4] = ["2025-06-18", "2025-03-26", "2024-11-05", "2025-11-25"];
 /// Agents give up on a call that takes too long, so waiting is done in turns.
 const LONGEST_WAIT: u64 = 50;
 
-const GUIDE: &str = "\
+/// Where everything happens, which is not the same place for everybody.
+#[cfg(not(target_family = "wasm"))]
+const PLACE: &str = "\
 omarCS keeps the user's CS2 matches and films movies of them from the Demo files, on this computer. \
-The user is the hero of their matches.
+The user is the hero of their matches.";
+#[cfg(target_family = "wasm")]
+const PLACE: &str = "\
+omarCS reads the user's CS2 Demo files and films movies of them, all of it in the tab of their browser where \
+omarCS is open. The user is the hero of their matches. Only matches they added on the page are there: if there are \
+too few, ask them to add more Demos. The tab has to stay open, and it films fastest while it can be seen, so tell \
+the user before you start. Finished videos are on the Movies page there, ready to be saved. Where the text below \
+says a file or a path of the user, that is not possible here: use music from list_music.";
 
-To make a frag movie:
+const GUIDE: &str = "To make a frag movie:
 1. find_highlights lists the best rounds. Take the `match` and `highlight` ids from there.
 2. get_round has the ticks of everything that happened. Read it and find the story before anything else: who was \
 left, how much time there was, where the bomb was, why the hero did what they did.
@@ -103,7 +116,8 @@ More for a shot:
 walking in front of it, and picks a camera that has such a wall; big stands behind the hero; small is at the top.
 - xray: someone whose shape glows through walls, red once they are dead.
 - zoom: seen with the hero's eyes, how many times closer the picture rushes at the target with a kill. Use 3 or 4, \
-with xray on the victim, when they are far away or behind smoke, or nobody will see the kill happen.
+with xray on the victim, when they are far away or behind smoke, also through a scope, which comes down with the shot. Or \
+nobody will see the kill happen.
 - caption: {text, small, style, at}; style is title, punch (lands hard) or corner; `at` is the tick it appears at.
 - music: {at, track, start, lands, volume, muffle, fade}: what the music does from tick `at` on. volume 0 is \
 silence; `start` jumps to a second of the track; `lands` has that second fall on `at` and plays up to it; muffle \
@@ -125,6 +139,7 @@ struct Server {
     /// The match last worked on; reading one takes seconds.
     loaded: Mutex<Option<(String, Loaded)>>,
     later: Mutex<Later>,
+    #[cfg(not(target_family = "wasm"))]
     count: AtomicU64,
 }
 
@@ -132,9 +147,11 @@ struct Server {
 enum Answer {
     Facts(Value),
     /// A JPEG and words about it.
+    #[cfg(not(target_family = "wasm"))]
     Picture(Vec<u8>, String),
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn run() -> Result<u8> {
     let server = Arc::new(Server::default());
     let mut working = Vec::new();
@@ -175,10 +192,20 @@ pub fn run() -> Result<u8> {
     Ok(0)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn say(message: &Value) -> Result<()> {
     let mut out = io::stdout().lock();
     writeln!(out, "{message}")?;
     Ok(out.flush()?)
+}
+
+/// Answers a message that the page passes on.
+#[cfg(target_family = "wasm")]
+pub fn answer(message: &Value) -> Value {
+    thread_local! {
+        static SERVER: Server = Server::default();
+    }
+    SERVER.with(|server| server.answer(&message["id"], message))
 }
 
 fn success(id: &Value, result: &Value) -> Value {
@@ -204,7 +231,7 @@ impl Server {
                         "protocolVersion": version,
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": "omarcs", "title": "omarCS", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": GUIDE,
+                        "instructions": format!("{PLACE}\n\n{GUIDE}"),
                     }),
                 )
             }
@@ -221,10 +248,15 @@ impl Server {
                     Ok(Answer::Facts(facts)) => {
                         json!({ "content": [{ "type": "text", "text": facts.to_string() }] })
                     }
-                    Ok(Answer::Picture(picture, words)) => json!({ "content": [
-                        { "type": "image", "data": STANDARD.encode(picture), "mimeType": "image/jpeg" },
-                        { "type": "text", "text": words },
-                    ] }),
+                    #[cfg(not(target_family = "wasm"))]
+                    Ok(Answer::Picture(picture, words)) => {
+                        use base64::Engine;
+                        let picture = base64::engine::general_purpose::STANDARD.encode(picture);
+                        json!({ "content": [
+                            { "type": "image", "data": picture, "mimeType": "image/jpeg" },
+                            { "type": "text", "text": words },
+                        ] })
+                    }
                     // The agent reads these and tries something else.
                     Err(problem) => {
                         json!({ "content": [{ "type": "text", "text": format!("{problem:#}") }], "isError": true })
@@ -248,10 +280,20 @@ impl Server {
         Ok(loaded)
     }
 
+    /// On the website it is the page that does not keep an agent waiting.
+    #[cfg(target_family = "wasm")]
+    fn slowly(&self, work: impl FnOnce() -> Result<Value>) -> Result<Value> {
+        work()
+    }
+
     /// Does something that may take minutes, and answers with it or with the
     /// number to ask for it by.
+    #[cfg(not(target_family = "wasm"))]
     fn slowly(&self, work: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<Value> {
-        let number = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        let number = self
+            .count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
         let (tell, told) = mpsc::channel();
         thread::spawn(move || {
             let _ = tell.send(work());
@@ -267,8 +309,8 @@ impl Server {
     ) -> Result<Value> {
         match told.recv_timeout(Duration::from_secs(seconds)) {
             Ok(result) => result,
-            Err(RecvTimeoutError::Disconnected) => bail!("that went wrong; try it again"),
-            Err(RecvTimeoutError::Timeout) => {
+            Err(mpsc::RecvTimeoutError::Disconnected) => bail!("that went wrong; try it again"),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.later
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -351,7 +393,7 @@ impl Server {
                     })?));
                 }
                 let script = library::open(&id)?;
-                about(&render::plan(&script, &*self.load(&script.match_id)?)?)
+                about(&cut::plan(&script, &*self.load(&script.match_id)?)?)
             }
             "edit_movie" => {
                 let edit: EditMovie = read(given)?;
@@ -359,12 +401,15 @@ impl Server {
                 let loaded = self.load(&script.match_id)?;
                 about(&keep(script, &loaded)?)
             }
+            #[cfg(not(target_family = "wasm"))]
             "look_at_movie" => return self.look(&read(given)?),
+            #[cfg(not(target_family = "wasm"))]
             "render_movie" => {
                 let wish: Render = read(given)?;
                 render::start(&wish.id, wish.draft)?;
                 status(&wish.id, 0)?
             }
+            #[cfg(not(target_family = "wasm"))]
             "movie_status" => {
                 let wish: Wait = read(given)?;
                 status(&wish.id, wish.wait.min(LONGEST_WAIT))?
@@ -375,6 +420,7 @@ impl Server {
         }))
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn look(&self, wish: &LookAt) -> Result<Answer> {
         let script = library::open(&wish.id)?;
         let count = script.shots.len();
@@ -490,6 +536,7 @@ enum Change {
     },
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LookAt {
@@ -499,6 +546,7 @@ struct LookAt {
     each: Option<usize>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Render {
@@ -507,6 +555,7 @@ struct Render {
     draft: bool,
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Wait {
@@ -516,7 +565,7 @@ struct Wait {
 }
 
 fn list_matches(wish: &ListMatches) -> Result<Value> {
-    let matches = Store::open(None)?.matches(1000)?;
+    let matches = loaded::reports()?;
     let found = matches
         .iter()
         .filter(|report| {
@@ -538,7 +587,7 @@ fn list_matches(wish: &ListMatches) -> Result<Value> {
                 "kills": stats["kills"],
                 "deaths": stats["deaths"],
                 "highlights": rounds,
-                "demoOnDisk": report["path"].as_str().is_some_and(|path| std::path::Path::new(path).is_file()),
+                "demoOnDisk": loaded::can_open(report),
             })
         })
         .collect::<Vec<_>>();
@@ -736,7 +785,10 @@ fn changed(shots: &[Value], changes: Vec<Change>) -> Result<Vec<Value>> {
 }
 
 /// How far a movie is, after waiting for it to be finished for a while.
+#[cfg(not(target_family = "wasm"))]
 fn status(id: &str, wait: u64) -> Result<Value> {
+    use std::time::Instant;
+
     library::folder(id)?;
     let until = Instant::now() + Duration::from_secs(wait);
     loop {

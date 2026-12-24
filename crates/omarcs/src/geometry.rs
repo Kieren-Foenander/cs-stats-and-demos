@@ -199,8 +199,7 @@ impl Mesh {
     /// gets round corners, so it is also tried from a little beside and above both.
     pub fn muffled(&self, source: [f32; 3], ear: [f32; 3]) -> f32 {
         const REACH: f32 = 56.0;
-        let free =
-            |from: [f32; 3], to: [f32; 3]| self.closest_hit(from, sub(to, from), 0.995).is_none();
+        let free = |from: [f32; 3], to: [f32; 3]| !self.blocked(from, sub(to, from), 0.995);
         let way = sub(ear, source);
         let across = length([way[0], way[1], 0.0]).max(1.0);
         let side = [-way[1] / across * REACH, way[0] / across * REACH, 0.0];
@@ -251,33 +250,114 @@ impl Mesh {
         found.into_iter()
     }
 
+    /// Whether anything is in the way, which is quicker than asking what.
+    pub fn blocked(&self, origin: [f32; 3], direction: [f32; 3], max_t: f32) -> bool {
+        self.search(origin, direction, max_t, true).is_some()
+    }
+
     fn closest_triangle(
         &self,
         origin: [f32; 3],
         direction: [f32; 3],
         max_t: f32,
     ) -> Option<(f32, u32)> {
-        let root = self.root?;
-        let mut stack = vec![root];
+        self.search(origin, direction, max_t, false)
+    }
+
+    /// Goes through the boxes from near to far, so that what is found first
+    /// rules out most of the others. With `any` the first find is enough.
+    fn search(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_t: f32,
+        any: bool,
+    ) -> Option<(f32, u32)> {
+        let ray = Ray::new(origin, direction);
+        let mut now = self.root?;
+        ray.enters(&self.nodes[now as usize].bounds, max_t)?;
+        // Every split halves what is left, so 64 is more than there can be.
+        let mut later = [(0_u32, 0.0_f32); 64];
+        let mut waiting = 0;
         let mut closest = None;
-        while let Some(index) = stack.pop() {
-            let node = self.nodes[index as usize];
-            let limit = closest.map_or(max_t, |(distance, _)| distance);
-            if !ray_hits_aabb(origin, direction, node.bounds, limit) {
-                continue;
-            }
+        let mut limit = max_t;
+        loop {
+            let node = &self.nodes[now as usize];
             if node.right == u32::MAX {
-                if let Some(distance) =
-                    triangle_hit(origin, direction, self.triangles[node.left as usize], limit)
-                {
+                let triangle = self.triangles[node.left as usize];
+                if let Some(distance) = triangle_hit(origin, direction, triangle, limit) {
                     closest = Some((distance, node.left));
+                    limit = distance;
+                    if any {
+                        return closest;
+                    }
                 }
             } else {
-                stack.push(node.left);
-                stack.push(node.right);
+                let [left, right] = [node.left, node.right]
+                    .map(|child| ray.enters(&self.nodes[child as usize].bounds, limit));
+                let (first, second) = match (left, right) {
+                    (Some(a), Some(b)) if b < a => (Some(node.right), Some((node.left, a))),
+                    (Some(_), Some(b)) => (Some(node.left), Some((node.right, b))),
+                    (Some(_), None) => (Some(node.left), None),
+                    (None, Some(_)) => (Some(node.right), None),
+                    (None, None) => (None, None),
+                };
+                if let Some(second) = second {
+                    later[waiting] = second;
+                    waiting += 1;
+                }
+                if let Some(first) = first {
+                    now = first;
+                    continue;
+                }
+            }
+            loop {
+                if waiting == 0 {
+                    return closest;
+                }
+                waiting -= 1;
+                let (next, enters) = later[waiting];
+                if enters <= limit {
+                    now = next;
+                    break;
+                }
             }
         }
-        closest
+    }
+}
+
+/// A ray, made ready to be held against many boxes.
+struct Ray {
+    origin: [f32; 3],
+    inverse: [f32; 3],
+}
+
+impl Ray {
+    fn new(origin: [f32; 3], direction: [f32; 3]) -> Self {
+        Self {
+            origin,
+            // Along an axis that it does not move on, it is in a box or never.
+            inverse: direction.map(|part| if part.abs() < 1e-8 { 1e30 } else { 1.0 / part }),
+        }
+    }
+
+    /// Where it enters a box, unless it misses it or gets there too late.
+    #[inline]
+    fn enters(&self, bounds: &Aabb, max_t: f32) -> Option<f32> {
+        let mut first = 0.0_f32;
+        let mut last = max_t;
+        for axis in 0..3 {
+            let a = (bounds.min[axis] - self.origin[axis]) * self.inverse[axis];
+            let b = (bounds.max[axis] - self.origin[axis]) * self.inverse[axis];
+            let (near, far) = if a < b { (a, b) } else { (b, a) };
+            if near > first {
+                first = near;
+            }
+            if far < last {
+                last = far;
+            }
+        }
+        (first <= last).then_some(first)
     }
 }
 
@@ -512,31 +592,6 @@ fn centroid(triangle: Triangle) -> [f32; 3] {
         (triangle.a[1] + triangle.b[1] + triangle.c[1]) / 3.0,
         (triangle.a[2] + triangle.b[2] + triangle.c[2]) / 3.0,
     ]
-}
-
-fn ray_hits_aabb(origin: [f32; 3], direction: [f32; 3], bounds: Aabb, max_t: f32) -> bool {
-    let mut t_min = 0.0_f32;
-    let mut t_max = max_t;
-    for axis in 0..3 {
-        if direction[axis].abs() < 1e-8 {
-            if origin[axis] < bounds.min[axis] || origin[axis] > bounds.max[axis] {
-                return false;
-            }
-            continue;
-        }
-        let inv = 1.0 / direction[axis];
-        let mut t0 = (bounds.min[axis] - origin[axis]) * inv;
-        let mut t1 = (bounds.max[axis] - origin[axis]) * inv;
-        if t0 > t1 {
-            std::mem::swap(&mut t0, &mut t1);
-        }
-        t_min = t_min.max(t0);
-        t_max = t_max.min(t1);
-        if t_max < t_min {
-            return false;
-        }
-    }
-    true
 }
 
 fn triangle_hit(

@@ -12,6 +12,7 @@ use super::script::{Camera, Caption, ClockStyle, EffectKind, Enter, Look, Script
 use super::set::Set;
 use super::timing::{Clock, land, part};
 use super::wall::Wall;
+use crate::loaded::LoadedMatch;
 use crate::match_facts::PlayerId;
 
 /// Longer movies than this would take hours and fill the disk.
@@ -118,6 +119,13 @@ pub struct Cut {
     pub script: Script,
     /// What whoever wrote the script should know.
     pub notes: Vec<String>,
+}
+
+/// Puts a script on film without drawing it yet.
+pub fn plan(script: &Script, loaded: &LoadedMatch) -> Result<Cut> {
+    let mut set = Set::new(&loaded.facts, loaded.player, loaded.mesh.as_ref());
+    set.hero = set.player(&script.hero)?;
+    cut(&set, script)
 }
 
 pub fn cut(set: &Set, script: &Script) -> Result<Cut> {

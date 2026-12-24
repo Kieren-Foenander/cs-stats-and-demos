@@ -40,6 +40,8 @@ const SCENE_FORMAT: &str = "v2";
 
 /// The largest thing a page may send: one uncompressed 4K picture and a bit.
 const MAX_BODY_BYTES: u64 = 40 * 1024 * 1024;
+/// The page that films sends the sound of a whole movie in one piece as well.
+const MAX_STUDIO_BYTES: u64 = 512 * 1024 * 1024;
 
 pub struct Options {
     pub port: u16,
@@ -194,7 +196,13 @@ impl Site {
             (Some("POST"), Some(target)) if target.starts_with("/api/") => {
                 if !own_page(&host, &origin, same_origin) {
                     error("403 Forbidden", "only this website may ask for that")
-                } else if sent > MAX_BODY_BYTES {
+                } else if sent
+                    > if self.studio.is_some() {
+                        MAX_STUDIO_BYTES
+                    } else {
+                        MAX_BODY_BYTES
+                    }
+                {
                     error("413 Content Too Large", "that is too much at once")
                 } else {
                     let mut body = Vec::with_capacity(sent as usize);

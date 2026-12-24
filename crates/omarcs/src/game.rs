@@ -2,7 +2,7 @@
 
 mod archive;
 mod bytes;
-mod disk;
+pub mod disk;
 mod figure;
 mod files;
 pub mod install;

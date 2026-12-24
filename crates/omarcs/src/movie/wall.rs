@@ -120,6 +120,9 @@ impl Frame {
     }
 }
 
+/// How many places `samples` looks at.
+const SAMPLES: f32 = 27.0;
+
 /// The places of a painted picture that say whether it can be read.
 fn samples(wall: &Wall) -> impl Iterator<Item = Vec3> + '_ {
     let right = cross(wall.up, wall.normal);
@@ -145,34 +148,8 @@ fn flat(set: &Set, wall: &Wall) -> bool {
 }
 
 /// How well it can be read from a camera: 0 not at all, 1 as well as could be.
-fn legible(set: &Set, frame: &Frame, wall: &Wall) -> f32 {
-    let mut shown = 0.0_f32;
-    let mut hidden = 0.0_f32;
-    let mut count = 0.0_f32;
-    for place in samples(wall) {
-        count += 1.0;
-        let Some([x, y]) = frame.spot(place) else {
-            continue;
-        };
-        if x.abs() > 0.95 || y.abs() > 0.93 {
-            continue;
-        }
-        if !set.sees(frame.at, add(place, wall.normal, 3.0)) {
-            continue;
-        }
-        shown += 1.0;
-        // The gun in someone's hands, or the kills in the corner.
-        let taken = if frame.eyes {
-            x > 0.05 && y < -0.15
-        } else {
-            x > 0.55 && y > 0.7
-        };
-        if taken || frame.covered(place) {
-            hidden += 1.0;
-        }
-    }
-    let shown = shown / count;
-    let hidden = hidden / count;
+/// Also 0 as soon as it is clear that it will not be as much as `least`.
+fn legible(set: &Set, frame: &Frame, wall: &Wall, least: f32) -> f32 {
     let half = wall.up.map(|part| part * wall.size[1] / 2.0);
     let (Some(top), Some(bottom)) = (
         frame.spot(add(wall.at, half, 1.0)),
@@ -185,13 +162,53 @@ fn legible(set: &Set, frame: &Frame, wall: &Wall) -> f32 {
     if facing < 0.25 {
         return 0.0;
     }
+    let most = (high / FILL).min(FILL / high.max(0.01)).min(1.0) * facing.sqrt();
+    let mut lost = 0.0_f32;
+    let mut hidden = 0.0_f32;
+    let enough = |lost: f32| (1.0 - lost / SAMPLES).powi(3) * most >= least;
+    if !enough(lost) {
+        return 0.0;
+    }
+    // What is outside the picture costs nothing to find out, walls in the way
+    // a lot.
+    let mut inside = [([0.0; 3], [0.0; 2]); SAMPLES as usize];
+    let mut count = 0;
+    for place in samples(wall) {
+        match frame.spot(place) {
+            Some([x, y]) if x.abs() <= 0.95 && y.abs() <= 0.93 => {
+                inside[count] = (place, [x, y]);
+                count += 1;
+            }
+            _ => lost += 1.0,
+        }
+    }
+    if !enough(lost) {
+        return 0.0;
+    }
+    for (place, [x, y]) in &inside[..count] {
+        if !set.sees(frame.at, add(*place, wall.normal, 3.0)) {
+            lost += 1.0;
+            if !enough(lost) {
+                return 0.0;
+            }
+            continue;
+        }
+        // The gun in someone's hands, or the kills in the corner.
+        let taken = if frame.eyes {
+            *x > 0.05 && *y < -0.15
+        } else {
+            *x > 0.55 && *y > 0.7
+        };
+        if taken || frame.covered(*place) {
+            hidden += 1.0;
+        }
+    }
+    let shown = 1.0 - lost / SAMPLES;
+    let hidden = hidden / SAMPLES;
     // Somebody in front of a digit is what makes it part of the place; in
     // front of all of them it is no clock.
     let clear = 1.0 - (hidden - 0.2).max(0.0) * 1.6;
-    shown.powi(3)
-        * clear.max(0.0)
-        * (high / FILL).min(FILL / high.max(0.01)).min(1.0)
-        * facing.sqrt()
+    shown.powi(3) * clear.max(0.0) * most
 }
 
 /// The best place for the clock over a whole shot, by its camera places.
@@ -237,16 +254,26 @@ pub fn find(set: &Set, views: &[View], ticks: &[f32], eyes: Option<usize>) -> Op
                         score: 0.0,
                     };
                     // Most are ruled out by a single look.
-                    let once = legible(set, &frames[2], &wall);
-                    if once < best.map_or(0.2, |best| best.score - 0.05) || !flat(set, &wall) {
+                    let least = best.map_or(0.2, |best| best.score - 0.05).max(1e-6);
+                    let once = legible(set, &frames[2], &wall, least);
+                    let share = if floor { 0.7 } else { 1.0 } / frames.len() as f32;
+                    let beaten = best.map_or(0.0, |best| best.score);
+                    // Even if all the others show it perfectly.
+                    let others = (frames.len() - 1) as f32;
+                    if once < least || (once + others) * share < beaten || !flat(set, &wall) {
                         continue;
                     }
-                    let sum = frames
-                        .iter()
-                        .map(|frame| legible(set, frame, &wall))
-                        .sum::<f32>();
-                    wall.score = sum / frames.len() as f32 * if floor { 0.7 } else { 1.0 };
-                    if best.is_none_or(|best| wall.score > best.score) {
+                    let mut sum = once;
+                    let mut left = others;
+                    for frame in [0, 1, 3, 4].map(|index| &frames[index]) {
+                        left -= 1.0;
+                        sum += legible(set, frame, &wall, beaten / share - sum - left);
+                        if (sum + left) * share < beaten {
+                            break;
+                        }
+                    }
+                    wall.score = (sum + left) * share;
+                    if left == 0.0 && best.is_none_or(|best| wall.score > best.score) {
                         best = Some(wall);
                     }
                 }

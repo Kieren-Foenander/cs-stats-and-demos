@@ -203,18 +203,23 @@ fn roll(set: &Set, shot: &Shot, ticks: &[f32]) -> Result<Take> {
             // Of the better cameras, one with a wall behind.
             takes.sort_by(|(a, _), (b, _)| b.total_cmp(a));
             takes.truncate(ROLLS);
-            let hands = std::thread::available_parallelism().map_or(1, usize::from);
-            let each = takes.len().div_ceil(hands).max(1);
-            std::thread::scope(|scope| {
-                for some in takes.chunks_mut(each) {
-                    scope.spawn(move || {
-                        for (score, take) in some {
-                            take.wall = wall::find(set, &take.views, ticks, None);
-                            *score += take.wall.map_or(-0.6, |wall| wall.score);
-                        }
-                    });
+            let look = |some: &mut [(f32, Take)]| {
+                for (score, take) in some {
+                    take.wall = wall::find(set, &take.views, ticks, None);
+                    *score += take.wall.map_or(-0.6, |wall| wall.score);
                 }
-            });
+            };
+            if cfg!(target_family = "wasm") {
+                look(&mut takes);
+            } else {
+                let hands = std::thread::available_parallelism().map_or(1, usize::from);
+                let each = takes.len().div_ceil(hands).max(1);
+                std::thread::scope(|scope| {
+                    for some in takes.chunks_mut(each) {
+                        scope.spawn(|| look(some));
+                    }
+                });
+            }
         }
         takes
             .into_iter()
@@ -564,9 +569,9 @@ fn tripod(set: &Set, walk: &Walk, ticks: &[f32], round: &Round) -> Option<Vec<Vi
     );
     // It ends where it was asked to stand, having come from further away.
     let back = add(at, heading(walk.facing + angle), push * METRE);
-    if set.free(target, at) < 1.0
+    if !set.open(target, at)
         || set.room(at, WALL) < WALL
-        || (push != 0.0 && (set.free(at, back) < 1.0 || set.room(back, WALL) < WALL))
+        || (push != 0.0 && (!set.open(at, back) || set.room(back, WALL) < WALL))
     {
         return None;
     }
@@ -713,7 +718,7 @@ fn descend(set: &Set, walk: &Walk, ticks: &[f32], angle: f32, height: f32) -> Ve
             (walk.chest(*tick), add(at, [0.0, 0.0, up], 1.0))
         })
         .collect::<Vec<_>>();
-    let blocked = |(target, at): &(Vec3, Vec3)| set.free(*target, *at) < 1.0;
+    let blocked = |(target, at): &(Vec3, Vec3)| !set.open(*target, *at);
     let share = wanted.iter().filter(|pair| blocked(pair)).count() as f32 / wanted.len() as f32;
     let places = if share > 0.35 {
         // Under a roof; there it stays below.
@@ -788,7 +793,7 @@ fn judge(
     let mut crowded = 0.0;
     let mut last: Option<Vec3> = None;
     for (view, tick) in views.iter().zip(ticks).step_by(step) {
-        if last.is_some_and(|last| set.free(last, view.at) < 1.0) {
+        if last.is_some_and(|last| !set.open(last, view.at)) {
             return None;
         }
         last = Some(view.at);

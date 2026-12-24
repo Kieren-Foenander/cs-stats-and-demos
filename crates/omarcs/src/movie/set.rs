@@ -172,8 +172,15 @@ impl<'a> Set<'a> {
         self.mesh?.closest_surface(from, way, most)
     }
 
+    /// Whether nothing is between two points.
+    pub fn open(&self, from: Vec3, to: Vec3) -> bool {
+        self.mesh
+            .is_none_or(|mesh| !mesh.blocked(from, add(to, from, -1.0), 1.0))
+    }
+
     pub fn sees(&self, from: Vec3, to: Vec3) -> bool {
-        self.free(from, to) >= 0.98
+        self.mesh
+            .is_none_or(|mesh| !mesh.blocked(from, add(to, from, -1.0), 0.98))
     }
 
     /// Who lies dead in the round of a tick: since when, and where.
