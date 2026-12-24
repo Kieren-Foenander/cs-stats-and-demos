@@ -14,9 +14,6 @@ pub const NET_RANKS: u32 = 352
 pub const NET_FIRE_BULLETS: u32 = 452
 pub const NET_BULLET_HIT: u32 = 453
 
-/// Frames start here; before that is a header.
-priv const MAGIC: str = "PBDEMS2\0"
-
 /// Buffers that are used again for every frame.
 struct Buffers {
     /// The current message, moved to a byte boundary.
@@ -192,85 +189,4 @@ pub fn Segment.read(demo: [u8], k: Known, mut t: Strides, from: u64, to: u64) ->
         }
     }
     s
-}
-
-/// What all parts of a Demo have in common.
-pub struct Outline {
-    pub known: Known
-    /// Where the parts start, and behind the last one where it ends.
-    pub parts: Vec<u64>
-    pub map: Vec<u8>
-}
-
-/// Reads what is at the start of a Demo, and finds its parts.
-pub fn Outline.read(demo: [u8]) -> Outline fails { Broken } {
-    if demo.len() < HEADER_LEN || !std.bytes.starts_with(demo, MAGIC) { fail Broken.NotADemo }
-    let b: Buffers = Buffers {}
-    let u: Unpacker = Unpacker {}
-    let send_tables: Vec<u8> = []
-    let classes: Vec<u8> = []
-    let map: Vec<u8> = []
-    let events: EventList = EventList {}
-    let tables: Tables = Tables {}
-    let parts: Vec<u64> = [HEADER_LEN]
-    let at: u64 = HEADER_LEN
-    let end: u64 = demo.len()
-    while at + 3 <= demo.len() {
-        let f: Frame = frame_at(demo, at)?
-        if f.kind() == DEM_STOP {
-            end = at
-            break
-        }
-        at = f.end()
-        if at >= demo.len() { continue }
-        match f.kind() {
-            DEM_FILE_HEADER => {
-                let whole: Range = u.unpack(demo, f)?
-                let name: Range = range_of(u.buffer.view_of(), whole, 5)?
-                map.clear()
-                map.push_bytes(u.buffer.view_of()[name.from..name.to])
-            }
-            DEM_SEND_TABLES => {
-                let whole: Range = u.unpack(demo, f)?
-                send_tables.push_bytes(u.buffer.view_of()[whole.from..whole.to])
-            }
-            DEM_CLASS_INFO => {
-                let whole: Range = u.unpack(demo, f)?
-                classes.push_bytes(u.buffer.view_of()[whole.from..whole.to])
-            }
-            DEM_SIGNON_PACKET => {
-                let whole: Range = u.unpack(demo, f)?
-                let packet: Range = range_of(u.buffer.view_of(), whole, 3)?
-                b.read_signon(mut events, mut tables, u.buffer.view_of(), packet)?
-            }
-            DEM_FULL_PACKET => {
-                parts.push(f.start)
-                let whole: Range = u.unpack(demo, f)?
-                tables.read_full(u.buffer.view_of(), range_of(u.buffer.view_of(), whole, 1)?)?
-            }
-            _ => {}
-        }
-    }
-    parts.push(end)
-    let schema: Schema = Schema.build(send_tables.view_of(), classes.view_of(), true)?
-    let known: Known = Known {
-        schema: move schema, codes: Codes.new(), events: move events, tables: move tables, kinds: move b.kinds,
-    }
-    Outline { known: move known, parts: move parts, map: move map }
-}
-
-/// Takes the list of events and the string tables from the packets at the start.
-@overflow(wrap)
-priv fn Buffers.read_signon(mut b: Buffers, mut events: EventList, mut tables: Tables, d: [u8], packet: Range) fails { Broken } {
-    let at: Bits = Bits { at: packet.from * 8, end: packet.to * 8 }
-    while at.left() > 8 {
-        let message: u32 = at.ubit_var(d)
-        let size: u64 = at.varint(d).to_u64()
-        if size * 8 > at.left() { fail Broken.CutShort }
-        if message == NET_EVENT_LIST || message == NET_CREATE_TABLE || message == NET_UPDATE_TABLE || message == NET_CLEAR_TABLES {
-            copy_message(mut b.message, d, at, size)
-            if !b.table(mut tables, message, size, true)? { events = EventList.read(b.message.view_of()[0..size])? }
-        }
-        at.at += size * 8
-    }
 }

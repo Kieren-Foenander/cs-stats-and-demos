@@ -1,0 +1,186 @@
+namespace omarcs.demo
+
+// What has to be known before a part of a Demo can be read: how entities are
+// written, the string tables, and where the parts are.
+//
+// Only going from frame to frame tells where they are, and each of those steps
+// waits for memory. So the Demo is cut in pieces that are walked side by side.
+// Where the first frame of a piece starts is a guess, which holds if the walk
+// through the piece before ends there. Otherwise the piece is walked again.
+
+/// Frames start after this and the rest of the header.
+priv const MAGIC: str = "PBDEMS2\0"
+
+/// No piece is shorter than this.
+priv const SHORTEST_PIECE: u64 = 1 << 20
+
+/// What all parts of a Demo have in common.
+pub struct Outline {
+    pub known: Known
+    /// Where the parts start, and behind the last one where it ends.
+    pub parts: Vec<u64>
+    pub map: Vec<u8>
+}
+
+/// The frames of one piece of a Demo.
+struct Walk {
+    /// Where the first one starts, and where the first one behind the piece does.
+    from: u64
+    to: u64
+    /// Those that do not just hold a packet, as places in the Demo.
+    special: Vec<u64> = []
+    /// Whether a frame said that this is the end.
+    stopped: bool = false
+}
+
+/// Goes from the frame at `from` to the first one at or after `until`.
+fn walk(demo: [u8], from: u64, until: u64) -> Walk fails { Broken } {
+    let w: Walk = Walk { from, to: from }
+    while w.to < until && w.to + 3 <= demo.len() {
+        let f: Frame = frame_at(demo, w.to)?
+        if f.kind() == DEM_STOP {
+            w.stopped = true
+            break
+        }
+        if f.kind() != DEM_PACKET { w.special.push(f.start) }
+        w.to = f.end()
+    }
+    w
+}
+
+/// The first place from `from` on that looks like the start of several frames.
+fn find_frame(demo: [u8], from: u64) -> u64 {
+    let at: u64 = from
+    while at < demo.len() {
+        if starts_frames(demo, at) { return at }
+        at += 1
+    }
+    at
+}
+
+@overflow(wrap)
+priv fn starts_frames(demo: [u8], from: u64) -> bool {
+    let at: u64 = from
+    let tick: i32 = 0
+    for i in 0..8u32 {
+        if at >= demo.len() || demo[at] >= 128 || demo[at] & 63 == 0 || demo[at] & 63 > 18 { return false }
+        let f: Frame = frame_at(demo, at) catch { _ => { return false } }
+        if f.tick < tick || (i > 0 && f.tick - tick > 1000) { return false }
+        tick = f.tick
+        at = f.end()
+    }
+    true
+}
+
+/// A piece of the walk, starting from a guess for all but the first.
+priv fn walk_piece(demo: [u8], from: u64, until: u64) -> Result<Walk, Broken> {
+    let start: u64 = if from == HEADER_LEN { from } else { find_frame(demo, from) }
+    try { .Ok(walk(demo, start, until)?) } catch { e => .Err(e) }
+}
+
+/// The string tables in the full packet at `at`.
+priv fn full_tables(demo: [u8], at: u64) -> Result<Tables, Broken> {
+    try {
+        let u: Unpacker = Unpacker {}
+        let t: Tables = Tables {}
+        let whole: Range = u.unpack(demo, frame_at(demo, at)?)?
+        t.read_full(u.buffer.view_of(), range_of(u.buffer.view_of(), whole, 1)?)?
+        .Ok(move t)
+    } catch { e => .Err(e) }
+}
+
+/// Reads what is at the start of a Demo, and finds its parts.
+pub fn Outline.read(demo: [u8]) -> Outline needs { std.tasks.Tasks } fails { Broken } {
+    if demo.len() < HEADER_LEN || !std.bytes.starts_with(demo, MAGIC) { fail Broken.NotADemo }
+    let pieces: u64 = if std.tasks.Tasks.width() == 1 { 1 } else { std.tasks.Tasks.width() * 4 }
+    if pieces > demo.len() / SHORTEST_PIECE + 1 { pieces = demo.len() / SHORTEST_PIECE + 1 }
+    let piece: u64 = (demo.len() - HEADER_LEN) / pieces + 1
+    let starts: Vec<u64> = []
+    for i in 0..pieces { starts.push(HEADER_LEN + i * piece) }
+    let walks: Vec<Result<Walk, Broken>> = std.tasks.par_map_dynamic(starts.view_of(), 1) { from => walk_piece(demo, from, from + piece) }
+    let special: Vec<u64> = []
+    let at: u64 = HEADER_LEN
+    for i in 0..pieces {
+        let from: u64 = if walks[i] is .Ok(w) { w.from } else { demo.len() }
+        if from != at { walks[i] = .Ok(walk(demo, at, starts[i] + piece)?) }
+        let .Ok(w) = walks[i] else { fail Broken.CutShort }
+        for f in w.special { special.push(f) }
+        at = w.to
+        if w.stopped { break }
+    }
+    Outline.gather(demo, special.view_of(), at)?
+}
+
+/// Reads all frames that do not just hold a packet.
+priv fn Outline.gather(demo: [u8], special: [u64], end: u64) -> Outline needs { std.tasks.Tasks } fails { Broken } {
+    let b: Buffers = Buffers {}
+    let u: Unpacker = Unpacker {}
+    let send_tables: Vec<u8> = []
+    let classes: Vec<u8> = []
+    let map: Vec<u8> = []
+    let events: EventList = EventList {}
+    let tables: Tables = Tables {}
+    let parts: Vec<u64> = [HEADER_LEN]
+    for at in special {
+        let f: Frame = frame_at(demo, at)?
+        // The Rust parser leaves out a frame that reaches the end of the file.
+        if f.kind() == DEM_FULL_PACKET && f.end() < demo.len() { parts.push(at) }
+    }
+    let listed: Vec<Result<Tables, Broken>> = std.tasks.par_map_dynamic(parts.view_of()[1..], 1) { at => full_tables(demo, at) }
+    let full: u64 = 0
+    for at in special {
+        let f: Frame = frame_at(demo, at)?
+        if f.end() >= demo.len() { continue }
+        match f.kind() {
+            DEM_FILE_HEADER => {
+                let whole: Range = u.unpack(demo, f)?
+                let name: Range = range_of(u.buffer.view_of(), whole, 5)?
+                map.clear()
+                map.push_bytes(u.buffer.view_of()[name.from..name.to])
+            }
+            DEM_SEND_TABLES => {
+                let whole: Range = u.unpack(demo, f)?
+                send_tables.push_bytes(u.buffer.view_of()[whole.from..whole.to])
+            }
+            DEM_CLASS_INFO => {
+                let whole: Range = u.unpack(demo, f)?
+                classes.push_bytes(u.buffer.view_of()[whole.from..whole.to])
+            }
+            DEM_SIGNON_PACKET => {
+                let whole: Range = u.unpack(demo, f)?
+                let packet: Range = range_of(u.buffer.view_of(), whole, 3)?
+                b.read_signon(mut events, mut tables, u.buffer.view_of(), packet)?
+            }
+            DEM_FULL_PACKET => {
+                match listed[full] {
+                    .Ok(t) => tables.take_over(t)
+                    .Err(e) => { fail e }
+                }
+                full += 1
+            }
+            _ => {}
+        }
+    }
+    parts.push(end)
+    let schema: Schema = Schema.build(send_tables.view_of(), classes.view_of(), true)?
+    let known: Known = Known {
+        schema: move schema, codes: Codes.new(), events: move events, tables: move tables, kinds: move b.kinds,
+    }
+    Outline { known: move known, parts: move parts, map: move map }
+}
+
+/// Takes the list of events and the string tables from the packets at the start.
+@overflow(wrap)
+priv fn Buffers.read_signon(mut b: Buffers, mut events: EventList, mut tables: Tables, d: [u8], packet: Range) fails { Broken } {
+    let at: Bits = Bits { at: packet.from * 8, end: packet.to * 8 }
+    while at.left() > 8 {
+        let message: u32 = at.ubit_var(d)
+        let size: u64 = at.varint(d).to_u64()
+        if size * 8 > at.left() { fail Broken.CutShort }
+        if message == NET_EVENT_LIST || message == NET_CREATE_TABLE || message == NET_UPDATE_TABLE || message == NET_CLEAR_TABLES {
+            copy_message(mut b.message, d, at, size)
+            if !b.table(mut tables, message, size, true)? { events = EventList.read(b.message.view_of()[0..size])? }
+        }
+        at.at += size * 8
+    }
+}

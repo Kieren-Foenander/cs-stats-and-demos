@@ -107,6 +107,16 @@ pub fn Tables.read_full(mut t: Tables, d: [u8], around: Range) fails { Broken } 
     }
 }
 
+/// Takes whatever a later list of tables has.
+fn Tables.take_over(mut t: Tables, later: Tables) {
+    for class in 0..later.to.len() {
+        if !later.has_baseline(class) { continue }
+        let (from, to) = later.baseline(class)
+        t.add_baseline(class, later.bytes.view_of()[from..to])
+    }
+    for i in 0..256u64 { if later.users[i] != 0 { t.users[i] = later.users[i] } }
+}
+
 /// Keeps a baseline, with room for a load after it.
 fn Tables.add_baseline(mut t: Tables, class: u64, value: [u8]) {
     let from: u64 = t.bytes.len()

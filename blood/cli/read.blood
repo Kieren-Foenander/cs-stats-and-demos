@@ -1,7 +1,7 @@
 namespace omarcs
 
 /// Reads a Demo part after part and says what was found.
-fn read_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+fn read_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     try {
         let map: std.ReadMap = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.os.args()[1]))?
         defer std.ReadMap.close(move map) ?? ()
