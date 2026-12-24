@@ -1,5 +1,6 @@
 // What stands in for the desktop app's server on the public website: the workers
 // that read demos and CS2, and who of them answers what.
+import { downloadWith } from "../cs2/download.js";
 import { forget } from "../ui.js";
 import { searchEntry, searchFiles, searchHandle } from "./install.js";
 import { kept } from "./shelf.js";
@@ -23,9 +24,20 @@ export function onGame(tell) {
   return () => events.removeEventListener("game", tell);
 }
 
+/** Asks a worker for a texture without a detour through the service worker, which would copy it. */
+const straight = (path) => path.startsWith("/api/texture/") ? new Promise((resolve) => {
+  const { port1: port, port2: theirs } = new MessageChannel();
+  port.onmessage = ({ data: { status, body } }) => {
+    port.close();
+    resolve({ ok: status === 200, buffer: typeof body === "string" ? new TextEncoder().encode(body) : body.buffer });
+  };
+  route(path, theirs);
+}) : null;
+
 export async function open() {
   if (!("serviceWorker" in navigator)) throw new Error("This browser cannot run omarCS here. A private window may be why.");
   library = worker();
+  downloadWith(straight);
   navigator.serviceWorker.addEventListener("message", ({ data: { address }, ports: [port] }) => route(address, port));
   navigator.serviceWorker.startMessages();
   await navigator.serviceWorker.register("/sw.js");

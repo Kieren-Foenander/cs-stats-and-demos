@@ -22,13 +22,17 @@ function start() {
   };
 }
 
+let direct = null;
+/** Has `get` answer instead of the network: given a path, it promises `{ok, buffer}`. */
+export const downloadWith = (get) => (direct = get);
+
 /** The bytes at `path` of the local server, which explains what goes wrong as JSON. */
 export async function download(path) {
-  if (!worker) start();
-  const { ok, buffer, message } = await new Promise((resolve) => {
+  const { ok, buffer, message } = await (direct?.(path) ?? new Promise((resolve) => {
+    if (!worker) start();
     waiting.set(++count, resolve);
     worker.postMessage({ id: count, url: new URL(path, location.href).href });
-  });
+  }));
   if (ok) return buffer;
   throw new Error(message ?? JSON.parse(new TextDecoder().decode(buffer)).error);
 }
