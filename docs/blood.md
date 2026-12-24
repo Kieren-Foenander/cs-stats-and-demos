@@ -49,25 +49,57 @@ packet, 9 million in the Demo), not the bytes.
 
 ## What is possible
 
-First estimate, before writing the fast parts. One thread, 229 MB:
+The hard floor is reading the file at all. A small C program that touches every
+cache line of the 229 MB Demo, already in the page cache, and does nothing else:
+
+| Threads | first touch | again |
+| ---: | ---: | ---: |
+| 1 | 16.0 to 17.7 ms | 10.8 ms |
+| 2 | 11.2 ms | |
+| 4 | 9.1 ms | |
+| 8 to 20 | 8.4 to 9.1 ms | 7.7 to 8.5 ms |
+
+This memory gives 27 to 30 GB/s however many threads ask. So 10.4 ms, which is 50x
+with all threads, leaves about 2 ms on top of just looking at the bytes. The small
+Demos have more room: 20 MB can be read in under 1 ms, and 50x there is 2.6 ms.
+
+What the work itself costs at best, on one thread for 229 MB:
 
 | Part | at best |
 | --- | ---: |
-| bringing 229 MB from memory | 12 ms |
-| Snappy, 9 million pieces of 8 to 12 cycles | 15 to 23 ms |
-| 24.8 million values in 3.6 million updates | 25 to 50 ms |
+| bringing 229 MB from memory | 12 to 17 ms |
+| Snappy, 9 million pieces | 10 to 20 ms |
+| 24.8 million values in 3.6 million updates | 45 to 70 ms |
 | a row for every player and tick, events, sounds | 5 to 10 ms |
-| together | 60 to 95 ms |
+| together | 70 to 115 ms |
 
-That is 20x to 32x against Rust on one thread, so 50x is out of reach there. With
-all threads the machine does the work of about 12 to 14 fast cores, and a Demo can
-be cut at its full packets. 60 to 95 ms of work is then 5 to 8 ms, plus starting
-the threads and joining the parts. 50x is possible with all threads, but only if
-the whole parse costs less than about 100 ms of CPU time.
+That is 17x to 27x against Rust on one thread, so 50x (38 ms) is out of reach
+there: the memory alone takes a third of it. With all threads the machine does the
+work of about 12 fast cores, and a Demo can be cut at its full packets. That makes
+6 to 10 ms, plus starting the threads and joining the parts.
 
 The language does not help by itself: Snappy and a plain bit reader were equal in
 Rust and Blood (see [performance.md](performance.md)). All of the gain has to come
 from doing different work.
+
+## Is it correct
+
+`blood-compare` runs the real Rust parser and writes its Match Facts and Replay as
+239 columns. `omarcs facts DEMO OUT` in Blood writes the same file, and
+`facts-compare check` compares every value bit by bit. There is no tolerance, not
+for floats either.
+
+The first, simple parser in Blood was compared on all 67 Demos on this machine
+(15.0 GB, 20 MB to 378 MB, seven maps): 1,333,815,782 values, 0 differ. To see that
+the check notices something, one bit was flipped in a copy, and it reported it.
+
+Two things that were not obvious:
+
+- A full packet does not list all string tables, only the entries that changed since
+  the full packet before. A part that starts there needs the tables of the whole Demo,
+  or it misses the values new entities start with.
+- The Rust parser takes such a value from the part's own tables first, and from the
+  last full packet of the whole Demo otherwise. The Blood one does the same.
 
 ## Plan
 
