@@ -5,30 +5,6 @@ import { Program } from "./program.js";
 const BEHIND = 80;
 const PIECE = 1 << 20;
 
-/** Copies a part of a file to where `at` is in the program's memory. */
-async function copy(program, file, from, to, at) {
-  const stream = file.slice(from, to).stream();
-  let had = 0;
-  const put = (value) => {
-    program.bytes(at + had, value.length).set(value);
-    had += value.length;
-  };
-  let reader;
-  try {
-    reader = stream.getReader({ mode: "byob" });
-  } catch {
-    // Not every browser can reuse a buffer.
-    for await (const value of stream) put(value);
-  }
-  for (let buffer = new ArrayBuffer(PIECE); reader; ) {
-    const { value, done } = await reader.read(new Uint8Array(buffer));
-    if (done) break;
-    put(value);
-    buffer = value.buffer;
-  }
-  if (had < to - from) throw new Error("the file ended early");
-}
-
 export class Work {
   static async start(module) {
     return new Work(await Program.start(module));
@@ -40,6 +16,34 @@ export class Work {
     this.rows = new Map();
   }
 
+  /** Copies a part of a file to where `at` is in the program's memory. */
+  async copy(file, from, to, at) {
+    const part = file.slice(from, to);
+    const stream = part.stream();
+    // Chromium (159) loses a stream that only its reader knows: then this never ends.
+    this.reading = { part, stream };
+    let had = 0;
+    const put = (value) => {
+      this.program.bytes(at + had, value.length).set(value);
+      had += value.length;
+    };
+    let reader;
+    try {
+      reader = stream.getReader({ mode: "byob" });
+    } catch {
+      // Not every browser can use a buffer again.
+      for await (const value of stream) put(value);
+    }
+    for (let buffer = new ArrayBuffer(PIECE); reader; ) {
+      const { value, done } = await reader.read(new Uint8Array(buffer));
+      if (done) break;
+      put(value);
+      buffer = value.buffer;
+    }
+    this.reading = null;
+    if (had < to - from) throw new Error("the file ended early");
+  }
+
   learn(small) {
     this.rows.clear();
     this.program.learn(small);
@@ -49,7 +53,7 @@ export class Work {
   async read(file, { index, from, to, sure }) {
     const until = Math.min(to + BEHIND, file.size);
     const at = this.program.roomFor(until - from);
-    await copy(this.program, file, from, until, at);
+    await this.copy(file, from, until, at);
     const part = this.program.read({ length: until - from, to: to - from, last: file.size - from, first: !index, sure });
     if (part) this.rows.set(index, part.rows);
     return part?.lists ?? null;
