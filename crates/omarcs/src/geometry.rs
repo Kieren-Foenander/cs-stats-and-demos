@@ -38,6 +38,8 @@ pub struct Mesh {
     triangles: Vec<Triangle>,
     nodes: Vec<BvhNode>,
     root: Option<u32>,
+    /// What each run of triangles is made of, with the index it starts at.
+    surfaces: Vec<(u32, String)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +73,7 @@ impl Mesh {
             triangles,
             nodes,
             root,
+            surfaces: Vec::new(),
         }
     }
 
@@ -174,6 +177,48 @@ impl Mesh {
         };
         let size = toward / length(normal).max(f32::MIN_POSITIVE);
         Some((distance, normal.map(|value| value * size)))
+    }
+
+    /// The game's name for what the closest thing in the way is made of.
+    pub fn surface(&self, origin: [f32; 3], direction: [f32; 3], max_t: f32) -> Option<&str> {
+        let (_, index) = self.closest_triangle(origin, direction, max_t)?;
+        let next = self.surfaces.partition_point(|(start, _)| *start <= index);
+        Some(self.surfaces.get(next.checked_sub(1)?)?.1.as_str())
+    }
+
+    /// How much of the sound of something walls keep from an ear, from 0 to 1. Sound
+    /// gets round corners, so it is also tried from a little beside and above both.
+    pub fn muffled(&self, source: [f32; 3], ear: [f32; 3]) -> f32 {
+        const REACH: f32 = 56.0;
+        let free =
+            |from: [f32; 3], to: [f32; 3]| self.closest_hit(from, sub(to, from), 0.995).is_none();
+        let way = sub(ear, source);
+        let across = length([way[0], way[1], 0.0]).max(1.0);
+        let side = [-way[1] / across * REACH, way[0] / across * REACH, 0.0];
+        let around = [[0.0; 3], side, side.map(|value| -value), [0.0, 0.0, REACH]];
+        // Only from places that are not behind a wall themselves.
+        let beside = |at: [f32; 3]| {
+            around
+                .map(|step| std::array::from_fn(|axis| at[axis] + step[axis]))
+                .into_iter()
+                .filter(|place| *place == at || free(at, *place))
+                .collect::<Vec<[f32; 3]>>()
+        };
+        if free(source, ear) {
+            return 0.0;
+        }
+        let (sources, ears) = (beside(source), beside(ear));
+        let ways = sources.len() * ears.len() - 1;
+        if ways == 0 {
+            return 1.0;
+        }
+        let open = sources
+            .iter()
+            .flat_map(|from| ears.iter().map(move |to| (*from, *to)))
+            .filter(|(from, to)| free(*from, *to))
+            .count();
+        // One way round is already much better than none.
+        1.0 - 0.8 * (open as f32 / ways as f32).sqrt()
     }
 
     fn closest_triangle(
@@ -342,29 +387,47 @@ fn load_glb(path: &Path) -> Option<Mesh> {
     let gltf = gltf::Gltf::from_slice(&bytes).ok()?;
     let blob = gltf.blob.as_deref()?;
     let mut triangles = Vec::new();
+    let mut surfaces = Vec::new();
     for scene in gltf.scenes() {
         for node in scene.nodes() {
-            collect_node(node, blob, &mut triangles);
+            collect_node(node, blob, &mut triangles, &mut surfaces);
         }
     }
     if triangles.is_empty() {
         return None;
     }
-    Some(Mesh::from_triangles(triangles))
+    let mut mesh = Mesh::from_triangles(triangles);
+    mesh.surfaces = surfaces;
+    Some(mesh)
 }
 
-fn collect_node(node: gltf::Node<'_>, blob: &[u8], triangles: &mut Vec<[[f32; 3]; 3]>) {
+/// Shapes are called after what they stop and what they are made of.
+fn surface_name(mesh_name: &str) -> &str {
+    let name = mesh_name.strip_prefix("physics_").unwrap_or(mesh_name);
+    ["window_", "group_"]
+        .into_iter()
+        .find_map(|group| name.strip_prefix(group))
+        .unwrap_or("default")
+}
+
+fn collect_node(
+    node: gltf::Node<'_>,
+    blob: &[u8],
+    triangles: &mut Vec<[[f32; 3]; 3]>,
+    surfaces: &mut Vec<(u32, String)>,
+) {
     if let Some(mesh) = node.mesh() {
         let mesh_name = mesh.name().unwrap_or_default();
         let node_name = node.name().unwrap_or_default();
         if occludes(mesh_name) || (mesh_name.is_empty() && occludes(node_name)) {
+            surfaces.push((triangles.len() as u32, surface_name(mesh_name).to_owned()));
             for primitive in mesh.primitives() {
                 collect_primitive(primitive, blob, triangles);
             }
         }
     }
     for child in node.children() {
-        collect_node(child, blob, triangles);
+        collect_node(child, blob, triangles, surfaces);
     }
 }
 
@@ -666,6 +729,23 @@ mod tests {
             target_origin: target,
             target_duck: 0.0,
         }
+    }
+
+    #[test]
+    fn walls_muffle_unless_there_is_a_way_round() {
+        let ears = [[-100.0, 0.0, 0.0], [100.0, 0.0, 0.0]];
+        let wall = |size: f32| Mesh::axis_aligned_box([10.0, size, size], [0.0; 3]);
+        assert_eq!(wall(400.0).muffled(ears[0], ears[1]), 1.0);
+        let pillar = wall(40.0).muffled(ears[0], ears[1]);
+        assert!(pillar > 0.0 && pillar < 0.5, "{pillar}");
+        assert_eq!(wall(400.0).muffled(ears[0], [-50.0, 90.0, 0.0]), 0.0);
+    }
+
+    #[test]
+    fn surfaces_are_named_without_what_they_stop() {
+        assert_eq!(surface_name("physics_group_wood_plank"), "wood_plank");
+        assert_eq!(surface_name("physics_window_concrete"), "concrete");
+        assert_eq!(surface_name("physics_group"), "default");
     }
 
     #[test]

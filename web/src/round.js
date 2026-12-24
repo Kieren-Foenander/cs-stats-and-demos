@@ -87,7 +87,10 @@ export async function loadRound(id, match, number) {
     return reply.arrayBuffer();
   }));
   const buffer = parts.length === 1 ? parts[0] : await new Blob(parts).arrayBuffer();
-  return new Round(match, about, detail, new Ticks(buffer, match.players.length, detail.from));
+  const round = new Round(match, about, detail, new Ticks(buffer, match.players.length, detail.from));
+  // For what is asked of the server later on.
+  round.id = id;
+  return round;
 }
 
 export const loadMatch = (id) => api(`matches/${id}/replay`);

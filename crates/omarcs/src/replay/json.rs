@@ -190,8 +190,15 @@ impl Replay {
                     way.map(|value| (value * 1e5).round() / 1e5),
                     wall.map(|(distance, _)| super::tenths(distance)),
                     wall.map(|(_, normal)| normal.map(|value| (value * 1e2).round() / 1e2)),
+                    mesh.and_then(|mesh| mesh.surface(bullet.origin, way.map(|value| value as f32), LONGEST_SHOT)),
                 ])
             }).collect::<Vec<_>>(),
+            "sounds": self.sounds.iter().filter(|sound| inside(sound.tick)).map(|sound| json!([
+                sound.tick,
+                sound.name,
+                text(sound.player),
+                sound.at,
+            ])).collect::<Vec<_>>(),
             "hits": hits(facts, inside),
             "behind": mesh.map(|mesh| behind(facts, mesh, from, to)),
             "fired": facts.shots.iter().filter(|shot| inside(shot.tick)).map(|shot| json!([

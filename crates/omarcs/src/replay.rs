@@ -8,7 +8,7 @@ pub mod smoke;
 use std::collections::BTreeMap;
 
 use parser::second_pass::game_events::GameEvent;
-use parser::second_pass::replay::ReplayLog;
+use parser::second_pass::replay::{ReplayLog, SoundStart};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::match_facts::PlayerId;
@@ -250,6 +250,17 @@ pub struct Purchase {
     pub refunded: bool,
 }
 
+/// A sound the server had everyone play: steps, bounces, hits, explosions. Shots and
+/// reloads are not among them, since games work those out for themselves.
+#[derive(Clone, Debug)]
+pub struct Sound {
+    pub tick: i32,
+    /// The game's hash of its name.
+    pub name: u32,
+    pub player: Option<PlayerId>,
+    pub at: Option<[f32; 3]>,
+}
+
 #[derive(Debug, Default)]
 pub struct Replay {
     pub looks: BTreeMap<PlayerId, Look>,
@@ -260,10 +271,12 @@ pub struct Replay {
     pub bombs: Vec<PlantedBomb>,
     pub bomb_events: Vec<BombEvent>,
     pub purchases: Vec<Purchase>,
+    pub sounds: Vec<Sound>,
 }
 
 impl Replay {
-    pub fn new(log: ReplayLog, events: &[GameEvent]) -> Self {
+    pub fn new(mut log: ReplayLog, events: &[GameEvent]) -> Self {
+        let sounds = std::mem::take(&mut log.sounds);
         let entities = Entities::new(log);
         let mut replay = Self::default();
         let mut item_of = BTreeMap::new();
@@ -296,6 +309,22 @@ impl Replay {
         for event in events {
             replay.event(event);
         }
+        replay.sounds = sounds
+            .into_iter()
+            .map(
+                |SoundStart {
+                     tick,
+                     name,
+                     entity,
+                     at,
+                 }| Sound {
+                    tick,
+                    name,
+                    player: entities.player_in(entity, tick),
+                    at: at.map(rounded),
+                },
+            )
+            .collect();
         replay
     }
 

@@ -1,5 +1,7 @@
 use crate::second_pass::variants::Variant;
 use ahash::AHashMap;
+use csgoproto::CMsgSosStartSoundEvent;
+use prost::Message;
 
 /// Field number of an entity's creation. Its value is `serial << 32 | class`, where
 /// `class` indexes [`ReplayLog::classes`].
@@ -197,6 +199,47 @@ pub struct ReplayChange {
     pub value: Variant,
 }
 
+/// A sound the server had every client play.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoundStart {
+    pub tick: i32,
+    /// MurmurHash2 of the lower-case name of the sound event, seeded with "SRC2".
+    pub name: u32,
+    pub entity: i32,
+    /// Where it comes from, when that is not simply the entity.
+    pub at: Option<[f32; 3]>,
+}
+
+impl SoundStart {
+    pub fn new(tick: i32, bytes: &[u8]) -> Option<Self> {
+        let sound = CMsgSosStartSoundEvent::decode(bytes).ok()?;
+        Some(Self {
+            tick,
+            name: sound.soundevent_hash?,
+            entity: sound.source_entity_index(),
+            at: position(sound.packed_params.as_deref().unwrap_or_default()),
+        })
+    }
+}
+
+/// Parameters follow each other as a hashed name, a type, a length and the value.
+fn position(mut parameters: &[u8]) -> Option<[f32; 3]> {
+    const POSITION: u32 = 0x5A7C_CE4D;
+    const HEADER: usize = 7;
+    while parameters.len() >= HEADER {
+        let name = u32::from_le_bytes(parameters[..4].try_into().ok()?);
+        let length = usize::from(u16::from_le_bytes([parameters[5], parameters[6]]));
+        let value = parameters.get(HEADER..HEADER + length)?;
+        if name == POSITION && length == 12 {
+            return Some(std::array::from_fn(|axis| {
+                f32::from_le_bytes(std::array::from_fn(|byte| value[axis * 4 + byte]))
+            }));
+        }
+        parameters = &parameters[HEADER + length..];
+    }
+    None
+}
+
 /// Every networked change a replay needs, in the order the demo holds them.
 ///
 /// The second pass parses parts of the demo side by side, and each part starts by
@@ -206,6 +249,7 @@ pub struct ReplayChange {
 pub struct ReplayLog {
     pub classes: Vec<String>,
     pub changes: Vec<ReplayChange>,
+    pub sounds: Vec<SoundStart>,
 }
 
 impl ReplayLog {
@@ -226,6 +270,7 @@ impl ReplayLog {
             .enumerate()
             .map(|(index, name)| (index as u32, self.class(name)))
             .collect();
+        self.sounds.extend(other.sounds);
         self.changes.reserve(other.changes.len());
         self.changes.extend(other.changes.into_iter().map(|mut change| {
             if change.field == CREATED {
@@ -251,6 +296,16 @@ mod tests {
         assert_eq!(field_number("CCSPlayerPawn.m_hOwnerEntity"), CREATED);
         assert_eq!(field_number("CChicken.m_hOwnerEntity"), CREATED);
         assert!(FIELDS.len() < usize::from(DELETED));
+    }
+
+    #[test]
+    fn finds_where_a_sound_comes_from() {
+        let mut parameters = vec![0x41, 0xE1, 0x1B, 0xD9, 2, 4, 0, 1, 2, 3, 4];
+        assert_eq!(position(&parameters), None);
+        parameters.extend([0x4D, 0xCE, 0x7C, 0x5A, 10, 12, 0]);
+        parameters.extend([1.0_f32, -2.0, 3.5].into_iter().flat_map(f32::to_le_bytes));
+        assert_eq!(position(&parameters), Some([1.0, -2.0, 3.5]));
+        assert_eq!(position(&parameters[..parameters.len() - 1]), None);
     }
 
     #[test]
