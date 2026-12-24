@@ -15,6 +15,7 @@ pub mod rig;
 pub mod script;
 pub mod set;
 pub mod timing;
+pub mod wall;
 pub mod web;
 
 use anyhow::{Context, Result, bail};
@@ -160,7 +161,7 @@ pub fn write_script(order: &Order, loaded: &LoadedMatch) -> Result<cut::Cut> {
         &chosen,
         direct::Wish {
             title: order.title.clone(),
-            finale: music.as_ref().and_then(library::finale),
+            drop: music.as_ref().and_then(library::drop),
             music,
             look: order.look.clone(),
         },

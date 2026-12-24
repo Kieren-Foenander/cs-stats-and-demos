@@ -57,6 +57,7 @@ pub fn turn(from: f32, to: f32) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Stance {
     pub origin: Vec3,
+    pub pitch: f32,
     pub yaw: f32,
     pub duck: f32,
 }
@@ -141,6 +142,7 @@ impl<'a> Set<'a> {
         let share = tick - tick.floor();
         Some(Stance {
             origin: between(ticks.origin(from), ticks.origin(to), share),
+            pitch: ticks.pitch(from) + (ticks.pitch(to) - ticks.pitch(from)) * share,
             yaw: ticks.yaw(from) + turn(ticks.yaw(from), ticks.yaw(to)) * share,
             duck: ticks.duck_amount(from)
                 + (ticks.duck_amount(to) - ticks.duck_amount(from)) * share,
@@ -163,6 +165,11 @@ impl<'a> Set<'a> {
         self.mesh
             .and_then(|mesh| mesh.closest_hit(from, add(to, from, -1.0), 1.0))
             .unwrap_or(1.0)
+    }
+
+    /// The first surface in a direction, how far it is and which way it faces.
+    pub fn surface(&self, from: Vec3, way: Vec3, most: f32) -> Option<(f32, Vec3)> {
+        self.mesh?.closest_surface(from, way, most)
     }
 
     pub fn sees(&self, from: Vec3, to: Vec3) -> bool {

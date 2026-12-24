@@ -138,9 +138,6 @@ pub struct Shot {
     /// Someone whose shape shows through walls: "hero", a name or a SteamID64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xray: Option<String>,
-    /// Someone to point at, with how far they are from the hero.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mark: Option<String>,
     /// What the music does from here on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Cue>,
@@ -166,6 +163,8 @@ pub enum ClockStyle {
     Small,
     /// Across the picture, behind the hero.
     Big,
+    /// Painted on a wall or the floor of the map.
+    Wall,
 }
 
 /// A change in the music at a tick of a shot. What is left out stays as it was.
@@ -268,8 +267,6 @@ pub enum CaptionStyle {
     Punch,
     /// In a corner, such as who someone is.
     Corner,
-    /// A line under the clock, for what the viewer has to know.
-    Note,
 }
 
 /// Where the film is shot from. `who` is "hero", a name or a SteamID64.

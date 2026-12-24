@@ -350,11 +350,11 @@ permissions. Marketplace listing approval is not a security review.
 
 ## Frag movies
 
-omarCS can film your highlights as a movie that tells the round: who was left, where
-the bomb was and how much time there was, every kill through your eyes, and the wait
-before the last one, from you to whoever is coming and back. The music stops for that
-wait and comes back on the kill. It is filmed from the Demo with the same pictures as the replays, so CS2
-does not run and your Steam session is not touched.
+omarCS can film your highlights as a montage: every kill through your eyes and on the
+beat, quick shots from outside in between, and music from start to end. If you had to
+wait for the last one, it cuts between you and whoever is coming while the time runs
+out, painted on the walls of the map around you. It is filmed from the Demo with the
+same pictures as the replays, so CS2 does not run and your Steam session is not touched.
 
 On the website, choose **Make movie** on a highlight. Or on the command line:
 

@@ -257,10 +257,10 @@ export class Cards {
     for (const { scene, glow } of Object.values(this.passes)) scene.matrixWorldAutoUpdate = glow.matrixWorldAutoUpdate = false;
     this.bloom = new Bloom();
     this.eye = { value: new THREE.Vector3() };
-    const shared = { tDepth: this.depth, uClip: this.clip, uAhead: this.ahead, uEye: this.eye };
-    this.marks = new Marks(game.textures, book.decals, shared);
     this.picture = { value: null };
-    this.lights = new Lights(game, { ...shared, tPicture: this.picture });
+    const shared = { tDepth: this.depth, tPicture: this.picture, uClip: this.clip, uAhead: this.ahead, uEye: this.eye };
+    this.marks = new Marks(game.textures, book.decals, shared);
+    this.lights = new Lights(game, shared);
   }
 
   /**

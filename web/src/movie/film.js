@@ -13,6 +13,8 @@ const KNOCK = 0.16;
 const WHIP = 0.15;
 /** How far a whip turns, in degrees. */
 const SWEEP = 42;
+/** How light paint is where it is dark, before the picture is exposed. */
+const GLOW = 0.09;
 const INCH = 0.0254;
 
 /** The value at a fractional place of a list. */
@@ -95,6 +97,26 @@ export class FilmStage extends ReplayStage {
     clock.now = () => (this.tick / SECOND) * 1000;
   }
 
+  /** Paints `board`, a picture that says `words`, where a shot wants the clock, or nothing. */
+  paint(shot, board) {
+    const { effects } = this;
+    if (!effects) return;
+    effects.painted = [];
+    if (!shot.wall || !board) return;
+    const { marks } = effects.cards;
+    if (!this.board) {
+      this.board = new THREE.CanvasTexture(board.canvas);
+      this.board.colorSpace = THREE.SRGBColorSpace;
+      this.board.generateMipmaps = false;
+      this.board.minFilter = THREE.LinearFilter;
+      marks.own("clock", this.board);
+    }
+    if (board.words !== this.words) this.board.needsUpdate = true;
+    this.words = board.words;
+    const bright = 1 + 0.7 * board.beat;
+    effects.painted = [{ material: "clock", mark: { ...shot.wall, tint: [bright, bright, bright], alpha: GLOW } }];
+  }
+
   viewpoint() {
     return this.moment.shot.seat;
   }
@@ -140,27 +162,6 @@ export class FilmStage extends ReplayStage {
     const actor = this.actors[seat];
     const body = actor && Object.values(actor.sides).find((side) => side?.root?.visible && side.root.parent);
     return body?.root ?? null;
-  }
-
-  /** Where someone's head is in the picture, from 0 to 1 across and down, or null behind the camera. */
-  spot(seat) {
-    const state = this.ticks.at(seat, this.tick);
-    if (!(state?.health > 0)) return null;
-    const [x, y, z] = state.origin;
-    const at = place([x, y, z + 84 - 18 * state.duck]).project(this.camera);
-    return at.z > 1 ? null : [(at.x + 1) / 2, (1 - at.y) / 2];
-  }
-
-  /** How many metres two people are apart. */
-  apart(one, other) {
-    const [a, b] = [one, other].map((seat) => this.seen(seat, this.tick)?.origin);
-    return a && b ? Math.hypot(...a.map((value, axis) => value - b[axis])) * INCH : null;
-  }
-
-  /** How many metres someone is from a place. */
-  away(seat, there) {
-    const here = this.seen(seat, this.tick)?.origin;
-    return here ? Math.hypot(...here.map((value, axis) => value - there[axis])) * INCH : null;
   }
 
   /** Where the hero is across the picture, from 0 to 1. */

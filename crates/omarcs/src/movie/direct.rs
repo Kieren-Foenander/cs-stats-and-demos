@@ -1,18 +1,16 @@
-//! Makes a first script for a Highlight: the story of the round, not a list of
-//! kills. Every kill is shown once, as the player saw it. In between it says
-//! what somebody who was not there has to know: who was lost, how many are
-//! left, where the bomb is and how much time there is. The wait before the
-//! last kill is what it is all about, so that stretch runs as it was, without
-//! music, from the player to whoever is coming and back.
+//! Makes a first script for a Highlight, cut like a montage: every shot is
+//! somebody doing something, cuts and kills land on the beat, and the music
+//! never stops. Nothing explains itself in words. What there is to read is who
+//! was killed, "1 vs 2" when the player is alone, and the time that is left,
+//! painted on the walls of the map while the last kill is still to come.
 
 use anyhow::{Context, Result};
 
 use super::rig;
 use super::script::{
-    Camera, Caption, CaptionStyle, ClockStyle, Cue, Enter, HERO, Look, Music, Point, Ramp, Script,
-    Shot,
+    Camera, Caption, CaptionStyle, ClockStyle, Cue, Enter, HERO, Look, Music, Ramp, Script, Shot,
 };
-use super::set::{METRE, Set, Vec3, add, angles, apart, heading};
+use super::set::{METRE, Set, add, apart};
 use super::timing::Clock;
 use crate::highlights::Highlight;
 use crate::match_facts::{KillFact, PlayerId, RoundFact, Side};
@@ -23,24 +21,23 @@ const SECOND: i32 = 64;
 const RUN: i32 = 7 * SECOND / 2;
 /// How long a round lasts after the freeze.
 const ROUND: i32 = 115 * SECOND;
-/// The clock shows from here on, and is all over the picture from there on.
+/// The clock is on the walls from here on.
 const SHORT: i32 = 40 * SECOND;
-const PRESSING: i32 = 25 * SECOND;
 /// A last kill after at least this long is worth waiting for.
 const WAIT: i32 = 7 * SECOND;
-/// The most of a wait that is shown, before the last seconds of it: by
-/// oneself, for the last enemy, and otherwise.
-const PATIENCE: [i32; 3] = [15 * SECOND, 10 * SECOND, 5 * SECOND];
+/// How long the shots of a wait are, in ticks: shorter and shorter.
+const PULSE: [i32; 9] = [88, 80, 72, 64, 60, 56, 52, 48, 44];
+/// How much of a wait at least lies between two of its shots.
+const SKIP: i32 = 40;
 /// How long before the last kill the movie goes back into the player's eyes.
-const APPROACH: i32 = 3 * SECOND;
-const C4: u32 = 49;
+const APPROACH: i32 = 5 * SECOND / 2;
 
 pub struct Wish {
     pub title: Option<String>,
     pub music: Option<Music>,
     pub look: Look,
-    /// What the music does on the kill that ends the wait.
-    pub finale: Option<Cue>,
+    /// The second of the track that belongs on the kill that ends a wait.
+    pub drop: Option<f32>,
 }
 
 /// A round as this movie sees it.
@@ -49,8 +46,8 @@ struct Story<'a> {
     round: &'a RoundFact,
     kills: Vec<&'a KillFact>,
     side: Side,
-    /// What the music does on the last kill after a wait.
-    finale: Cue,
+    /// The second of the track that belongs on the last kill after a wait.
+    drop: Option<f32>,
     shots: Vec<Shot>,
 }
 
@@ -79,11 +76,7 @@ pub fn direct(set: &Set, match_id: &str, highlights: &[&Highlight], wish: Wish) 
                 .first()
                 .map_or(Side::Unknown, |kill| kill.attacker_side),
             kills,
-            finale: wish.finale.clone().filter(|_| last).unwrap_or_else(|| Cue {
-                volume: Some(wish.music.as_ref().map_or(1.0, |music| music.volume)),
-                fade: Some(0.05),
-                ..Cue::default()
-            }),
+            drop: wish.drop.filter(|_| last),
             shots: Vec::new(),
         };
         story.tell(index == 0);
@@ -160,24 +153,29 @@ impl Story<'_> {
             if index == 0 {
                 self.open(look, first);
             } else if last && start - before >= WAIT && !self.shots.is_empty() {
-                look = self.wait(run[0], before, !alone);
+                if !alone && let Some(shot) = self.versus(before, start) {
+                    self.shots.push(shot);
+                    alone = true;
+                }
+                look = self.wait(run[0], before);
                 waited = true;
-                alone = true;
             } else {
                 look = self.lead(run[0], before, look);
+                if !alone && let Some(shot) = self.versus(look, start) {
+                    look = shot.to;
+                    self.shots.push(shot);
+                    alone = true;
+                }
             }
             self.eyes(run, look, last && !waited);
-            if let Some(shot) = self.shots.last_mut().filter(|_| waited) {
-                shot.loud = 1.3;
-                shot.music = Some(Cue {
-                    at: Some(end),
-                    ..self.finale.clone()
-                });
-            }
-            if !alone && let Some((enemies, health)) = self.alone(start) {
-                alone = true;
-                if let Some(shot) = self.shots.last_mut() {
-                    shot.caption = Some(note(&format!("1 v {enemies}"), &format!("{health} HP")));
+            if let Some(shot) = self.shots.last_mut() {
+                shot.enter = Enter::Whip;
+                if waited && let Some(second) = self.drop {
+                    shot.music = Some(Cue {
+                        at: Some(end),
+                        lands: Some(second),
+                        ..Cue::default()
+                    });
                 }
             }
             before = end + 38;
@@ -230,9 +228,8 @@ impl Story<'_> {
             ramps: Vec::new(),
             enter: Enter::Cut,
             caption: None,
-            clock: self.clock(to),
+            clock: None,
             xray: None,
-            mark: None,
             music: None,
             sounds: Vec::new(),
             loud: 1.0,
@@ -254,11 +251,6 @@ impl Story<'_> {
             }
         }
         best.filter(|(seen, _)| *seen > 0.35).map(|(_, shot)| shot)
-    }
-
-    /// The time matters when there is little left, or when the bomb is down.
-    fn clock(&self, tick: i32) -> Option<ClockStyle> {
-        (self.left(tick) <= SHORT || self.planted(tick).is_some()).then_some(ClockStyle::Small)
     }
 
     /// Ticks until the time is up.
@@ -414,105 +406,67 @@ impl Story<'_> {
                 self.plan(from, to, tripod(&who), 1.0, note),
             ])
         });
-        let start = outside.as_ref().map_or(look, |shot| shot.from);
-        // The way there, in a rush.
-        let gap = start - before;
-        let mut rushed = false;
-        if gap >= 5 * SECOND && self.gone(self.set.hero, before, start) > 9.0 * METRE {
-            let film = (gap as f32 / 600.0).clamp(1.5, 3.6);
-            let speed = (gap as f32 / SECOND as f32 / film).clamp(2.0, 12.0);
-            if let Some(shot) = self.shot(
-                before,
-                start,
-                Camera::Eyes { who: HERO.into() },
-                speed,
-                "The way to the next one",
-            ) {
-                shot.loud = 0.3;
-                shot.ramps = [(before - 20, before + 50), (start - 50, start + 20)]
-                    .map(|(from, to)| Ramp {
-                        from,
-                        to,
-                        speed: 2.0,
-                    })
-                    .into();
-                rushed = true;
-            }
-        }
         if let Some(shot) = outside {
             let to = shot.to;
             self.shots.push(shot);
             return look.max(to);
         }
-        if !rushed {
-            let from = (look - 96).max(before);
-            let shot = self.best([
-                self.plan(from, look, follow(HERO, None), 1.0, "On the way"),
-                self.plan(from, look, tripod(HERO), 1.0, "On the way"),
-            ]);
-            self.shots.extend(shot);
-        }
+        let from = (look - 84).max(before);
+        let shot = self.best([
+            self.plan(from, look, follow(HERO, None), 1.0, "On the way"),
+            self.plan(from, look, tripod(HERO), 1.0, "On the way"),
+        ]);
+        self.shots.extend(shot);
         look
     }
 
-    /// The time before the last kill: no music, no hurry, and nobody knows how
-    /// it will end. Returns where the view out of the eyes may start.
-    fn wait(&mut self, kill: &KillFact, before: i32, count: bool) -> i32 {
-        let silence = self.shots.last().map_or(before, |shot| shot.to) - 37;
-        if let Some(shot) = self.shots.last_mut() {
-            let tick = silence.max(shot.from);
-            shot.music = Some(Cue {
-                at: Some(tick),
-                volume: Some(0.0),
-                fade: Some(0.06),
-                ..Cue::default()
-            });
-        }
+    /// "1 vs 2": the moment before `until` in which the player is alone for
+    /// the first time, slowly.
+    fn versus(&self, from: i32, until: i32) -> Option<Shot> {
+        const LONG: i32 = 26;
+        let from = from.min(until - LONG - 30).max(self.first_tick());
+        let enemies = self.alone(from)?;
+        let mut shot = self.best([
+            self.plan(from, from + LONG, follow(HERO, None), 0.3, "Alone"),
+            self.plan(from, from + LONG, tripod(HERO), 0.3, "Alone"),
+        ])?;
+        shot.caption = Some(punch(&format!("1 vs {enemies}")));
+        Some(shot)
+    }
+
+    /// The time before the last kill: from the player to whoever is coming and
+    /// back, each time a little shorter, with the clock on the walls. What is
+    /// between two shots is cut out, never sped up. Returns where the view out
+    /// of the eyes may start.
+    fn wait(&mut self, kill: &KillFact, before: i32) -> i32 {
         let enemy = kill.victim.unwrap_or_default();
         let who = enemy.0.to_string();
         let end = (kill.tick - APPROACH).max(before);
         let moments = self.moments(enemy, before, end);
+        let mut count = 0;
+        let mut long = 0;
+        while count < PULSE.len() && long + PULSE[count] + SKIP <= end - before {
+            long += PULSE[count];
+            count += 1;
+        }
+        let Some(turns) = i32::try_from(count).ok().filter(|count| *count > 0) else {
+            return before;
+        };
+        let spare = (end - before - long) / turns;
+        let first = self.shots.len();
         let mut now = before;
-        // Who is still out there.
-        let left = self.alone(kill.tick - 1);
-        if let Some(mut shot) = self.enemy(&who, now, (now + 120).min(end)) {
-            if let Some((enemies, health)) = left.filter(|_| count) {
-                shot.caption = Some(note(&format!("1 v {enemies}"), &format!("{health} HP")));
-            }
-            shot.note = "Who is still out there".into();
-            now = shot.to;
-            self.shots.push(shot);
-        }
-        // What it is about.
-        if end - now > 4 * SECOND
-            && let Some(shot) = self.bomb(now, now + 128)
-        {
-            now = shot.to;
-            self.shots.push(shot);
-        }
-        // From one to the other. What there is too much of goes in between.
-        const TURN: i32 = 5 * SECOND / 2;
-        let shown = (end - now).min(match (left, self.enemies(kill.tick)) {
-            (Some(_), _) => PATIENCE[0],
-            (None, 1) => PATIENCE[1],
-            _ => PATIENCE[2],
-        });
-        let turns = (shown / TURN).max(1);
-        let length = shown / turns;
-        let spare = (end - now - turns * length) / turns;
-        for turn in 0..turns {
+        for (turn, length) in PULSE[..count].iter().copied().enumerate() {
             let from = now + spare;
-            let hero = (turns - turn) % 2 == 0;
+            // It begins with who is still out there, and ends with the player.
+            let hero = (count - turn) % 2 == 1 && turn > 0;
             // Something they do is worth moving the cut for.
             let at = moments
                 .iter()
                 .copied()
-                .find(|tick| (now + SECOND / 2..from + length - SECOND / 2).contains(tick))
+                .find(|tick| (now + length / 2..from + length / 2).contains(tick))
                 .filter(|_| !hero)
-                .map_or(from, |tick| (tick - length / 2).clamp(now, from));
-            let shot = if turn + 1 == turns && self.near(enemy, at + length) {
-                self.through(&who, at, at + length)
-            } else if hero {
+                .map_or(from, |tick| tick - length / 2);
+            let shot = if hero {
                 self.still(at, at + length)
             } else {
                 self.enemy(&who, at, at + length)
@@ -520,42 +474,38 @@ impl Story<'_> {
             now = at + length;
             self.shots.extend(shot);
         }
-        let taken = self.moment(Some(enemy), BombMoment::PickedUp, before, end);
-        for shot in &mut self.shots {
-            if shot.from < before {
-                continue;
-            }
-            shot.loud = 1.6;
-            if let Some(tick) = taken.filter(|tick| (shot.from..shot.to - 32).contains(tick)) {
-                shot.caption = Some(Caption {
-                    at: Some(tick),
-                    ..note("He has the bomb", "")
-                });
-                shot.loud = 2.0;
-            }
+        let timed = self.left(end) <= SHORT && self.planted(end).is_none();
+        for shot in &mut self.shots[first..] {
+            shot.clock = timed.then_some(ClockStyle::Wall);
+            shot.loud = 1.2;
+        }
+        // The music gets there on time: its build under the wait, its drop on
+        // the kill.
+        let film = self.shots[first..]
+            .iter()
+            .map(|shot| Clock::new(shot).length())
+            .sum::<f32>()
+            + APPROACH as f32 / SECOND as f32;
+        if let Some(drop) = self.drop.filter(|drop| *drop >= film)
+            && let Some(shot) = self.shots.get_mut(first)
+        {
+            shot.music = Some(Cue {
+                start: Some(drop - film),
+                ..Cue::default()
+            });
         }
         end
     }
 
-    /// Whether someone is close to the player, whatever is between them.
-    fn near(&self, who: PlayerId, tick: i32) -> bool {
-        self.set
-            .stance(self.set.hero, tick as f32)
-            .zip(self.set.stance(who, tick as f32))
-            .is_some_and(|(hero, other)| apart(hero.origin, other.origin) < 14.0 * METRE)
-    }
-
     /// The enemy on their way, from outside.
     fn enemy(&self, who: &str, from: i32, to: i32) -> Option<Shot> {
-        let mut shot = self.best([
+        self.best([
             self.plan(from, to, follow(who, None), 1.0, "On the way"),
             self.plan(from, to, tripod(who), 1.0, "On the way"),
-        ])?;
-        shot.mark = Some(who.to_owned());
-        Some(shot)
+        ])
     }
 
-    /// The player, and what the clock says.
+    /// The player, on the move or waiting.
     fn still(&self, from: i32, to: i32) -> Option<Shot> {
         let moves = self.gone(self.set.hero, from, to) > 3.0 * METRE;
         let push = Camera::Tripod {
@@ -565,9 +515,9 @@ impl Story<'_> {
             height: None,
             fov: None,
             aim: None,
-            push: Some(0.8),
+            push: Some(0.4),
         };
-        let mut shot = if moves {
+        if moves {
             self.best([
                 self.plan(from, to, follow(HERO, None), 1.0, "The player"),
                 self.plan(from, to, tripod(HERO), 1.0, "The player"),
@@ -577,22 +527,7 @@ impl Story<'_> {
                 self.plan(from, to, push, 1.0, "Waiting"),
                 self.plan(from, to, follow(HERO, None), 1.0, "Waiting"),
             ])
-        }?;
-        if !moves && self.planted(to).is_none() && self.left(to) <= PRESSING {
-            shot.clock = Some(ClockStyle::Big);
         }
-        Some(shot)
-    }
-
-    /// Both of them, whatever is between.
-    fn through(&self, who: &str, from: i32, to: i32) -> Option<Shot> {
-        let camera = Camera::Duel {
-            near: HERO.into(),
-            far: who.to_owned(),
-        };
-        let mut shot = self.plan(from, to, camera, 1.0, "So close")?;
-        shot.xray = Some(who.to_owned());
-        Some(shot)
     }
 
     /// What an enemy does that is worth seeing.
@@ -614,90 +549,6 @@ impl Story<'_> {
             .collect::<Vec<_>>();
         found.sort_unstable();
         found
-    }
-
-    /// The bomb and what it means, if it lies somewhere.
-    fn bomb(&self, from: i32, to: i32) -> Option<Shot> {
-        let replay = &self.set.facts.replay;
-        let planted = replay
-            .bombs
-            .iter()
-            .find(|bomb| bomb.from >= self.round.start_tick && bomb.from <= from && bomb.to >= to)
-            .map(|bomb| bomb.at);
-        let dropped = || {
-            let lies = |tick: i32| {
-                replay
-                    .items
-                    .iter()
-                    .filter(|item| item.definition == C4 && (item.from..=item.to).contains(&tick))
-                    .find_map(|item| {
-                        let held = item.holder.at(tick).is_some_and(Option::is_some);
-                        let [x, y, z, ..] = *item.lying.at(tick)?;
-                        (!held).then_some([x, y, z])
-                    })
-            };
-            lies(from).zip(lies(to)).map(|(_, at)| at)
-        };
-        let (at, caption) = match planted {
-            Some(at) if self.side == Side::CounterTerrorist => {
-                (at, note("The bomb is planted", "Kill him, then defuse"))
-            }
-            Some(at) => (at, note("The bomb is planted", "They have to come")),
-            None => {
-                let at = dropped()?;
-                let small = match self.side {
-                    Side::CounterTerrorist if self.left(to) <= SHORT => {
-                        "No plant by 0:00 and the round is won"
-                    }
-                    Side::Terrorist if self.left(to) <= SHORT => {
-                        "No plant by 0:00 and the round is lost"
-                    }
-                    _ => "",
-                };
-                (at, note("The bomb is here", small))
-            }
-        };
-        let camera = self.beside(at, from, to)?;
-        let mut shot = self.plan(from, to, camera, 1.0, "The bomb")?;
-        shot.caption = Some(caption);
-        Some(shot)
-    }
-
-    /// Low over the ground towards something small, from where there is most
-    /// room.
-    fn beside(&self, at: Vec3, from: i32, to: i32) -> Option<Camera> {
-        let target = add(at, [0.0, 0.0, 5.0], 1.0);
-        let place = |yaw: f32, back: f32| {
-            let there = add(target, heading(yaw), back);
-            add(there, [0.0, 0.0, 9.0], 1.0)
-        };
-        let (_, yaw) = (0..24)
-            .map(|step| step as f32 * 15.0)
-            .filter(|yaw| self.set.free(place(*yaw, 44.0), target) >= 0.9)
-            .map(|yaw| {
-                let behind = add(target, heading(yaw + 180.0), 6.0 * METRE);
-                let room = self.set.room(place(yaw, 44.0), 24.0) / 24.0;
-                (room + self.set.free(target, behind), yaw)
-            })
-            .max_by(|(a, _), (b, _)| a.total_cmp(b))?;
-        let point = |tick: i32, back: f32| {
-            let at = place(yaw, back);
-            let [pitch, yaw] = angles(add(target, at, -1.0));
-            Point {
-                tick,
-                at,
-                // The bomb in the lower half, the place it lies in over it.
-                pitch: pitch - 6.0,
-                yaw,
-                roll: 0.0,
-                fov: 46.0,
-                focus: back / METRE,
-                open: 0.8,
-            }
-        };
-        Some(Camera::Path {
-            points: vec![point(from, 44.0), point(to, 34.0)],
-        })
     }
 
     fn eyes(&mut self, run: &[&KillFact], from: i32, slow: bool) {
@@ -750,12 +601,7 @@ impl Story<'_> {
                 self.plan(from, now, tripod(HERO), 0.8, "What it was"),
             ])
         {
-            shot.caption = Some(Caption {
-                text,
-                small: String::new(),
-                style: CaptionStyle::Punch,
-                at: None,
-            });
+            shot.caption = Some(punch(&text));
             self.shots.push(shot);
         }
         if let Some((began, end)) = began.zip(defused) {
@@ -768,14 +614,11 @@ impl Story<'_> {
                 aim: Some(0.9),
                 push: None,
             };
-            if let Some(shot) = self.shot(began, end + 6, camera, 4.5, "Defusing") {
-                shot.ramps = [(began - 20, began + 56), (end - 60, end + 40)]
-                    .map(|(from, to)| Ramp {
-                        from,
-                        to,
-                        speed: 1.0,
-                    })
-                    .into();
+            // How it begins and how it ends; the rest is nobody doing much.
+            for (from, to) in [(began, began + 60), (end - 48, end + 8)] {
+                if to - from < end - began {
+                    self.shot(from, to, camera.clone(), 1.0, "Defusing");
+                }
             }
             now = end + 6;
         }
@@ -795,14 +638,11 @@ impl Story<'_> {
             aim: None,
             push: Some(-1.0),
         };
-        if let Some(mut shot) = self.best([
+        let shot = self.best([
             self.plan(from, from + 150, away, 1.0, "Won"),
             self.plan(from, from + 150, follow(HERO, None), 1.0, "Won"),
-        ]) {
-            shot.clock = Some(ClockStyle::Small).filter(|_| defused.is_some());
-            shot.caption = Some(note("Round won", ""));
-            self.shots.push(shot);
-        }
+        ]);
+        self.shots.extend(shot);
     }
 
     fn moment(
@@ -842,21 +682,20 @@ impl Story<'_> {
         5_usize.saturating_sub(self.died(other, tick))
     }
 
-    /// How many enemies are left against the player and how much health the
-    /// player has, if the rest of their team is gone.
-    fn alone(&self, tick: i32) -> Option<(usize, i32)> {
+    /// How many enemies are left against the player, if the rest of their team
+    /// is gone.
+    fn alone(&self, tick: i32) -> Option<usize> {
         let enemies = self.enemies(tick);
-        (self.died(self.side, tick) == 4 && enemies > 0)
-            .then(|| Some((enemies, self.set.health(self.set.hero, tick)?)))
-            .flatten()
+        (self.died(self.side, tick) == 4 && enemies > 0).then_some(enemies)
     }
 }
 
-fn note(text: &str, small: &str) -> Caption {
+/// A few words that land with the beat.
+fn punch(text: &str) -> Caption {
     Caption {
         text: text.to_owned(),
-        small: small.to_owned(),
-        style: CaptionStyle::Note,
+        small: String::new(),
+        style: CaptionStyle::Punch,
         at: None,
     }
 }
@@ -957,7 +796,7 @@ mod tests {
     }
 
     #[test]
-    fn tells_a_round_once_and_makes_the_last_kill_wait() {
+    fn cuts_a_round_like_a_montage() {
         let facts = facts();
         let set = Set::new(&facts, PlayerId(1), None);
         let highlight = Highlight {
@@ -975,7 +814,7 @@ mod tests {
             title: None,
             music: None,
             look: Look::default(),
-            finale: None,
+            drop: Some(60.0),
         };
         let script = direct(&set, "match", &[&highlight], wish).unwrap();
         for kill in KILLS {
@@ -993,17 +832,24 @@ mod tests {
                 assert_eq!(who, HERO);
             }
         }
-        // Silence from the second kill until the third.
+        // The build under the wait, the drop on the last kill, never silence.
         let cues = script
             .shots
             .iter()
             .filter_map(|shot| shot.music.as_ref())
-            .map(|cue| (cue.at, cue.volume))
             .collect::<Vec<_>>();
-        assert_eq!(cues, [(Some(2101), Some(0.0)), (Some(4000), Some(1.0))]);
-        let enemy = script.shots.iter().filter(|shot| shot.mark.is_some());
-        assert!(enemy.count() >= 2);
-        let last = script.shots.last().unwrap().caption.as_ref().unwrap();
-        assert_eq!(last.text, "Round won");
+        assert_eq!(cues.len(), 2);
+        assert!(cues[0].start.is_some_and(|start| start < 60.0));
+        assert_eq!((cues[1].at, cues[1].lands), (Some(4000), Some(60.0)));
+        assert!(cues.iter().all(|cue| cue.volume.is_none()));
+        // Nothing is sped up, and nothing explains itself.
+        assert!(script.shots.iter().all(|shot| shot.speed <= 1.0));
+        let words = script
+            .shots
+            .iter()
+            .filter_map(|shot| shot.caption.as_ref())
+            .map(|caption| caption.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(words, ["Player 1", "3K"]);
     }
 }

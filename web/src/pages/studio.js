@@ -99,6 +99,7 @@ class Camera {
     const ghost = shot.xray ?? null;
     // Big words stand behind the hero.
     const behind = written && shot.seat === null && ghost === null && (shot.clock === "big" || ["title", "punch"].includes(shot.caption?.text && shot.caption.style));
+    stage.paint(shot, written && shot.wall ? titles.board(shot, stage.tickAt(shot, second)) : null);
     lens.open();
     for (let layer = 0; layer < count; layer++) {
       const now = Math.min(shot.seconds - 1e-4, second + ((layer + 0.5) / count) * open);
@@ -110,7 +111,7 @@ class Camera {
       await stage.game.sharpening;
     }
     stage.game.repeats = false;
-    const words = titles.paint(written ? shot : { ...shot, caption: null, clock: null, mark: undefined }, second, { stage, hero: stage.across(), blind: shot.seat === null ? 0 : stage.round.blind(shot.seat, stage.tick) * 0.92 });
+    const words = titles.paint(written ? shot : { ...shot, caption: null, clock: null }, second, { stage, hero: stage.across(), blind: shot.seat === null ? 0 : stage.round.blind(shot.seat, stage.tick) * 0.92 });
     const last = index === reel.shots.length - 1;
     const flash = shot.enter === "flash" ? Math.max(0, 1 - second / FLASH) ** 2 * 0.8 : 0;
     const fade = Math.min(shot.enter === "fade" ? second / FADE : 1, last ? (shot.seconds - second) / FADE : 1);

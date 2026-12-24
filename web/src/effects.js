@@ -64,6 +64,8 @@ export class RoundEffects {
     const { cards } = game;
     Object.assign(this, { game, cards, book: cards.book, library: cards.library });
     this.plans = this.marks = [];
+    /** Our own marks, over those of the game: `[{ material, mark }]`. */
+    this.painted = [];
     this.running = new Map();
     this.sight = new THREE.Frustum();
     this.ball = new THREE.Sphere();
@@ -263,7 +265,7 @@ export class RoundEffects {
       this.ball.radius = plan.reach * INCH;
       if (plan.held || this.sight.intersectsSphere(this.ball)) shows.push({ system: show.system, share: show.share, at: plan.at, held: plan.held, bare: viewpoint !== null && plan.seat === viewpoint, veil: plan.held ? 1 : (this.game.smokes?.through(now.eye.position, plan.at) ?? 1) });
     }
-    this.cards.lay(shows, { world: camera, held: hands?.camera }, this.marks.filter(({ from }) => from <= tick).map(({ material, mark }) => [material, mark]));
+    this.cards.lay(shows, { world: camera, held: hands?.camera }, [...this.marks.filter(({ from }) => from <= tick), ...this.painted].map(({ material, mark }) => [material, mark]));
     return this.settled;
   }
 

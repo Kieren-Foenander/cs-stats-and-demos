@@ -52,6 +52,28 @@ void main() {
   gl_FragColor = vec4(mix(vec3(1.0), color.rgb * vTint.rgb / ${UNDER}, much), 1.0);
 }`;
 
+/** Paint takes the light and the grain of the wall under it, and glows a little where that is dark. */
+const PAINT = /* glsl */ `
+varying vec3 vWay, vFrom;
+varying vec4 vTint;
+varying mat3 vInto;
+uniform vec3 uAhead;
+uniform vec2 uClip;
+uniform highp sampler2D tDepth;
+uniform sampler2D tPicture, tColor;
+void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  float depth = texelFetch(tDepth, pixel, 0).r * 2.0 - 1.0;
+  float far = 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - depth * (uClip.y - uClip.x)) / 0.0254;
+  vec3 at = vInto * (vFrom + vWay * (far / dot(vWay, uAhead)));
+  if (any(greaterThan(abs(at), vec3(0.5)))) discard;
+  vec4 color = textureLod(tColor, vec2(at.x, at.y) + 0.5, 0.0);
+  vec3 under = texelFetch(tPicture, pixel, 0).rgb;
+  float light = dot(under, vec3(0.2126, 0.7152, 0.0722));
+  vec3 paint = color.rgb * vTint.rgb * max(light * 3.2, vTint.a);
+  gl_FragColor = vec4(paint, color.a);
+}`;
+
 /** The material a renderer projects. */
 export const materialOf = (def) => def.m_hProjectedMaterial ?? def.m_vecProjectedMaterials?.[0]?.m_hMaterial;
 
@@ -78,11 +100,25 @@ export class Marks {
       uniforms: { ...this.shared, tColor: { value: null }, uSteep: { value: [cos(steepest), cos(steepest - softness)] } }, vertexShader: VERTEX, fragmentShader: FRAGMENT,
       side: THREE.BackSide, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
     });
+    const kind = this.house(name, material);
+    kind.ready = this.textures.get(decal.color, { color: true, clamp: true }).then((texture) => ((material.uniforms.tColor.value = texture), (kind.loaded = true)), (problem) => console.warn(problem.message));
+    return kind;
+  }
+
+  /** A mark of our own: `texture` is painted over what is there, in the light that falls on it. */
+  own(name, texture) {
+    const material = new THREE.ShaderMaterial({
+      uniforms: { ...this.shared, tColor: { value: texture } }, vertexShader: VERTEX, fragmentShader: PAINT,
+      side: THREE.BackSide, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    });
+    this.house(name, material).loaded = true;
+  }
+
+  house(name, material) {
     const mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry().copy(new THREE.BoxGeometry(1, 1, 1)), material);
     mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.visible = false;
     this.scene.add(mesh);
     const kind = { mesh, room: 0, count: 0, buffer: null };
-    kind.ready = this.textures.get(decal.color, { color: true, clamp: true }).then((texture) => ((material.uniforms.tColor.value = texture), (kind.loaded = true)), (problem) => console.warn(problem.message));
     this.kinds.set(name, kind);
     return kind;
   }

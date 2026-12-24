@@ -41,18 +41,22 @@ kill in the picture, is it varied, does anything block the view?
 6. render_movie films it in the background; movie_status with `wait` tells when it is ready and where the \
 video is. Rendering takes minutes, so look at stills first, and tell the user the path of the video.
 
-What makes one good:
-- It tells the round, not a list of kills. Someone who was not there must understand why the last kill was hard.
-- Show each kill once, out of the hero's eyes, whole: finding them, aiming, hitting. Another view of the same kill \
-only if it shows something new.
-- Waiting is tension. If the hero hid or held an angle, keep it in real time, with the clock, and cut between them \
-and whoever is coming. Leave out most of it if nothing was at stake.
+What makes one good is what makes a montage good:
+- Music drives it from the first second to the last and never stops. Cuts and kills land on its beat; `sync` does \
+that. Pick a track that is full and loud, not a sparse one, and put its biggest drop on the hardest kill.
+- Every shot is somebody doing something. Cut out whatever is not; never speed through it.
+- Let the pictures speak. No explaining: no names, distances, or what the bomb does. The only words are the title, \
+\"1 vs 2\" as a punch on a beat when the hero is alone, and a word such as ACE after the last kill.
+- Show each kill out of the hero's eyes, whole: finding them, aiming, hitting. Between kills go outside: low, close, \
+moving, with a whip into the next one.
+- If the hero had to wait for the last one, build it up: cut on the beat between the hero and whoever is coming, each \
+shot shorter than the one before, with `clock: wall` so that the time runs out on the walls around them. The music \
+builds under it and drops on the kill.
 - Show enemies from outside (follow, tripod), not out of their eyes: nobody knows whose arms those are.
-- Contrast: stop the music when it gets tense and bring it back on the kill that ends it.
-- Do not give away the ending in the title. Show how the round ended, not only the last kill.
+- 25 to 45 seconds for one round. Show briefly how it ended.
 
-Times: a Demo has 64 ticks a second. A shot shows `from` to `to` of a round at `speed` (0.3 is slow motion, 7 a \
-rotation in a second); `ramps` change the speed inside a shot. Shots of 1.5 to 4 seconds of film work best.
+Times: a Demo has 64 ticks a second. A shot shows `from` to `to` of a round at `speed` (0.3 is slow \
+motion); `ramps` change the speed inside a shot. Shots of 0.7 to 2.5 seconds of film work best.
 
 Cameras (`camera.kind`):
 - eyes {who}: what someone saw. `who` is \"hero\", a name or a SteamID64.
@@ -68,11 +72,10 @@ Whatever is left out is chosen by trying what is free at that place on the map, 
 still showed that they need changing. To let a camera be chosen again, set it with only its kind and who.
 
 More for a shot:
-- clock: small (at the top) or big (across the picture, behind the hero): the time the round has left, then the bomb. \
-Defusing shows under it by itself.
-- xray: someone whose shape glows through walls. mark: someone to point at, with their distance to the hero.
-- caption: {text, small, style, at}; style is title, punch (lands hard), corner, or note (a line under the clock); \
-`at` is the tick it appears at.
+- clock: the time the round has left. wall paints it on a wall or the floor of the map, in its light, with people \
+walking in front of it, and picks a camera that has such a wall; big stands behind the hero; small is at the top.
+- xray: someone whose shape glows through walls.
+- caption: {text, small, style, at}; style is title, punch (lands hard) or corner; `at` is the tick it appears at.
 - music: {at, track, start, lands, volume, muffle, fade}: what the music does from tick `at` on. volume 0 is \
 silence; `start` jumps to a second of the track; `lands` has that second fall on `at` and plays up to it; muffle \
 takes away everything above so many hertz.
@@ -712,7 +715,7 @@ fn tools() -> Value {
                     "description": "Changes to single shots. Shots are counted from 1, as they were before any of these changes.",
                     "items": { "oneOf": [
                         { "type": "object", "description": "Replaces fields of a shot, such as camera, from, to, speed, caption, clock, music; null takes one away", "properties": { "change": { "type": "object", "properties": { "shot": { "type": "integer" }, "set": { "type": "object" } }, "required": ["shot", "set"] } }, "required": ["change"] },
-                        { "type": "object", "description": "Puts a new shot after another; 0 is before the first", "properties": { "add": { "type": "object", "properties": { "after": { "type": "integer" }, "shot": { "type": "object", "description": "{round, from, to, camera: {kind, who, …}, speed, ramps: [{from, to, speed}], enter, caption, clock, xray, mark, music, sounds, loud, note}" } }, "required": ["after", "shot"] } }, "required": ["add"] },
+                        { "type": "object", "description": "Puts a new shot after another; 0 is before the first", "properties": { "add": { "type": "object", "properties": { "after": { "type": "integer" }, "shot": { "type": "object", "description": "{round, from, to, camera: {kind, who, …}, speed, ramps: [{from, to, speed}], enter, caption, clock, xray, music, sounds, loud, note}" } }, "required": ["after", "shot"] } }, "required": ["add"] },
                         { "type": "object", "properties": { "remove": { "type": "object", "properties": { "shot": { "type": "integer" } }, "required": ["shot"] } }, "required": ["remove"] },
                     ] },
                 },

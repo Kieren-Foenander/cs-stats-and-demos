@@ -11,6 +11,7 @@ use super::rig::{self, PLACES, Take, View};
 use super::script::{Camera, Caption, ClockStyle, EffectKind, Enter, Look, Script, Shot};
 use super::set::Set;
 use super::timing::{Clock, land, part};
+use super::wall::Wall;
 
 /// Longer movies than this would take hours and fill the disk.
 const LONGEST: f32 = 15.0 * 60.0;
@@ -76,9 +77,9 @@ pub struct Piece {
     /// Who shows through walls, by place in the match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub xray: Option<usize>,
-    /// Who is pointed at.
+    /// Where on the map the clock is painted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub mark: Option<usize>,
+    pub wall: Option<Wall>,
     pub sounds: Vec<Sound>,
     pub loud: f32,
     /// Whose eyes it is seen with, or null.
@@ -158,6 +159,12 @@ pub fn cut(set: &Set, script: &Script) -> Result<Cut> {
                 take.seen * 100.0
             ));
         }
+        if shot.clock == Some(ClockStyle::Wall) && take.wall.is_none() {
+            notes.push(format!(
+                "Shot {} has no wall in view for the clock; try another camera.",
+                index + 1
+            ));
+        }
         shots.push(piece(shot, &clock, &take, &kills, now, set)?);
         now += clock.length();
         if let Some(camera) = take.chosen {
@@ -215,7 +222,7 @@ fn piece(
         said: second(shot.caption.as_ref().and_then(|it| it.at), shot.from),
         clock: shot.clock,
         xray: seat(&shot.xray)?,
-        mark: seat(&shot.mark)?,
+        wall: take.wall,
         sounds: shot
             .sounds
             .iter()

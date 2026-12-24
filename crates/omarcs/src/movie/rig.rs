@@ -4,14 +4,19 @@
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use super::script::{Camera, Caption, CaptionStyle, ClockStyle, Point, Shot};
+use super::script::{Camera, ClockStyle, Point, Shot};
 use super::set::{METRE, Set, Stance, Vec3, add, angles, apart, between, heading, length, turn};
 use super::timing::Clock;
+use super::wall::{self, Wall};
 use crate::match_facts::PlayerId;
 
 /// Camera places per second of film.
 pub const PLACES: f32 = 60.0;
 const WIDE: f32 = 16.0 / 9.0;
+/// How much people see from bottom to top, in degrees.
+const SIGHT: f32 = 73.7;
+/// How many of the best cameras are tried for a wall behind them.
+const ROLLS: usize = 48;
 /// How close to a wall a camera may be, in units.
 const WALL: f32 = 9.0;
 /// Ticks over which paths are smoothed; people jerk, cameras should not.
@@ -41,6 +46,8 @@ pub struct Take {
     pub seen: f32,
     /// The camera as it was chosen, with nothing left open.
     pub chosen: Option<Camera>,
+    /// Where the clock goes, if it is to be on a wall.
+    pub wall: Option<Wall>,
 }
 
 /// One person's way through a shot.
@@ -155,6 +162,23 @@ fn view(aim: Aim) -> View {
     }
 }
 
+/// What someone sees, as the camera of a shot.
+fn through(set: &Set, who: PlayerId, ticks: &[f32]) -> Vec<View> {
+    ticks
+        .iter()
+        .filter_map(|tick| set.stance(who, *tick))
+        .map(|stance| View {
+            at: stance.eyes(),
+            pitch: stance.pitch,
+            yaw: stance.yaw,
+            roll: 0.0,
+            fov: SIGHT,
+            focus: METRE,
+            open: 0.0,
+        })
+        .collect()
+}
+
 /// The tick of every camera place of a shot.
 fn ticks(clock: &Clock) -> Vec<f32> {
     let count = (clock.length() * PLACES).ceil().max(1.0) as usize + 1;
@@ -165,7 +189,33 @@ fn ticks(clock: &Clock) -> Vec<f32> {
 
 pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
     let ticks = ticks(clock);
-    let best = |takes: Vec<(f32, Take)>| {
+    let mut take = roll(set, shot, &ticks)?;
+    if shot.clock == Some(ClockStyle::Wall) && take.wall.is_none() {
+        take.wall = wall::find(set, &take.views, &ticks, None);
+    }
+    Ok(take)
+}
+
+fn roll(set: &Set, shot: &Shot, ticks: &[f32]) -> Result<Take> {
+    let painted = shot.clock == Some(ClockStyle::Wall);
+    let best = |mut takes: Vec<(f32, Take)>| {
+        if painted {
+            // Of the better cameras, one with a wall behind.
+            takes.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+            takes.truncate(ROLLS);
+            let hands = std::thread::available_parallelism().map_or(1, usize::from);
+            let each = takes.len().div_ceil(hands).max(1);
+            std::thread::scope(|scope| {
+                for some in takes.chunks_mut(each) {
+                    scope.spawn(move || {
+                        for (score, take) in some {
+                            take.wall = wall::find(set, &take.views, ticks, None);
+                            *score += take.wall.map_or(-0.6, |wall| wall.score);
+                        }
+                    });
+                }
+            });
+        }
         takes
             .into_iter()
             .max_by(|(a, _), (b, _)| a.total_cmp(b))
@@ -175,9 +225,14 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
     match &shot.camera {
         Camera::Eyes { who } => {
             let player = set.player(who)?;
+            let seat = set.seat(player)?;
+            let wall = painted
+                .then(|| wall::find(set, &through(set, player, ticks), ticks, Some(seat)))
+                .flatten();
             Ok(Take {
-                seat: Some(set.seat(player)?),
+                seat: Some(seat),
                 seen: 1.0,
+                wall,
                 chosen: Some(shot.camera.clone()),
                 ..Take::default()
             })
@@ -212,9 +267,9 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                                 fov: fov.unwrap_or(42.0),
                                 aside: aside(shot, angle, fov.unwrap_or(42.0)),
                             };
-                            let views = follow(set, &walk, &ticks, &round);
+                            let views = follow(set, &walk, ticks, &round);
                             let Some(quality) =
-                                judge(set, &[(player, &walk)], &ticks, &views, distance * METRE)
+                                judge(set, &[(player, &walk)], ticks, &views, distance * METRE)
                             else {
                                 continue;
                             };
@@ -234,6 +289,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                                         drift: Some(drift),
                                         fov: Some(round.fov),
                                     }),
+                                    ..Take::default()
                                 },
                             ));
                         }
@@ -264,7 +320,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                         let Some(views) = tripod(
                             set,
                             &walk,
-                            &ticks,
+                            ticks,
                             &Round {
                                 angle,
                                 distance,
@@ -279,7 +335,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                             continue;
                         };
                         let Some(quality) =
-                            judge(set, &[(player, &walk)], &ticks, &views, distance * METRE)
+                            judge(set, &[(player, &walk)], ticks, &views, distance * METRE)
                         else {
                             continue;
                         };
@@ -287,7 +343,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                         takes.push((
                             quality.score + 0.3 * front
                                 - 0.05 * height
-                                - crowded(&walk, &ticks, &views, fov),
+                                - crowded(&walk, ticks, &views, fov),
                             Take {
                                 seat: None,
                                 views,
@@ -301,6 +357,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                                     aim: *aim,
                                     push: *push,
                                 }),
+                                ..Take::default()
                             },
                         ));
                     }
@@ -325,10 +382,9 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                     (48.0, 3.4),
                 ] {
                     for height in [0.55, 1.2, 1.9] {
-                        let views = duel(set, &walks, &ticks, side * swing, back, height);
+                        let views = duel(set, &walks, ticks, side * swing, back, height);
                         let people = [(players[0], &walks[0]), (players[1], &walks[1])];
-                        let Some(quality) = judge(set, &people, &ticks, &views, back * METRE)
-                        else {
+                        let Some(quality) = judge(set, &people, ticks, &views, back * METRE) else {
                             continue;
                         };
                         takes.push((
@@ -338,6 +394,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                                 views,
                                 seen: quality.seen,
                                 chosen: Some(shot.camera.clone()),
+                                ..Take::default()
                             },
                         ));
                     }
@@ -345,14 +402,14 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
             }
             best(takes)
         }
-        Camera::Bullet { tick } => bullet(set, *tick, &ticks, &shot.camera),
+        Camera::Bullet { tick } => bullet(set, *tick, ticks, &shot.camera),
         Camera::Descend { who, height } => {
             let player = set.player(who)?;
             let walk = Walk::new(set, player, shot)?;
             let mut takes = Vec::new();
             for angle in (0..12).map(|step| step as f32 * 30.0) {
-                let views = descend(set, &walk, &ticks, angle, *height);
-                let Some(quality) = judge(set, &[(player, &walk)], &ticks, &views, 3.0 * METRE)
+                let views = descend(set, &walk, ticks, angle, *height);
+                let Some(quality) = judge(set, &[(player, &walk)], ticks, &views, 3.0 * METRE)
                 else {
                     continue;
                 };
@@ -363,6 +420,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                         views,
                         seen: quality.seen,
                         chosen: Some(shot.camera.clone()),
+                        ..Take::default()
                     },
                 ));
             }
@@ -377,6 +435,7 @@ pub fn film(set: &Set, shot: &Shot, clock: &Clock) -> Result<Take> {
                 views: ticks.iter().map(|tick| along(points, *tick)).collect(),
                 seen: 1.0,
                 chosen: Some(shot.camera.clone()),
+                ..Take::default()
             })
         }
     }
@@ -404,12 +463,8 @@ struct Round {
 /// moving left through the picture has more of it in front of them.
 fn aside(shot: &Shot, angle: f32, fov: f32) -> f32 {
     let way = angle.to_radians().sin();
-    let beside = |caption: &Caption| caption.style != CaptionStyle::Note;
-    if shot.caption.as_ref().is_some_and(beside) || shot.clock == Some(ClockStyle::Big) {
+    if shot.caption.is_some() || shot.clock == Some(ClockStyle::Big) {
         0.34 * fov * way.signum()
-    } else if shot.mark.is_some() {
-        // Out from under the clock.
-        0.24 * fov * way.signum()
     } else {
         0.13 * fov * way
     }
@@ -639,6 +694,7 @@ fn bullet(set: &Set, tick: i32, ticks: &[f32], camera: &Camera) -> Result<Take> 
         views,
         seen: 1.0,
         chosen: Some(camera.clone()),
+        ..Take::default()
     })
 }
 
