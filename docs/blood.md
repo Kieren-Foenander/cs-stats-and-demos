@@ -109,6 +109,11 @@ run for today and two with Blood, and "later" has the smaller Demos before it:
 | 378 MB | 11514 ms | 6451 ms | 1120 ms | 1102 ms | 10x, 6x |
 | 185 MB out of a `.bz2` of 127 MB | 7235 ms | | 2220 ms | | 3x |
 
+That takes more memory than today, because the whole Demo is in the page while eight
+Workers read it: at most 800 MB instead of 590 for the 129 MB Demo and 1110 instead of
+840 for the 229 MB one. Reading straight from the file, as in the tables above, would
+save that for Demos that are not packed.
+
 Parsing is no longer what takes the time there. For the 229 MB Demo it is 170 ms. 240
 go to reading the file and keeping a copy, 200 to the SHA-256 and 100 to loading the
 facts and working out the numbers. Packed Demos from Valve wait 1.5 seconds for bzip2,
