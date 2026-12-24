@@ -72,19 +72,33 @@ class Alone {
 }
 
 export class DemoReader {
-  /** `source` is the program or a response with it. Without workers everything happens here, so not on a page. */
-  static async start(source, { workers = Math.min(navigator.hardwareConcurrency ?? 4, 8) } = {}) {
+  /**
+   * `source` is the program or a response with it. Without workers everything
+   * happens here, so not on a page. Unless `warm` says no, it then warms up.
+   */
+  static async start(source, { workers = Math.min(navigator.hardwareConcurrency ?? 4, 8), warm = true } = {}) {
     const response = await source;
     const module = response instanceof WebAssembly.Module ? response : await WebAssembly.compileStreaming(response);
     const helpers = Array.from({ length: workers }, () => new Helper());
     const [lead] = await Promise.all([Program.start(module), ...helpers.map((helper) => helper.ask("start", module))]);
-    return new DemoReader(lead, helpers);
+    const reader = new DemoReader(lead, helpers);
+    if (warm) reader.warm();
+    return reader;
   }
 
   constructor(lead, helpers) {
     this.lead = lead;
     this.alone = !helpers.length;
     this.helpers = this.alone ? [new Alone(lead)] : helpers;
+  }
+
+  /**
+   * Reads a short demo that nobody played, unless a real one came first. Browsers
+   * compile the parts of a program well only once they are used a lot. This way
+   * that has happened before anybody has chosen a file.
+   */
+  warm() {
+    this.warmed = this.helpers[0].ask("makeUp").then((demo) => this.line || this.read(new Blob([demo]))).catch(() => {});
   }
 
   /** Bytes of memory that all copies of the program take. */

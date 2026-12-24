@@ -44,7 +44,7 @@ async function show(reader, file) {
 
 const began = performance.now();
 const workers = asked.has("workers") ? { workers: Number(asked.get("workers")) } : {};
-const reader = await DemoReader.start(fetch("omarcs.wasm"), workers);
+const reader = await DemoReader.start(fetch("omarcs.wasm"), { ...workers, warm: !asked.has("cold") });
 say(`Ready after ${(performance.now() - began).toFixed(0)} ms, with ${reader.helpers.length} workers.`);
 
 const take = (file) => {
@@ -66,4 +66,7 @@ $("drop").ondrop = (event) => {
   $("drop").classList.remove("over");
   take(event.dataTransfer.files[0]);
 };
+// Whoever measures starts after that, like a visitor who has to find the file first.
+await reader.warmed;
+window.warmedMs = performance.now() - began;
 window.ready = true;

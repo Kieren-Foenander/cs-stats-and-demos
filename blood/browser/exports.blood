@@ -251,10 +251,6 @@ pub fn rows(rows: u64, mut out: [u32]) {
 @export("omarcs_drop_part")
 pub fn drop_part(part: u64) { std.hot.box_drop<omarcs.demo.Segment>(part) }
 
-/// Forgets the rows of a part.
-@export("omarcs_drop_rows")
-pub fn drop_rows(rows: u64) { std.hot.box_drop<omarcs.demo.Rows>(rows) }
-
 // Joining them.
 
 /// The facts, and the names of the weapons in the rows.
@@ -321,6 +317,14 @@ pub fn heads(joined: u64, rows: u32, spotted: u32, mut ends: [u32]) -> u64 {
     let c: omarcs.facts.Columns = omarcs.facts.Columns { out: [] }
     c.tick_heads(j.weapons, rows.to_u64(), spotted.to_u64(), mut ends)
     std.hot.box_new(move c.out)
+}
+
+/// Writes a short Demo that nobody played, for the program to warm up with. Most
+/// of its updates are of the ordinary kind. Gives zero if that fails.
+@export("omarcs_make_up")
+pub fn make_up() -> u64 {
+    let demo: Vec<u8> = omarcs.demo.make_up(14, 4000, 3, 256, false) catch { _ => { return 0 } }
+    std.hot.box_new(move demo)
 }
 
 /// Where some bytes lie, and how many there are.

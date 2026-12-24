@@ -175,3 +175,17 @@ test "a frame gives what was packed, wherever it is in the file" (seed: u64) {
         }
     }
 }
+
+test "what the pen packs comes out as it was" (seed: u64) {
+    let d: Dice = Dice { state: seed + 200 }
+    for elements in [0u64, 1, 2, 9, 200, 2000] {
+        let whole: Vec<u8> = Block.made(mut d, elements).whole
+        // Bytes that never came up before, more than two bytes can count.
+        if d.roll(4) == 0 { for _ in 0..70_000u64 { whole.push(d.roll(256).to_u8()) } }
+        let packed: Vec<u8> = pack(whole.view_of())
+        let again: Vec<u8> = snappy.decompress(packed.view_of(), 1 << 24) catch { _ => { assert false; return } }
+        assert std.bytes.eq(again.view_of(), whole.view_of())
+        // Two thirds of these blocks are copies.
+        assert elements < 200 || whole.len() > 60_000 || packed.len() < whole.len()
+    }
+}

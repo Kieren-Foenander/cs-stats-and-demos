@@ -57,6 +57,56 @@ fn push_fixed64(mut out: Vec<u8>, field: u64, value: u64) {
     out.push_u64_le(value)
 }
 
+/// Packs bytes with Snappy, the simple way: whatever came up in the 64 KB before
+/// becomes a copy of that. The package does it better, but with that the program
+/// for the browser does not link (Blood 0.0.21): `__udivti3` is missing.
+@overflow(wrap)
+fn pack(d: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_varint(mut out, d.len())
+    // Where the same four bytes came up last, plus one.
+    let last: Vec<u32> = Vec.filled(4096, 0u32)
+    let from: u64 = 0
+    let at: u64 = 0
+    while at + 4 <= d.len() {
+        let four: u32 = std.bytes.load_u32_le(d, at)
+        let place: u64 = ((four * 0x1e35_a7bd) >> 20).to_u64()
+        let back: u64 = at + 1 - last[place].to_u64()
+        last[place] = at.to_u32() + 1
+        if back > at || back > 0xffff || std.bytes.load_u32_le(d, at - back) != four {
+            at += 1
+            continue
+        }
+        let n: u64 = 4
+        while n < 64 && at + n < d.len() && d[at + n] == d[at + n - back] { n += 1 }
+        push_literal(mut out, d[from..at])
+        if n < 12 && back < 2048 {
+            out.push((1 | ((n - 4) << 2) | ((back >> 8) << 5)).to_u8())
+            out.push((back & 255).to_u8())
+        } else {
+            out.push((2 | ((n - 1) << 2)).to_u8())
+            out.push_u16_le(back.to_u16())
+        }
+        at += n
+        from = at
+    }
+    push_literal(mut out, d[from..d.len()])
+    out
+}
+
+/// Adds bytes to a Snappy block as they are.
+@overflow(wrap)
+priv fn push_literal(mut out: Vec<u8>, bytes: [u8]) {
+    if bytes.len() == 0 { return }
+    let n: u64 = bytes.len() - 1
+    if n < 60 { out.push((n << 2).to_u8()) } else {
+        // The length takes four bytes behind the tag, or two if that is enough.
+        out.push(if n < 0x1_0000 { 61 << 2 } else { 63 << 2 })
+        if n < 0x1_0000 { out.push_u16_le(n.to_u16()) } else { out.push_u32_le(n.to_u32()) }
+    }
+    out.push_bytes(bytes)
+}
+
 /// Writes numbers of any number of bits.
 struct Pen {
     /// What is written, and zeros behind that.

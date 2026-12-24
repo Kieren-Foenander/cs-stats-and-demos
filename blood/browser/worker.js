@@ -11,11 +11,15 @@ const acts = {
     const read = await work.read(file, part);
     return read && { ...read, lists: work.program.give(read.lists) };
   },
+  makeUp: () => work.makeUp(),
   memory: () => work.program.memory.byteLength,
 };
 
 /** The buffers in an answer, which can go to the page without a copy. */
-const buffers = (answer) => (answer?.rows ? [answer.lists.bytes, answer.rows[0].buffer] : []);
+const buffers = (answer) => {
+  if (answer instanceof Uint8Array) return [answer.buffer];
+  return answer?.rows ? [answer.lists.bytes, answer.rows[0].buffer] : [];
+};
 
 let line = Promise.resolve();
 addEventListener("message", ({ data: { id, act, given } }) => {

@@ -43,6 +43,10 @@ export class Work {
     if (had < to - from) throw new Error("the file ended early");
   }
 
+  makeUp() {
+    return this.program.makeUp();
+  }
+
   learn(small) {
     this.program.learn(small);
   }

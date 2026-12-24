@@ -319,6 +319,13 @@ export class Program {
     });
   }
 
+  /** A short demo that nobody played. */
+  makeUp() {
+    const demo = this.exports.omarcs_make_up();
+    if (!demo) throw new Error("there is no demo to warm up with");
+    return this.written(demo);
+  }
+
   /** Bytes the program has written, which it then forgets. */
   written(bytes) {
     const [at, size] = this.words(2, (room, count) => {

@@ -533,7 +533,7 @@ priv fn Maker.packet(mut m: Maker, kind: u32, tick: u64, move messages: Pen) {
 
 /// Adds a frame, packed if that makes it smaller.
 priv fn Maker.frame(mut m: Maker, kind: u32, tick: u64, payload: [u8]) {
-    let packed: Vec<u8> = snappy.compress(payload) catch { _ => { return m.plain_frame(kind, tick, payload) } }
+    let packed: Vec<u8> = pack(payload)
     if packed.len() >= payload.len() { return m.plain_frame(kind, tick, payload) }
     m.plain_frame(kind | COMPRESSED, tick, packed.view_of())
 }
