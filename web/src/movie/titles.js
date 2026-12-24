@@ -357,7 +357,8 @@ export class Titles {
       draw.fillStyle = "#000";
       draw.beginPath();
       draw.rect(0, 0, width, height);
-      draw.arc(width / 2, height / 2, reach, 0, 7, true);
+      draw.moveTo(width / 2 + reach, height / 2);
+      draw.arc(width / 2, height / 2, reach, 0, 2 * Math.PI, true);
       draw.fill();
       draw.fillRect(width / 2 - 1, height / 2 - reach, 2, reach * 2);
       draw.fillRect(width / 2 - reach, height / 2 - 1, reach * 2, 2);

@@ -147,7 +147,8 @@ Steam do not need to be running.
   flying freely, with the radar, kill feed, money and equipment. You hear the
   round too, with CS2's own sounds: from the eyes you look through, or from the camera. Smokes have the shape
   the Demo recorded; fires, explosions, muzzle flashes, bullet holes and blood play the
-  game's own effects.
+  game's own effects. The dead fall as loose bodies, with the weights and joints CS2 gives
+  them and the push the Demo recorded.
 - **Duels**: click any bullet you fired to zoom in on where it went and read why: your
   aim was on or off, spread helped or hurt, or something was in the way.
 - **Match page**: a scoreboard for all ten players, each round's chance to win as it

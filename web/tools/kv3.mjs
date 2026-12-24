@@ -36,10 +36,11 @@ export function parse(text, at = 0) {
 }
 
 const FILE = /^\[\d+\/\d+\] (.+)_c$/gm;
-const DATA = '--- Data for block "DATA" ---';
+const block = (name) => `--- Data for block "${name}" ---`;
+const DATA = block("DATA");
 
-/** The data in the print of one file. */
-export const data = (text) => parse(text, text.indexOf(DATA) + DATA.length);
+/** The data in the print of one file, or that of another of its blocks. */
+export const data = (text, name = "DATA") => parse(text, text.indexOf(block(name)) + block(name).length);
 
 /** The data of every file in one print, by path. */
 export function* files(text) {

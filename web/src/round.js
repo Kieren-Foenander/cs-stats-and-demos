@@ -2,6 +2,7 @@
 import { BOMB, isGrenade, isMain, isPistol } from "./items.js";
 import { api } from "./ui.js";
 import { LEAVES } from "./cs2/people.js";
+import { unpack } from "./cs2/ragdoll.js";
 import { Ticks } from "./stage.js";
 
 export const SECOND = 64;
@@ -97,8 +98,20 @@ export const loadMatch = (id) => api(`matches/${id}/replay`);
 
 /** What a Stage needs to show people as they looked in a round. */
 export async function loadLooks(id, number) {
-  const [{ players }, { items, players: tracks }] = await Promise.all([loadMatch(id), api(`matches/${id}/replay/${number}`)]);
-  return { looks: players.map(({ look }) => look), held: (player, tick) => items[valueAt(tracks[players[player].steamId]?.held, tick)] };
+  const [{ players }, detail] = await Promise.all([loadMatch(id), api(`matches/${id}/replay/${number}`)]);
+  const { items, players: tracks } = detail;
+  return {
+    looks: players.map(({ look }) => look), held: (player, tick) => items[valueAt(tracks[players[player].steamId]?.held, tick)],
+    falls: (player) => fallOf(detail, players[player].steamId),
+  };
+}
+
+/** What pushed someone who died in a round and where, and what they can land on. */
+export function fallOf({ falls, hits }, steamId) {
+  const [tick, , push, around, ground] = falls?.find(([, victim]) => victim === steamId) ?? [];
+  if (tick === undefined) return null;
+  const at = hits.findLast(([when, , victim]) => victim === steamId && when <= tick && when > tick - 3)?.[3];
+  return { hit: push && { at, push }, ground: ground && unpack(ground, around) };
 }
 
 export class Round {

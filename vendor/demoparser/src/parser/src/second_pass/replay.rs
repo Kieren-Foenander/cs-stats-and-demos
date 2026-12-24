@@ -25,6 +25,7 @@ const FIELDS: &[(Kind, &str)] = &[
     (Kind::Pawn, "m_flFlashDuration"),
     (Kind::Pawn, "m_flFlashMaxAlpha"),
     (Kind::Pawn, "m_flDeathTime"),
+    (Kind::Pawn, "m_vRagdollDamageForce"),
     (Kind::Pawn, "m_flViewmodelFOV"),
     (Kind::Pawn, "m_flViewmodelOffsetX"),
     (Kind::Pawn, "m_flViewmodelOffsetY"),

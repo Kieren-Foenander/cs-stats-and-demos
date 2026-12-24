@@ -2,6 +2,7 @@
 // animations: whole bodies for others, arms and gun for whoever you look out of.
 import * as THREE from "three";
 import { FAR, load } from "./looks.js";
+import { fall, lying } from "./ragdoll.js";
 import { CASTERS } from "./scene.js";
 import { INCH } from "./surface.js";
 
@@ -189,16 +190,31 @@ let guns = 0;
 export const LEAVES = 6;
 const ease = (share) => share * share * (3 - 2 * share);
 
+/** How many deaths of a player to remember. */
+const FALLS = 8;
 const SPINE = ["spine_1", "spine_2", "spine_3"];
 const RUN = 225;
 const WALK = 120;
 const LEFT = new THREE.Vector3(1, 0, 0);
+
+/** Turns the scene's axes into the game's. */
+const GAME = new THREE.Quaternion(0.5, 0.5, 0.5, 0.5);
+const SCENE = GAME.clone().invert();
+const inGame = ({ x, y, z }) => [z / INCH, x / INCH, y / INCH];
 
 /** Someone seen from outside. `look` and what `gunOf` gives come from Looks. */
 export class Actor {
   constructor(looks, scene, player, { gunOf, doing, look }) {
     Object.assign(this, { looks, scene, player, gunOf, doing, look });
     this.sides = {};
+    /** How they fell, by the tick of their death; the last few rounds can be gone back to. */
+    this.falls = new Map();
+  }
+
+  /** The middle of their body, in the game's coordinates. */
+  middle({ origin, fallen, death }) {
+    const fell = this.falls.get(death?.tick);
+    return fell ? lying(fell, fallen).find(({ bone }) => bone === "pelvis").at : [origin[0], origin[1], origin[2] + 36];
   }
 
   /** Their body on a side, made the first time it is needed. */
@@ -246,7 +262,15 @@ export class Actor {
         node.layers[casts ? "enable" : "disable"](CASTERS);
       });
     }
+    if (state.death && this.looks.body) return this.fall(puppet, state, place);
+    this.rise(puppet);
     puppet.point.splice(0, 3, state.origin[0], state.origin[1], state.origin[2] + 40);
+    this.stand(puppet, state, tick, place);
+  }
+
+  /** Poses them on their feet. */
+  stand(puppet, state, tick, place) {
+    const { root } = puppet;
     root.position.copy(place(state.origin));
     root.rotation.y = THREE.MathUtils.degToRad(state.yaw);
     // Clips skip bones they think have not moved, so undo the last lean first.
@@ -286,6 +310,56 @@ export class Actor {
     this.bare(puppet, gun, kind, age);
     if (share < 0.5 || kind === "reload") this.lean(puppet, state.pitch);
     else this.lean(puppet, state.pitch * 0.5);
+  }
+
+  /** From the pose they died in, their body falls as the game's own would. */
+  fall(puppet, { origin, yaw, fallen, death }, place) {
+    const { root } = puppet;
+    if (puppet.limp !== death.tick) {
+      this.rise(puppet);
+      this.stand(puppet, { ...death.state, origin, yaw }, death.state.tick, place);
+      puppet.hold(null);
+      root.updateMatrixWorld(true);
+      puppet.limp = death.tick;
+      puppet.alive = [];
+      root.traverse((node) => node.isBone && puppet.alive.push([node, node.position.clone(), node.quaternion.clone(), node.scale.clone()]));
+    }
+    if (!this.falls.has(death.tick)) {
+      const [at, turned, size] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+      const bones = this.looks.body.parts.map(({ bone }) => {
+        root.getObjectByName(bone).matrixWorld.decompose(at, turned, size);
+        return { at: inGame(at), turned: turned.premultiply(GAME).toArray() };
+      });
+      this.falls.set(death.tick, fall(this.looks.body, { bones, velocity: death.state.velocity, ...death.fall }));
+      if (this.falls.size > FALLS) this.falls.delete(this.falls.keys().next().value);
+    }
+    const lies = new Map(lying(this.falls.get(death.tick), fallen).map(({ bone, ...where }) => [bone, where]));
+    const [x, y, z] = lies.get("pelvis").at;
+    puppet.point.splice(0, 3, x, y, z + 12);
+    // From the hips outwards, so that every bone knows where the one before it is.
+    const size = new THREE.Vector3();
+    const lay = (node) => {
+      const where = node.isBone && lies.get(node.name);
+      if (where) {
+        const turned = new THREE.Quaternion(...where.turned).premultiply(SCENE);
+        node.matrix.compose(place(where.at), turned, node.getWorldScale(size)).premultiply(node.parent.matrixWorld.clone().invert());
+        node.matrix.decompose(node.position, node.quaternion, node.scale);
+      }
+      node.updateWorldMatrix(false, false);
+      for (const child of node.children) if (child.isBone || child.children.length) lay(child);
+    };
+    lay(root);
+  }
+
+  /** Undoes a fall. Clips skip bones they think have not moved, so these go back to where clips left them. */
+  rise(puppet) {
+    if (puppet.limp === undefined) return;
+    for (const [node, position, quaternion, scale] of puppet.alive) {
+      node.position.copy(position);
+      node.quaternion.copy(quaternion);
+      node.scale.copy(scale);
+    }
+    puppet.limp = puppet.alive = undefined;
   }
 
   /** A grenade is gone once it has left the hand. */

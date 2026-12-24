@@ -6,7 +6,7 @@ import { Props } from "./cs2/props.js";
 import { RoundEffects } from "./effects.js";
 import { SHADE } from "./cs2/scene.js";
 import { FOV, Stage, eyeOf, place, radians } from "./stage.js";
-import { SECOND } from "./round.js";
+import { SECOND, fallOf } from "./round.js";
 
 /** How long to stay with someone who died before moving on, in ticks. */
 const LINGER = 2.5 * SECOND;
@@ -24,6 +24,7 @@ export class ReplayStage extends Stage {
     super(element, {
       ...stage, ticks: round.ticks, watched: [player], looks: round.match.players.map(({ look }) => look),
       held: (seat, tick) => this.round.items.get(this.round.track(seat, "held", tick)),
+      falls: (seat) => fallOf(this.round.detail, this.round.steamId(seat)),
     });
     this.round = round;
     /** Whose replay this is, and whose eyes were asked for. */
@@ -124,12 +125,7 @@ export class ReplayStage extends Stage {
   /** The dead lie where they fell until the round is over. */
   seen(player, tick) {
     const death = this.round.deaths.get(player);
-    if (!death || tick < death.tick) return super.seen(player, tick);
-    for (let back = 1; back < 8; back++) {
-      const state = this.ticks.row(player, death.tick - back);
-      if (state?.health > 0) return { ...state, velocity: [0, 0, 0], health: 0, fallen: tick - death.tick };
-    }
-    return null;
+    return !death || tick < death.tick ? super.seen(player, tick) : this.fallen(player, tick, death.tick, 8);
   }
 
   viewpoint() {

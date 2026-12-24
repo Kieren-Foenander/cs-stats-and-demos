@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
 use super::{GrenadeKind, Item, PlayerTracks, Replay};
@@ -13,6 +15,9 @@ use crate::match_facts::{MatchFacts, PlayerId, RoundFact, Side};
 const LONGEST_SHOT: f32 = 8192.0;
 /// How far below an explosion the ground may be to be marked.
 const GROUND: f32 = 128.0;
+/// How far a body can roll from where someone died, and how deep it can drop.
+const TUMBLE: f32 = 190.0;
+const DROP: f32 = 420.0;
 const BEHIND_STEP: usize = 8;
 /// Where that camera wants to be: back from the head, and to its right.
 const BEHIND: [f64; 2] = [105.0, 20.0];
@@ -200,6 +205,7 @@ impl Replay {
                 sound.at,
             ])).collect::<Vec<_>>(),
             "hits": hits(facts, inside),
+            "falls": self.falls(facts, mesh, inside),
             "behind": mesh.map(|mesh| behind(facts, mesh, from, to)),
             "fired": facts.shots.iter().filter(|shot| inside(shot.tick)).map(|shot| json!([
                 shot.tick,
@@ -207,6 +213,51 @@ impl Replay {
                 shot.weapon,
             ])).collect::<Vec<_>>(),
         }))
+    }
+}
+
+impl Replay {
+    /// Everyone who died: tick, player, what pushed them, where, and the triangles
+    /// around there that their body can land on. There can be thousands, so their
+    /// corners are packed, in quarter inches from that place.
+    fn falls(
+        &self,
+        facts: &MatchFacts,
+        mesh: Option<&Mesh>,
+        inside: impl Fn(i32) -> bool,
+    ) -> Vec<Value> {
+        let timeline = Timeline::new(&facts.ticks);
+        facts
+            .kills
+            .iter()
+            .filter(|kill| inside(kill.tick))
+            .filter_map(|kill| {
+                let victim = kill.victim?;
+                let row = timeline.row(victim, kill.tick - 1)?;
+                let [x, y, z] = facts.ticks.origin(row);
+                let around = mesh.map(|mesh| {
+                    mesh.within(
+                        [x - TUMBLE, y - TUMBLE, z - DROP],
+                        [x + TUMBLE, y + TUMBLE, z + TUMBLE],
+                    )
+                    .flatten()
+                    .flat_map(|[a, b, c]| [a - x, b - y, c - z])
+                    .flat_map(|value| ((value * 4.0).round() as i16).to_le_bytes())
+                    .collect::<Vec<_>>()
+                });
+                let push = self
+                    .players
+                    .get(&victim)
+                    .and_then(|it| it.push.at(kill.tick));
+                Some(json!([
+                    kill.tick,
+                    text(Some(victim)),
+                    push,
+                    [x, y, z],
+                    around.map(|bytes| BASE64.encode(bytes)),
+                ]))
+            })
+            .collect()
     }
 }
 

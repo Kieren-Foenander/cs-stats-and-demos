@@ -13,6 +13,7 @@ import { dedup, meshopt, prune, resample, weld } from "@gltf-transform/functions
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import { exportEffects } from "./effects.mjs";
 import { readFinishes, readItems, readMarks, readStickers, resourceId } from "./items.mjs";
+import { data as read } from "./kv3.mjs";
 import { exportSounds } from "./sounds.mjs";
 import { addSight, readVisibility } from "./sight.mjs";
 import { backdropName, backdropView, exportWorld, readEntities, readGrade, readLighting, readSky } from "./world.mjs";
@@ -98,6 +99,7 @@ const people = Object.entries(PLAYERS).map(([side, model]) => () =>
 people.push(() => build("fall.glb", pak, "animation/anims/world/shared/death_chest_a.vnmclip_c", { meshes: null, clips: ["anims/world/shared/death_chest_a"] }));
 people.push(() => make("effects.json", pak, (target, folder) => exportEffects(target, folder, pak, Object.fromEntries(Object.entries(GUNS).map(([name, [kind]]) => [name, gunModel(name, kind)])), vrf)));
 people.push(() => make("sounds.json", pak, (target, folder) => exportSounds(target, folder, pak, Object.fromEntries(Object.entries(GUNS).map(([name, [, folder, ending = folder.split("_").pop()]]) => [name, [folder, ending]])), vrf)));
+people.push(() => make("ragdoll.json", pak, exportBody));
 const guns = Object.entries(GUNS).flatMap(([name, [kind, folder, ending = folder.split("_").pop(), outside = folder, outsideEnding = ending]]) => [
   () => build(`weapon-${name}.glb`, pak, `${gunModel(name, kind)}_c`, { meshes: /body/ }),
   // How the arms hold it in first person, and how that differs from its kind in third.
@@ -160,6 +162,28 @@ async function make(name, archive, work) {
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+}
+
+/** What a body is made of when it falls: its parts, their weights, and the joints between them. */
+async function exportBody(target, folder) {
+  const { stdout } = await vrf(folder, ["-i", pak, "--vpk_filepath", `agents/models/${PLAYERS.t}/${PLAYERS.t}.vmdl_c`, "-b", "PHYS"]);
+  const body = read(stdout, "PHYS");
+  const parts = body.m_parts.map(({ m_rnShape: shape, ...part }, index) => {
+    const { m_Capsule: capsule, m_Sphere: sphere } = shape.m_capsules[0] ?? shape.m_spheres[0];
+    return {
+      // Skeletons write their sides in capitals, bodies do not.
+      bone: body.m_boneNames[index].replace(/_[lr]$/, (side) => side.toUpperCase()), mass: part.m_flMass, inertia: part.m_flInertiaScale, damping: part.m_flAngularDamping,
+      radius: (capsule ?? sphere).m_flRadius, ends: capsule?.m_vCenter ?? [sphere.m_vCenter, sphere.m_vCenter],
+    };
+  });
+  const joints = body.m_joints.map((joint) => ({
+    a: joint.m_nBody1, b: joint.m_nBody2, frameA: joint.m_Frame1, frameB: joint.m_Frame2, friction: joint.m_flFriction,
+    // Knees are hinges, which only turn around themselves.
+    swing: joint.m_bEnableSwingLimit ? joint.m_SwingLimit.m_flMax : 0, twist: [joint.m_TwistLimit.m_flMin, joint.m_TwistLimit.m_flMax],
+  }));
+  const text = JSON.stringify({ parts, joints });
+  await writeFile(target, text);
+  return text.length;
 }
 
 /** The exporter leaves a log where it runs, so it runs in the work folder. */

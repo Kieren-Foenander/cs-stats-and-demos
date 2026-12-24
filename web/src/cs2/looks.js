@@ -77,7 +77,9 @@ export class Looks {
 
   /** Reads the numbers. Without them everyone has the default looks. */
   async open() {
-    const reply = await fetch("/assets/looks.json");
+    const [reply, body] = await Promise.all([fetch("/assets/looks.json"), fetch("/assets/ragdoll.json")]);
+    /** What bodies are made of, for when they fall. */
+    this.body = body.ok ? await body.json() : null;
     this.book = reply.ok ? await reply.json() : null;
     if (this.book) this.finishes = new Finishes(this.game.renderer, this.game.map, this.book, this.turns);
   }

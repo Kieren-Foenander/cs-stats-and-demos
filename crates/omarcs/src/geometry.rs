@@ -221,6 +221,27 @@ impl Mesh {
         1.0 - 0.8 * (open as f32 / ways as f32).sqrt()
     }
 
+    /// The triangles that touch a box.
+    pub fn within(&self, min: [f32; 3], max: [f32; 3]) -> impl Iterator<Item = [[f32; 3]; 3]> {
+        let mut stack = Vec::from_iter(self.root);
+        let mut found = Vec::new();
+        while let Some(index) = stack.pop() {
+            let node = self.nodes[index as usize];
+            if (0..3)
+                .any(|axis| node.bounds.max[axis] < min[axis] || node.bounds.min[axis] > max[axis])
+            {
+                continue;
+            }
+            if node.right == u32::MAX {
+                let Triangle { a, b, c } = self.triangles[node.left as usize];
+                found.push([a, b, c]);
+            } else {
+                stack.extend([node.left, node.right]);
+            }
+        }
+        found.into_iter()
+    }
+
     fn closest_triangle(
         &self,
         origin: [f32; 3],
@@ -766,6 +787,16 @@ mod tests {
         let wall = Mesh::axis_aligned_box([1.0, 4.0, 100.0], [5.0, 0.0, 64.0]);
         let rows = [row(0.0, [10.0, 0.0, 0.0]), row(90.0, [0.0, 10.0, 0.0])];
         assert_eq!(visible_rows(&rows, &wall), vec![false, true]);
+    }
+
+    #[test]
+    fn finds_the_triangles_around_a_place() {
+        let mesh = Mesh::axis_aligned_box([10.0, 10.0, 10.0], [100.0, 0.0, 0.0]);
+        assert_eq!(mesh.within([-200.0; 3], [200.0; 3]).count(), 12);
+        // Only the side that faces it, and what touches that.
+        let near = mesh.within([90.0, -1.0, -1.0], [96.0, 1.0, 1.0]);
+        assert!(near.flatten().any(|[x, _, _]| x == 95.0));
+        assert_eq!(mesh.within([0.0; 3], [50.0; 3]).count(), 0);
     }
 
     #[test]

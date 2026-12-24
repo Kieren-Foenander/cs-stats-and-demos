@@ -14,6 +14,8 @@ const DUCKED_EYE = 46;
 export const FOV = 73.74;
 /** How far into the past a death still shows, in ticks. */
 const MEMORY = 64 * 3;
+/** How far below someone's feet nothing falls any more, in inches. */
+const DEEP = 400;
 /** Metres around the middle of a person that hold all of them, gun and fall included. */
 const BODY = 1.7;
 
@@ -95,12 +97,12 @@ function release() {
  * `guns` are model names by the weapon numbers in `ticks`. `watched` lists
  * out of whose eyes to look first, by place in `ticks`. `looks` says what each
  * player wears and `held` finds the item a player holds at a tick; without them
- * everyone has the default ones. `viewmodel` is how the first of `watched` has
+ * everyone has the default ones. `falls` finds what is known about a death. `viewmodel` is how the first of `watched` has
  * their gun on screen, `{fov, x, y, z, left}`; the others' is in their looks.
  */
 export class Stage {
-  constructor(element, { map, ticks, weapons, viewmodel, watched, looks = [], held = () => null, progress }) {
-    Object.assign(this, { element, ticks, viewmodel, watched, looks, held });
+  constructor(element, { map, ticks, weapons, viewmodel, watched, looks = [], held = () => null, falls = null, progress }) {
+    Object.assign(this, { element, ticks, viewmodel, watched, looks, held, falls });
     this.guns = weapons.map(gunModel);
     this.zoom = { fov: FOV, turn: null };
     this.tick = ticks.from;
@@ -191,12 +193,26 @@ export class Stage {
   /** Someone at a tick. The dead stay where they fell, `fallen` ticks ago. */
   seen(player, tick) {
     const now = this.ticks.at(player, tick);
-    if (now?.health > 0) return now;
-    for (let back = 1; back < MEMORY; back++) {
-      const state = this.ticks.row(player, Math.floor(tick) - back);
-      if (state?.health > 0) return { ...state, velocity: [0, 0, 0], health: 0, fallen: tick - Math.floor(tick) + back - 1 };
+    return now?.health > 0 ? now : this.fallen(player, tick, Math.floor(tick), MEMORY);
+  }
+
+  /** Someone dead at a tick, who was alive less than `most` ticks before `by`. */
+  fallen(player, tick, by, most) {
+    for (let last = by - 1; last > by - most; last--) {
+      const state = this.ticks.row(player, last);
+      if (!(state?.health > 0)) continue;
+      const before = this.ticks.row(player, last - 1) ?? state;
+      const velocity = state.origin.map((value, axis) => (value - before.origin[axis]) * 64);
+      const death = { tick: last + 1, state: { ...state, velocity, tick: last }, fall: { floor: state.origin[2] - DEEP, ...this.fallOf(player, last + 1) } };
+      return { ...state, velocity: [0, 0, 0], health: 0, fallen: Math.max(0, tick - last - 1), death };
     }
     return null;
+  }
+
+  /** What is known about how someone fell: `{hit, ground}`. Without it the ground is where they stood. */
+  fallOf(player, tick) {
+    const fall = this.falls?.(player, tick);
+    return fall?.ground ? fall : { ...fall, floor: this.ticks.row(player, tick - 1).origin[2] };
   }
 
   /** Where everyone's eyes are, and will be in a second. */
@@ -273,7 +289,7 @@ export class Stage {
     for (const actor of this.actors) {
       const tick = tickOf(actor.player);
       const state = this.seen(actor.player, tick);
-      const body = state && new THREE.Sphere(place(add(state.origin, [0, 0, 36])), BODY);
+      const body = state && new THREE.Sphere(place(actor.middle(state)), BODY);
       actor.update(state, tick, {
         seen: Boolean(body) && actor.player !== viewpoint && view.intersectsSphere(body),
         casts: Boolean(body) && body.center.distanceTo(centre) < SHADE * Math.SQRT2 + BODY,
