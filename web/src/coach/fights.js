@@ -2,7 +2,7 @@
 import { FEW, TRADE_REACH, group, mean, rate, sum } from "../insights.js";
 import { placeName } from "../reasons.js";
 import { figure, h, mapName, metres } from "../ui.js";
-import { bar, count, counted, few, fightRow, openEvidence, percent, points, replayLink, roundRow, score, section, table } from "./parts.js";
+import { bar, count, counted, few, half, fightRow, openEvidence, percent, points, replayLink, roundRow, score, section, table } from "./parts.js";
 
 const byRound = (rounds, more) => rounds.map((round) => roundRow(round, more?.(round) ?? ""));
 const inside = (fight, from, to) => fight.distance >= from && fight.distance < to;
@@ -47,13 +47,13 @@ export function fights(picked, filters) {
         ...(filters.side ? [] : [openingLine("As T", openings.filter((fight) => fight.round.side === "T")), openingLine("As CT", openings.filter((fight) => fight.round.side === "CT"))]),
         ...group(openings, (fight) => `${placeName(fight.me.place)}${filters.map ? "" : `, ${mapName(fight.match.map)}`}`).slice(0, 8).map(({ name, items }) => openingLine(name, items)),
       ])),
-    section("Trades", `When a teammate died within 20 metres of you, you killed their killer within 5 seconds in ${percent(rate(near, (death) => death.traded?.by === death.match.owner))} of cases, and someone on your team did in ${percent(rate(near, (death) => death.traded))}.`,
+    half("Trades", `When a teammate died within 20 metres of you, you killed their killer within 5 seconds in ${percent(rate(near, (death) => death.traded?.by === death.match.owner))} of cases, and someone on your team did in ${percent(rate(near, (death) => death.traded))}.`,
       table([["A teammate died", "left"], ["Times"], ["You traded", "left"], ["Anyone traded", "left"], [""]],
         [["Less than 10 m away", 0, 400], ["10 to 20 m away", 400, TRADE_REACH], ["Further away", TRADE_REACH, Infinity]].map(([label, from, to]) => {
           const items = mates.filter((death) => death.distance >= from && death.distance < to);
           return { open: () => openEvidence(`A teammate died ${label.toLowerCase()}`, items.filter((death) => !death.traded).map(mateRow), "Only the ones nobody traded."), cells: [label, count(items.length), bar(rate(items, (death) => death.traded?.by === death.match.owner)), bar(rate(items, (death) => death.traded)), few(items.length, FEW)] };
         })), mine.length > 0 && h("p", {}, h("button", { class: "button", onclick: () => openEvidence("Kills you traded", mine.map(mateRow)) }, `Watch your ${mine.length} trades`))),
-    section("Clutches", "From the moment you were the last one alive on your team. Kills are what you got from then on.",
+    half("Clutches", "From the moment you were the last one alive on your team. Kills are what you got from then on.",
       table([["Against", "left"], ["Times"], ["Won", "left"], ["Kills each"], ["Lost but lived"], [""]],
         [1, 2, 3, 4, 5].map((against) => [against, clutches.filter((round) => round.clutch.against === against)]).filter(([, items]) => items.length).map(([against, items]) => ({
           open: () => openEvidence(`One against ${against}`, byRound(items, clutchWords)),

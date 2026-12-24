@@ -1,0 +1,34 @@
+/* Navigation: lies over a page's picture, gets a ground of its own once scrolled. */
+.nav { position: sticky; z-index: 20; top: 0; height: var(--nav); margin-bottom: calc(-1 * var(--nav)); padding-inline: var(--side); display: flex; align-items: stretch; gap: 2.5rem; transition: background var(--quick); }
+.nav::before { content: ""; position: absolute; z-index: -1; inset: 0 0 -5rem; background: linear-gradient(#0b1315a6, #0b13157a 35%, #0b131533 68%, #0b131500); pointer-events: none; }
+.nav.stuck { background: var(--ground); box-shadow: 0 1px 0 var(--line); }
+.nav.stuck::before { display: none; }
+.nav a { display: flex; align-items: center; }
+.brand { gap: .7rem; font-size: 1.3rem; font-weight: 800; font-stretch: 84%; letter-spacing: -.01em; }
+.mark { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; }
+.mark svg { display: block; width: 100%; height: 100%; }
+.nav nav { display: flex; gap: clamp(1rem, 2vw, 2rem); }
+.nav nav a { position: relative; font-weight: 600; font-stretch: 92%; color: #dfe5e3; transition: color var(--quick); }
+.nav nav a:hover { color: #fff; }
+.nav nav a::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--you); transform: scaleX(0); transform-origin: left; transition: transform var(--quick); }
+.nav nav a[aria-current] { color: #fff; }
+.nav nav a[aria-current]::after { transform: none; }
+.picture-page .nav { display: none; }
+/* A page that takes a while shows it here, and the old one stays until then. */
+body::before { content: ""; position: fixed; z-index: 70; left: 0; top: 0; width: 100%; height: 3px; background: var(--you); transform: scaleX(0); transform-origin: left; opacity: 0; transition: opacity 200ms; pointer-events: none; }
+body.loading::before { opacity: 1; transform: scaleX(.85); transition: transform 6s cubic-bezier(.05, .7, .1, 1), opacity 100ms 120ms; }
+.waiting-page { min-height: 70vh; display: grid; place-content: center; font-size: 1.6rem; font-weight: 750; font-stretch: 80%; color: var(--soft); }
+
+/* A page's opening: the picture to every edge, the words over it. */
+.hero { position: relative; isolation: isolate; display: flex; align-items: flex-end; min-height: min(39rem, 82vh); padding: calc(var(--nav) + 2.5rem) 0 2.75rem; overflow: hidden; background: var(--panel); }
+.hero.tall { min-height: min(46rem, 92vh); }
+.hero > .art { position: absolute; inset: 0; z-index: -2; object-position: 50% 40%; }
+.hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(#0b131500 30%, #0b131566 58%, #0b1315d1 84%, var(--ground)), radial-gradient(ellipse 60% 95% at 12% 78%, #0b1315c4, #0b131500); }
+.over { font-size: 1.05rem; font-weight: 550; color: #e2e7e4; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1.75rem; }
+@media (max-width: 640px) {
+  .nav { gap: 1.1rem; }
+  .brand { font-size: 0; gap: 0; }
+  .nav nav { flex: 1; justify-content: space-between; }
+  .hero { min-height: 0; padding-top: calc(var(--nav) + 6rem); }
+}

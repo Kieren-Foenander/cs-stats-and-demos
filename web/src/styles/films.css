@@ -1,0 +1,43 @@
+/* Highlights and movies, see films.js. */
+.reel { display: flex; gap: 1rem; margin-inline: calc(50% - 50vw); padding: .25rem var(--side) .75rem; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--side); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.reel > * { flex: 0 0 clamp(15rem, 22vw, 23rem); scroll-snap-align: start; }
+.film-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 2rem 1rem; }
+
+.moment-picture, .video-picture { position: relative; isolation: isolate; display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--panel); border-radius: 3px; }
+.moment-picture .art, .video-picture .art { position: absolute; inset: 0; z-index: -2; transition: transform 700ms cubic-bezier(.2, 0, 0, 1); }
+.moment-picture::after, .video-picture::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(200deg, #0b131500 30%, #0b1315a6), linear-gradient(#0b131500 45%, #0b1315eb); transition: opacity var(--quick); }
+.moment-picture:hover .art, .video-picture:hover .art { transform: scale(1.05); }
+.moment-name { position: absolute; left: 1rem; bottom: 3.6rem; font-size: 2.6rem; line-height: .85; font-weight: 850; font-stretch: 70%; letter-spacing: -.01em; text-shadow: 0 1px 1rem #0b131580; }
+.ace .moment-name { font-size: 4.2rem; }
+.moment-play { position: absolute; right: .9rem; top: .9rem; width: 2.6rem; height: 2.6rem; display: grid; place-items: center; background: #0b1315b8; border-radius: 50%; transition: background var(--quick), color var(--quick), transform var(--quick); }
+.moment-picture:hover .moment-play, .video-picture:hover .moment-play { background: var(--you); color: var(--you-ink); transform: scale(1.08); }
+.moment-foot { position: absolute; inset: auto 1rem 1rem; display: grid; gap: .75rem; }
+.guns { display: flex; flex-wrap: wrap; gap: .8rem; min-height: 1.1rem; }
+.guns span { display: inline-flex; align-items: center; gap: .3rem; }
+.guns .icon { height: 1.1rem; }
+.guns small { font-size: .85rem; font-weight: 700; }
+.kill-line { position: relative; display: block; height: 3px; margin-inline: .3rem; background: #ffffff59; }
+.kill-line i { position: absolute; top: 50%; width: .62rem; height: .62rem; margin: -.31rem; border-radius: 50%; background: var(--you); box-shadow: 0 0 0 2px #0b1315; }
+.moment-about, .video-about { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem .75rem; padding-top: .7rem; }
+.moment-about > div:first-child, .video-about > div:first-child { display: grid; line-height: 1.35; }
+
+.movie-button .button { overflow: hidden; }
+.movie-button .button > :not(.filled) { position: relative; }
+.movie-button .button:disabled { opacity: 1; }
+.movie-button .filled { position: absolute; inset: 0; background: #ff6be652; transform-origin: left; transition: transform 500ms linear; }
+.movie-button[data-state="waiting"] .button { color: var(--soft); }
+.movie-button[data-state="ready"] .button { background: var(--you); color: var(--you-ink); }
+.movie-button[data-state="failed"] .button { color: var(--lost); }
+
+.video-picture { aspect-ratio: 16 / 9; }
+.video-length { position: absolute; right: .7rem; bottom: .7rem; padding: .1rem .45rem; font-weight: 650; background: #0b1315d1; border-radius: 2px; }
+.video-new { position: absolute; left: 0; top: .9rem; padding: .15rem .7rem; font-weight: 700; background: var(--you); color: var(--you-ink); }
+.video-tools { display: flex; gap: .4rem; }
+
+.empty { position: relative; isolation: isolate; display: grid; align-content: end; min-height: min(34rem, 70vh); overflow: hidden; background: var(--panel); }
+.empty > .art { position: absolute; inset: 0; z-index: -2; }
+.empty::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(#0b131526 30%, var(--ground)), linear-gradient(90deg, #0b1315cc, #0b131500 70%); }
+.empty-words { width: min(100% - 2 * var(--gutter), var(--wide)); margin-inline: auto; padding: calc(var(--nav) + 5rem) 0 2.5rem; display: grid; gap: .9rem; justify-items: start; }
+.empty h2 { font-size: clamp(2.6rem, 5vw, 4.6rem); line-height: .95; font-weight: 800; font-stretch: 72%; }
+.empty p { font-size: 1.15rem; max-width: 46ch; color: #dbe2e0; }
+@media (max-width: 640px) { .reel > * { flex-basis: 78vw; } }

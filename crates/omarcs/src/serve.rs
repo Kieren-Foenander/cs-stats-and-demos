@@ -27,7 +27,7 @@ use crate::game_files::{self, Archive};
 use crate::geometry;
 use crate::insights::library::Library;
 use crate::insights::odds::Odds;
-use crate::insights::view;
+use crate::insights::{MatchInsights, view};
 use crate::loaded::{LoadedMatch, report};
 use crate::movie::render::Studio;
 use crate::movie::web as movies;
@@ -225,9 +225,18 @@ impl Site {
             None => (reply.status, String::new()),
         };
         let piece = piece.unwrap_or(0..length);
+        // The game's pictures and the typeface change about as often as CS2
+        // updates, and a page full of them should not ask again each visit.
+        let keep = if reply.status == "200 OK"
+            && (reply.kind.starts_with("image/") || reply.kind == "font/woff2")
+        {
+            "max-age=86400"
+        } else {
+            "no-cache"
+        };
         write!(
             stream,
-            "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{extra}Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{extra}Cache-Control: {keep}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
             reply.kind,
             piece.end - piece.start
         )?;
@@ -246,7 +255,7 @@ impl Site {
         let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
         let result = match segments.as_slice() {
             ["api", "matches"] => self.matches().map(json_reply),
-            ["api", "matches", id] => report(id).map(json_reply),
+            ["api", "matches", id] => self.match_page(id).map(json_reply),
             ["api", "matches", id, "duels"] => self.duels(id).map(json_reply),
             ["api", "matches", id, "ticks"] => self.ticks(id, query),
             ["api", "matches", id, "walls", between] => self.walls(id, between),
@@ -283,6 +292,7 @@ impl Site {
             }
             ["api", "radar", map] => self.radar(map).map(json_reply),
             ["api", "icon", folder, name] => self.icon(folder, name),
+            ["api", "art", map, height, view] => self.art(map, height, view),
             ["assets", rest @ ..] => return static_file(&self.asset_root, &rest.join("/")),
             [""] => return static_file(&self.web_root, "index.html"),
             rest => return static_file(&self.web_root, &rest.join("/")),
@@ -312,20 +322,35 @@ impl Site {
 
     fn matches(&self) -> Result<Value> {
         let store = Store::open(None)?;
+        let insights = self.insights.all();
         let matches = store
             .matches(1000)?
             .into_iter()
             .map(|mut report| {
+                let known = report["id"].as_str().and_then(|id| insights.get(id));
+                let highlights = highlights(&report, known.map(Arc::as_ref));
                 // The list only needs the headline numbers.
                 if let Some(report) = report.as_object_mut() {
-                    for heavy in ["sprays", "highlights", "path"] {
+                    for heavy in ["sprays", "path"] {
                         report.remove(heavy);
+                    }
+                    report.insert("highlights".into(), highlights);
+                    if let Some(known) = known {
+                        report.insert("rank".into(), json!(known.rank));
                     }
                 }
                 report
             })
             .collect::<Vec<_>>();
         Ok(json!({ "matches": matches }))
+    }
+
+    /// A Match Report with the guns of its highlights filled in.
+    fn match_page(&self, id: &str) -> Result<Value> {
+        let mut report = report(id)?;
+        let insights = self.insights.all();
+        report["highlights"] = highlights(&report, insights.get(id).map(Arc::as_ref));
+        Ok(report)
     }
 
     fn load(&self, id: &str) -> Result<Arc<LoadedMatch>> {
@@ -526,6 +551,8 @@ impl Site {
             "equipment" => "icons/equipment",
             "ui" => "icons/ui",
             "kill" => "hud/deathnotice",
+            "map" => "map_icons",
+            "rank" => "icons/skillgroups",
             _ => bail!("no icons in {folder}"),
         };
         let file = name
@@ -538,6 +565,33 @@ impl Site {
             status: "200 OK",
             kind: "image/svg+xml",
             body: Body::Bytes(game_files::drawing(&file)?.to_vec()),
+        })
+    }
+
+    /// A map's loading screen, 360, 720 or 1080 pixels high. View 0 is the
+    /// one from the main menu; the others only come in the larger sizes, and a
+    /// map without the one asked for shows its first.
+    fn art(&self, map: &str, height: &str, view: &str) -> Result<Reply> {
+        if !map_name(map) {
+            bail!("{map} is not a map name");
+        }
+        if !["360p", "720p", "1080p"].contains(&height) {
+            bail!("no pictures of size {height}");
+        }
+        let view = view.parse::<u8>().context("view is not a number")?;
+        let folder = format!("panorama/images/map_icons/screenshots/{height}");
+        let mut file = None;
+        if view > 0 {
+            file = self.game_file(&format!("{folder}/{map}_{view}_png.vtex_c"))?;
+        }
+        if file.is_none() {
+            file = self.game_file(&format!("{folder}/{map}_png.vtex_c"))?;
+        }
+        let file = file.with_context(|| format!("CS2 has no picture of {map}"))?;
+        Ok(Reply {
+            status: "200 OK",
+            kind: "image/png",
+            body: Body::Bytes(game_files::photo(&file)?.to_vec()),
         })
     }
 
@@ -653,6 +707,55 @@ impl Site {
     }
 }
 
+/// The best moments of a match as a list shows them: when, how many kills and
+/// with what. Guns are only known for a Demo that has been analysed.
+fn highlights(report: &Value, insights: Option<&MatchInsights>) -> Value {
+    let light = |found: &Value| {
+        let ticks = found["killTicks"].as_array().cloned().unwrap_or_default();
+        let kills = insights.map(|insights| {
+            ticks
+                .iter()
+                .map(|tick| {
+                    insights
+                        .kills
+                        .iter()
+                        .find(|kill| {
+                            json!(kill.tick) == *tick
+                                && kill
+                                    .killer
+                                    .as_ref()
+                                    .is_some_and(|killer| killer.seat == insights.owner)
+                        })
+                        .map(|kill| json!({ "weapon": kill.weapon, "headshot": kill.headshot }))
+                })
+                .collect::<Vec<_>>()
+        });
+        let round = insights.and_then(|insights| {
+            let number = found["round"].as_u64()? as usize;
+            insights.rounds.iter().find(|round| round.number == number)
+        });
+        json!({
+            "id": found["id"],
+            "round": found["round"],
+            "labels": found["labels"],
+            "kills": found["kills"],
+            "score": found["score"],
+            "startTick": found["startTick"],
+            "endTick": found["endTick"],
+            "killTicks": ticks,
+            "with": kills,
+            "side": round.map(|round| round.side),
+            "won": round.map(|round| round.winner == round.side),
+        })
+    };
+    report["highlights"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(light)
+        .collect()
+}
+
 /// The player's own viewmodel and crosshair, so replays look like their game.
 fn game_look() -> Value {
     config::game_settings(&["viewmodel_", "cl_crosshair"])
@@ -758,6 +861,7 @@ fn static_file(root: &Path, relative: &str) -> Reply {
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json",
         Some("svg") => "image/svg+xml",
+        Some("woff2") => "font/woff2",
         Some("glb") => "model/gltf-binary",
         Some("mp4") => "video/mp4",
         Some("jpg") => "image/jpeg",
@@ -795,6 +899,19 @@ mod tests {
         for bad in ["prefabs~..~x", "prefabs~~x", "prefabs~a/b", "other~de_nuke"] {
             assert_eq!(map_path(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_list_gets_highlights_without_their_weight() {
+        let report = json!({ "highlights": [{
+            "id": "7-1-9", "round": 7, "kills": 2, "score": 40, "labels": ["Quick double kill"],
+            "startTick": 1, "endTick": 9, "killTicks": [3, 5], "tickRate": 64,
+        }] });
+        let light = highlights(&report, None);
+        assert_eq!(light[0]["killTicks"], json!([3, 5]));
+        assert_eq!(light[0]["with"], Value::Null);
+        assert_eq!(light[0].get("tickRate"), None);
+        assert_eq!(highlights(&json!({}), None), json!([]));
     }
 
     #[test]

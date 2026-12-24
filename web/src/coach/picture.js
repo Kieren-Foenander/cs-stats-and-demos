@@ -38,7 +38,7 @@ export function picture(map, marks, { glow = null } = {}) {
       layer.replaceChildren(
         ...shown.filter(({ start }) => start).map(({ start, point, color }) => shape("line", { x1: start[0], y1: start[1], x2: point[0], y2: point[1], stroke: color, "stroke-width": 2.5, opacity: 0.55 })),
         ...shown.map(({ point: [cx, cy], color, label, open }) => {
-          const dot = shape("circle", { cx, cy, r: 8, fill: color, stroke: "#15171a", "stroke-width": 2, tabindex: open ? 0 : null, role: open ? "button" : null, "aria-label": label });
+          const dot = shape("circle", { cx, cy, r: 8, fill: color, stroke: "#0b1315", "stroke-width": 2, tabindex: open ? 0 : null, role: open ? "button" : null, "aria-label": label });
           if (open) {
             dot.addEventListener("click", open);
             dot.addEventListener("keydown", (event) => event.key === "Enter" && open());

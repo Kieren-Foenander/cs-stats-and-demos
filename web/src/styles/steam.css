@@ -1,0 +1,48 @@
+/* Steam: signed out it is a poster with one button, signed in a list that fills itself. */
+.steam-top .wrap { display: grid; justify-items: start; gap: 1.1rem; }
+.steam-top h1 { max-width: 13ch; line-height: .95; }
+.steam-top.tall { min-height: 100vh; margin-bottom: -6rem; }
+.steam-top:not(.tall) { min-height: 32rem; }
+.steam-top .lead { color: #e2e7e4; }
+.steam-top .actions { margin-top: .6rem; gap: .9rem 1.4rem; }
+.steam-top .loader { width: min(34rem, 100%); }
+.button.large { min-height: 3.3rem; padding-inline: 1.5rem; font-size: 1.1rem; }
+.aside { color: #ccd6d4; max-width: 44ch; }
+.scan { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2.5rem 4rem; align-items: center; }
+.scan h1 { font-size: clamp(2.6rem, 4.4vw, 4.2rem); }
+.scan ol { margin: 1.4rem 0 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: .6rem; font-size: 1.15rem; }
+.scan .actions { margin-top: 1.6rem; }
+.scan li { counter-increment: step; display: flex; gap: .9rem; }
+.scan li::before { content: counter(step); font-weight: 800; font-stretch: 78%; color: var(--you); }
+.code { display: block; width: clamp(16rem, 25vw, 24rem); height: auto; aspect-ratio: 1; background: #fff; border-radius: 3px; }
+.code.empty { background: #ffffff1a; }
+.loader { height: .42rem; background: #ffffff2b; overflow: hidden; }
+.loader i { display: block; height: 100%; background: var(--you); transform-origin: left; transition: transform var(--calm); }
+
+.steam-day { margin-bottom: 2.25rem; }
+.steam-day h3 { margin-bottom: .6rem; }
+.steam-day ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.steam-day li > * { display: grid; grid-template-columns: 9rem minmax(0, 1fr) minmax(0, .8fr) 6rem minmax(0, 1.6fr); gap: 1.4rem; align-items: center; background: var(--panel); transition: background var(--quick); }
+.steam-day a:hover { background: var(--raised); }
+.steam-day b { font-size: 1.25rem; font-weight: 750; font-stretch: 80%; }
+.steam-map { position: relative; height: 3.9rem; overflow: hidden; display: grid; place-items: center; }
+.steam-map .art { position: absolute; inset: 0; filter: brightness(.62); }
+.steam-map .badge { position: relative; width: 2.4rem; height: 2.4rem; }
+.steam-fate { display: flex; align-items: center; gap: .6rem; padding-right: 1.2rem; }
+.ready .steam-fate .glyph { color: var(--won); }
+.waiting .steam-fate, .skipped .steam-fate { color: var(--soft); }
+.waiting .art, .skipped .art { filter: brightness(.4) grayscale(.7); }
+.spin { flex: none; width: 1rem; height: 1rem; border: 2px solid #ffffff33; border-top-color: var(--you); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes turn { to { transform: rotate(1turn); } }
+  .spin { animation: turn 900ms linear infinite; }
+}
+@media (max-width: 760px) {
+  .scan { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .steam-top .scan h1 { font-size: 2.4rem; }
+  .steam-day li > * { grid-template-columns: 5.5rem minmax(0, 1fr) auto; gap: 0 .9rem; padding-right: .9rem; }
+  .steam-map { grid-row: span 2; height: 4.4rem; }
+  .steam-day li > * > :nth-child(3) { grid-area: 1 / 3; }
+  .steam-day li > * > :nth-child(4) { display: none; }
+  .steam-fate { grid-column: 2 / 4; padding: 0; font-size: .93rem; }
+}

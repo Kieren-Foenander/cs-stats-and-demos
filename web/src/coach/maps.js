@@ -5,7 +5,7 @@ import { h, mapName, metres, when } from "../ui.js";
 import { bar, count, few, fightRow, openEvidence, replayLink, score, section, table } from "./parts.js";
 import { picture } from "./picture.js";
 
-const [GREEN, RED, BLUE] = ["#7fd15f", "#ee6a58", "#6ea8e8"];
+const [GREEN, RED, BLUE] = ["#62d9a0", "#ee6a5f", "#6ea8e8"];
 
 const contactRow = (round) => ({
   href: replayLink(round.match, round, round.contact.tick),

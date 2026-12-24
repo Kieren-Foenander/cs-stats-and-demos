@@ -1,5 +1,5 @@
 // Why fights are lost, in words. Keys are the reasons in insights/fights.rs.
-import { metres, plural } from "./ui.js";
+import { metres } from "./ui.js";
 
 /**
  * `short` names a death's reason in a table, `about` explains the rule behind
@@ -87,7 +87,7 @@ export function evidence(sign, fight, me = fight.me, foe = fight.foe) {
     case "outgunned": return `Your ${me.weapon} against their ${foe.weapon}`;
     case "outnumbered": return `${me.facing} enemies could shoot at you`;
     case "walkedIn": return "You ran into view, they were standing still";
-    case "moving": return `${me.movingShots} of your ${plural(me.shots, "bullet")} left while moving, ${metres(fight.distance)} away`;
+    case "moving": return `${me.shots === 1 ? "Your only bullet" : `${me.movingShots} of your ${me.shots} bullets`} left while moving, ${metres(fight.distance)} away`;
     case "crosshairOff": return `Your crosshair was ${degrees(me.offAtSight)} off when they appeared`;
     case "missed": return `You shot first and hit ${me.hits} of ${me.shots}`;
     case "outaimed": return me.shots ? `They won the shootout. You hit ${me.hits} of ${me.shots}` : "You died before firing";

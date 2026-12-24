@@ -2,12 +2,12 @@
 import { configName, group, has, lineups, mean, practiceConfig, rate, setpos, sum } from "../insights.js";
 import { placeName } from "../reasons.js";
 import { figure, h, mapName, plural } from "../ui.js";
-import { bar, count, counted, fightRow, openEvidence, percent, replayLink, score, section, table } from "./parts.js";
+import { bar, count, counted, fightRow, half, openEvidence, percent, replayLink, score, section, table } from "./parts.js";
 import { picture } from "./picture.js";
 
 const NAMES = { smoke: "Smoke", flash: "Flash", he: "HE grenade", molotov: "Molotov", incendiary: "Incendiary", decoy: "Decoy" };
 const PRICES = { smoke: 300, flash: 200, he: 300, molotov: 400, incendiary: 500, decoy: 50 };
-const COLORS = { smoke: "#a3a7ab", flash: "#e9e7e1", he: "#ee6a58", molotov: "#e3a63f", incendiary: "#e3a63f", decoy: "#7a8086" };
+const COLORS = { smoke: "#abb9ba", flash: "#f3f1ea", he: "#ee6a5f", molotov: "#e3a63f", incendiary: "#e3a63f", decoy: "#82959a" };
 const STANCES = { standing: "standing", crouching: "crouching", walking: "walking", running: "running", jumping: "jump throw" };
 const CLICKS = { left: "", right: ", right click", both: ", both buttons" };
 /** Blindness shorter than this rarely decides anything. */
@@ -55,12 +55,12 @@ export function grenades(picked, filters) {
         flashRow("Got a teammate killed", "An enemy killed you or a teammate while your flash still blinded them.", flashes.filter(killed((hit) => !hit.enemy)), "bad"),
       ]),
       flashed.length > 0 && h("p", {}, h("button", { class: "button", onclick: () => openEvidence("Deaths while flashed", flashed.map((death) => fightRow(death, "flashed"))) }, `Watch the ${plural(flashed.length, "time")} you died while flashed`))),
-    section("Every kind", null, table([["Grenade", "left"], ["Thrown"], ["Per round"], ["Did damage", "left"], ["Most from one"]],
+    half("Every kind", null, table([["Grenade", "left"], ["Thrown"], ["Per round"], ["Did damage", "left"], ["Most from one"]],
       [["Smoke", smokes], ["Flash", flashes], ["HE grenade", hes], ["Molotov or incendiary", fires]].map(([label, items]) => ({
         open: () => openEvidence(label, [...items].sort((a, b) => b.damage - a.damage).map(row), "The most damage first."),
         cells: [label, count(items.length), (items.length / (played.length || 1)).toFixed(2), items === hes || items === fires ? bar(rate(items, (thrown) => thrown.damage > 0)) : "", items === hes || items === fires ? String(Math.max(0, ...items.map((thrown) => thrown.damage))) : ""],
       })))),
-    section("What you died with", "Grenades you still carried when an enemy killed you.",
+    half("What you died with", "Grenades you still carried when an enemy killed you.",
       table([["Left over", "left"], ["Deaths"], ["Share", "left"], ["Worth each"]],
         [0, 1, 2, 3, 4].map((many) => [many, fought.filter((death) => death.unused.length === many)]).filter(([, items]) => items.length).map(([many, items]) => ({
           open: () => openEvidence(`Died with ${plural(many, "grenade")}`, items.map(leftRow)),
