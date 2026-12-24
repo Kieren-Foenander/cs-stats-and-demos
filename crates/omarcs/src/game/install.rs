@@ -17,7 +17,12 @@ use super::{disk, pictures};
 pub struct Install {
     /// The folder that `csgo` and `core` are in.
     game: PathBuf,
-    archives: Mutex<HashMap<PathBuf, (Option<SystemTime>, Arc<Archive>)>>,
+    archives: Mutex<HashMap<PathBuf, Opened>>,
+}
+
+struct Opened {
+    changed: Option<SystemTime>,
+    archive: Arc<Archive>,
 }
 
 /// A picture, and what kind it is to a browser.
@@ -41,13 +46,17 @@ impl Install {
             .archives
             .lock()
             .unwrap_or_else(|lock| lock.into_inner());
-        if let Some((seen, archive)) = archives.get(path)
-            && *seen == changed
+        if let Some(opened) = archives.get(path)
+            && opened.changed == changed
         {
-            return Ok(Arc::clone(archive));
+            return Ok(Arc::clone(&opened.archive));
         }
         let archive = Arc::new(Archive::open(path)?);
-        archives.insert(path.to_owned(), (changed, Arc::clone(&archive)));
+        let opened = Opened {
+            changed,
+            archive: Arc::clone(&archive),
+        };
+        archives.insert(path.to_owned(), opened);
         Ok(archive)
     }
 

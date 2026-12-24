@@ -86,7 +86,7 @@ takes away everything above so many hertz.
 the keypad of the bomb say more. loud: how loud the game is, 1.5 for quiet steps.
 - enter: cut, whip, flash or fade.
 
-look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed, losses, hitMarker}. \
+look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed, losses}. \
 music of the movie: {track: \"kit/piece\" from list_music or the absolute path of an audio file, start, volume, sync}.";
 
 type Loaded = Arc<LoadedMatch>;
@@ -636,7 +636,7 @@ fn tools() -> Value {
     let match_id = json!({ "type": "string", "description": "Id of a match, from list_matches or find_highlights" });
     let map =
         json!({ "type": "string", "description": "Only this map, such as cache or de_mirage" });
-    let look = json!({ "type": "object", "description": "{grade: game|warm|cold|noir, blur: 0-1, bars: 0 or 2.39, crosshair: bool, killFeed: bool, losses: bool (teammates lost, in the same corner), hitMarker: bool (a red mark on the crosshair with every kill)}" });
+    let look = json!({ "type": "object", "description": "{grade: game|warm|cold|noir, blur: 0-1, bars: 0 or 2.39, crosshair: bool, killFeed: bool, losses: bool (teammates lost, in the same corner)}" });
     let music = json!({
         "type": "object",
         "description": "Music that cuts and kills are timed to",

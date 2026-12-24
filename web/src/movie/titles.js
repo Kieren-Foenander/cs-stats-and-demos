@@ -20,10 +20,9 @@ const AMBER = "#ffb52e";
 /** How long the clock stands still when the bomb is planted, and a kill is listed, in seconds. */
 const HELD = 1.7;
 const LISTED = 7;
-/** How long a new kill of the hero is listed large, how much larger, and how long the mark on the crosshair stays, in seconds. */
+/** How long a new kill of the hero is listed large, in seconds, and how much larger. */
 const LOUD = 0.9;
 const LARGER = 0.75;
-const MARKED = 0.55;
 /** Shots go back at most this many ticks to show a kill again. */
 const AGAIN = 192;
 /** How long titles take to come and go, in seconds. */
@@ -74,7 +73,6 @@ export class Titles {
     const { draw, canvas, reel } = this;
     draw.reset();
     if (shot.seat !== null) this.view(shot, stage, blind);
-    if (shot.seat === reel.hero && reel.look.hitMarker) this.mark(shot, second);
     if (reel.look.killFeed) this.feed(shot, stage.tick);
     if (shot.clock && shot.clock !== "wall") this.clock(shot, stage.tick, second, hero);
     if (shot.caption?.text && second >= shot.said) this.caption(shot, second, hero);
@@ -134,8 +132,7 @@ export class Titles {
     draw.restore();
   }
 
-  caption(shot, now, hero) {
-    const { caption: { text, small, style }, seconds: all, said, start } = shot;
+  caption({ caption: { text, small, style }, seconds: all, said, start }, now, hero) {
     const { draw, unit } = this;
     const [width, height] = this.reel.size;
     const [second, seconds] = [now - said, all - said];
@@ -161,16 +158,13 @@ export class Titles {
       // Beside the hero, on the side with more room.
       const words = text.toUpperCase();
       const parts = words.split(" ");
-      // Above the crosshair where a kill is marked on it.
-      const marked = this.reel.look.hitMarker && shot.seat === this.reel.hero && shot.kills.length > 0;
-      const most = marked ? 170 : 210;
-      const size = Math.min(most, (most * width * 0.62) / this.wide(words, most));
+      const size = Math.min(210, (210 * width * 0.62) / this.wide(words, 210));
       const all = this.wide(words, size);
       const half = all / 2 + 60 * unit;
       // They stay on the side they landed on, whoever moves.
-      if (!this.sides.has(start)) this.sides.set(start, marked || (Math.abs(hero - 0.5) < 0.06 && parts.length > 1) ? 0.5 : hero > 0.5 ? 0.34 : 0.66);
+      if (!this.sides.has(start)) this.sides.set(start, Math.abs(hero - 0.5) < 0.06 && parts.length > 1 ? 0.5 : hero > 0.5 ? 0.34 : 0.66);
       const middle = width * this.sides.get(start);
-      draw.translate(Math.max(half, Math.min(width - half, middle)), height * (marked ? 0.33 : 0.58));
+      draw.translate(Math.max(half, Math.min(width - half, middle)), height * 0.58);
       const steady = 1 + 0.06 * (second / seconds);
       draw.scale(steady, steady);
       // One word with every beat, each landing hard.
@@ -356,31 +350,6 @@ export class Titles {
       draw.restore();
       y += (high * large + gap) * unit;
     }
-  }
-
-  /** Four strokes that snap in around the crosshair with a kill, for whoever dies may be too far away or hidden. */
-  mark({ kills }, second) {
-    const since = second - Math.max(-Infinity, ...kills.map(([at]) => at).filter((at) => at <= second));
-    if (!(since < MARKED)) return;
-    const { draw, unit } = this;
-    const [width, height] = this.reel.size;
-    const scale = 1 + 1.6 * Math.exp(-since / 0.04);
-    draw.save();
-    draw.translate(width / 2, height / 2);
-    draw.scale(scale, scale);
-    draw.globalAlpha = out((MARKED - since) / 0.2);
-    draw.lineCap = "round";
-    draw.beginPath();
-    for (const [x, y] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      draw.moveTo(x * 13 * unit, y * 13 * unit);
-      draw.lineTo(x * 30 * unit, y * 30 * unit);
-    }
-    for (const [wide, color] of [[9, "rgba(8,8,10,0.7)"], [5, MINE]]) {
-      draw.lineWidth = wide * unit;
-      draw.strokeStyle = color;
-      draw.stroke();
-    }
-    draw.restore();
   }
 
   /** What only shows on someone's own screen. */

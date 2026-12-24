@@ -52,8 +52,6 @@ pub struct Look {
     pub kill_feed: bool,
     /// Whether the deaths of the hero's team are in that corner too.
     pub losses: bool,
-    /// Whether the crosshair is marked when the hero kills, out of their eyes.
-    pub hit_marker: bool,
 }
 
 impl Default for Look {
@@ -65,7 +63,6 @@ impl Default for Look {
             crosshair: true,
             kill_feed: true,
             losses: true,
-            hit_marker: true,
         }
     }
 }
