@@ -1,8 +1,8 @@
 // The game's own icons for what players carry and kill with.
 import { h } from "./ui.js";
 
-/** Icon names by the game's item numbers. */
-const ICONS = {
+/** The game's names, which its icons share, by its item numbers. */
+export const ITEMS = {
   1: "deagle", 2: "elite", 3: "fiveseven", 4: "glock", 7: "ak47", 8: "aug", 9: "awp", 10: "famas", 11: "g3sg1", 13: "galilar", 14: "m249", 16: "m4a1", 17: "mac10", 19: "p90", 23: "mp5sd",
   24: "ump45", 25: "xm1014", 26: "bizon", 27: "mag7", 28: "negev", 29: "sawedoff", 30: "tec9", 31: "taser", 32: "hkp2000", 33: "mp7", 34: "mp9", 35: "nova", 36: "p250", 38: "scar20",
   39: "sg556", 40: "ssg08", 42: "knife", 43: "flashbang", 44: "hegrenade", 45: "smokegrenade", 46: "molotov", 47: "decoy", 48: "incgrenade", 49: "c4", 59: "knife_t", 60: "m4a1_silencer",
@@ -14,7 +14,7 @@ export const BOMB = 49;
 const PISTOLS = new Set([1, 2, 3, 4, 30, 32, 36, 61, 63, 64]);
 const GRENADES = new Set([43, 44, 45, 46, 47, 48]);
 
-export const iconOf = ({ definition }) => ICONS[definition] ?? "knife";
+export const iconOf = ({ definition }) => ITEMS[definition] ?? "knife";
 export const isGrenade = ({ definition }) => GRENADES.has(definition);
 export const isPistol = ({ definition }) => PISTOLS.has(definition);
 export const isMain = ({ definition }) => definition < 65 && !PISTOLS.has(definition) && !GRENADES.has(definition) && ![31, 42, 49, 59].includes(definition);
