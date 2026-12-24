@@ -29,6 +29,9 @@ const RATE = 22050;
  * stays and how much happens.
  */
 const RECOMMENDED = [
+  { track: "noisia_01/mainmenu", bpm: 115, mood: "dark and spacious: eerie tones, then a huge sparse bass; its MVP anthem is short and vicious" },
+  { track: "sarahschachner_01/mainmenu", bpm: 120, mood: "sly: a lonely brass figure, then a heavy low end" },
+  { track: "seanmurray_01/mainmenu", bpm: 145, mood: "cinematic: machines and a growl that open into a full orchestra" },
   { track: "selectiveresponse_01/mainmenu", bpm: 150, mood: "relentless: fades to nothing, then four hits a bar at full force" },
   { track: "borne_01/mainmenu", bpm: 140, mood: "busy and loud, with an early drop after a short build" },
   { track: "skog_01/mainmenu", bpm: 110, mood: "heavy and dense, a short quiet start and then a wall of sound to the end" },
@@ -50,14 +53,16 @@ export function readKits(items, words, sounds) {
   return [...kits.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const pick = (kits) => RECOMMENDED.flatMap((choice) => {
+  const [name, piece] = choice.track.split("/"), kit = kits.find((kit) => kit.kit === name);
+  return kit?.pieces[piece] ? [{ ...choice, name: kit.name, seconds: kit.pieces[piece] }] : [];
+});
+
 async function list({ vrf, output, folder }) {
   const [sounds] = await Promise.all([vrf(["-f", "sounds/music/", "-e", "vsnd_c", "-b", "DATA"]), vrf(["-o", folder, "-f", "scripts/items/items_game.txt,resource/csgo_english.txt"])]);
   const [items, words] = await Promise.all(["scripts/items/items_game.txt", "resource/csgo_english.txt"].map((name) => readFile(join(folder, name), "utf8")));
   const kits = readKits(items, words, sounds.stdout);
-  const recommended = RECOMMENDED.flatMap((choice) => {
-    const [name, piece] = choice.track.split("/"), kit = kits.find((kit) => kit.kit === name);
-    return kit?.pieces[piece] ? [{ ...choice, name: kit.name, seconds: kit.pieces[piece] }] : [];
-  });
+  const recommended = pick(kits);
   await mkdir(join(output, "music"), { recursive: true });
   await put(join(output, LIST), JSON.stringify({ recommended, kits }));
   console.log(`${LIST}: ${kits.length} kits`);
@@ -129,7 +134,9 @@ async function main(kits) {
   const tools = { output, folder, vrf: (args) => run(exporter, ["-i", pak, ...args], { cwd: folder, maxBuffer: 1 << 28 }) };
   try {
     if (!(await fresh(LIST))) await list(tools);
-    const { kits: known } = JSON.parse(await readFile(join(output, LIST), "utf8"));
+    const { kits: known, recommended } = JSON.parse(await readFile(join(output, LIST), "utf8"));
+    // Taste changes more often than the game does.
+    if (JSON.stringify(recommended) !== JSON.stringify(pick(known))) await put(join(output, LIST), JSON.stringify({ recommended: pick(known), kits: known }));
     for (const name of kits) {
       const kit = known.find(({ kit }) => kit === name);
       if (!kit) throw new Error(`The game has no music kit called ${name}.`);

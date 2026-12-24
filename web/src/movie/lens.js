@@ -69,11 +69,11 @@ export class Lens {
             float here = texture2D(tSum, vUv).a, least = here, most = here;
             for (int step_ = 0; step_ < 12; step_++) {
               float turn_ = float(step_) * 0.5236;
-              float near = texture2D(tSum, vUv + vec2(cos(turn_), sin(turn_)) * uDot * uWide * 1.6).a;
+              float near = texture2D(tSum, vUv + vec2(cos(turn_), sin(turn_)) * uDot * uWide * 1.1).a;
               least = min(least, near);
               most = max(most, near);
             }
-            c = mix(c, uGhost.rgb, uGhost.a * clamp(0.34 * here + 0.85 * (most - least), 0.0, 1.0));
+            c = mix(c, uGhost.rgb, uGhost.a * clamp(0.2 * here + 0.6 * (most - least), 0.0, 1.0));
           }
           c = mix(c, vec3(1.0, 0.97, 0.92), uFlash);
           float grain = fract(sin(dot(gl_FragCoord.xy + uSeed, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;

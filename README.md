@@ -350,9 +350,10 @@ permissions. Marketplace listing approval is not a security review.
 
 ## Frag movies
 
-omarCS can film your highlights as a movie: the kills through your eyes, the best
-ones again from outside, the enemy's view, slow motion, titles, the game's own sounds
-and music. It is filmed from the Demo with the same pictures as the replays, so CS2
+omarCS can film your highlights as a movie that tells the round: who was left, where
+the bomb was and how much time there was, every kill through your eyes, and the wait
+before the last one, from you to whoever is coming and back. The music stops for that
+wait and comes back on the kill. It is filmed from the Demo with the same pictures as the replays, so CS2
 does not run and your Steam session is not touched.
 
 On the website, choose **Make movie** on a highlight. Or on the command line:

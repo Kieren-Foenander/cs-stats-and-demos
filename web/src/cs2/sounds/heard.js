@@ -170,7 +170,7 @@ function reload(round, { seat, act, add, clips }) {
 }
 
 /** The bomb's beeps, faster the less time is left, what it ends with, and what is announced. */
-function bomb({ detail, about }, sounds) {
+function bomb({ detail, about, seats, ticks }, sounds) {
   const announce = (tick, event) => tick && sounds.push({ tick, event, at: null, seat: null, ui: true });
   const moment = (name) => about.bomb.find((event) => event.moment === name)?.tick;
   const bomb = detail.bombs.at(-1), exploded = moment("exploded"), defused = moment("defused");
@@ -187,6 +187,12 @@ function bomb({ detail, about }, sounds) {
       add(exploded, WORKED_OUT.explode);
       add(exploded, WORKED_OUT.near);
     }
+  }
+  // Not every Demo has the sound of it changing hands.
+  for (const { moment: what, player, tick } of about.bomb) {
+    if (what !== "pickedUp" || tick <= about.live || sounds.some(({ event, tick: when }) => event === WORKED_OUT.taken && Math.abs(when - tick) < 8)) continue;
+    const who = seats.get(player) ?? null;
+    if (who !== null) sounds.push({ tick, event: WORKED_OUT.taken, at: ticks.row(who, tick)?.origin ?? null, seat: who });
   }
   announce(about.plant?.tick, WORKED_OUT.planted);
   if (defused) announce(defused, WORKED_OUT.defused);

@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use super::script::{Camera, Caption, CaptionStyle, Point, Shot};
+use super::script::{Camera, Caption, CaptionStyle, ClockStyle, Point, Shot};
 use super::set::{METRE, Set, Stance, Vec3, add, angles, apart, between, heading, length, turn};
 use super::timing::Clock;
 use crate::match_facts::PlayerId;
@@ -405,7 +405,7 @@ struct Round {
 fn aside(shot: &Shot, angle: f32, fov: f32) -> f32 {
     let way = angle.to_radians().sin();
     let beside = |caption: &Caption| caption.style != CaptionStyle::Note;
-    if shot.caption.as_ref().is_some_and(beside) {
+    if shot.caption.as_ref().is_some_and(beside) || shot.clock == Some(ClockStyle::Big) {
         0.34 * fov * way.signum()
     } else if shot.mark.is_some() {
         // Out from under the clock.
@@ -725,6 +725,7 @@ fn judge(
     wanted: f32,
 ) -> Option<Quality> {
     let step = (views.len() / 24).max(1);
+    let fallen = ticks.first().map_or(Vec::new(), |from| set.fallen(*from));
     let mut samples = 0.0;
     let mut seen = 0.0;
     let mut close = 0.0;
@@ -747,6 +748,11 @@ fn judge(
                 .iter()
                 .filter(|part| set.sees(view.at, **part))
                 .count();
+            let visible = if set.smoked(view.at, chest, *tick) {
+                0
+            } else {
+                visible
+            };
             shown = shown.min([0.0, 0.3, 0.8, 1.0][visible]);
         }
         seen += shown;
@@ -770,6 +776,13 @@ fn judge(
             {
                 crowded += 1.0;
             }
+        }
+        // Nor through whoever lies there.
+        if fallen
+            .iter()
+            .any(|(since, at)| *since <= *tick && apart(*at, view.at) < 48.0)
+        {
+            crowded += 3.0;
         }
         if set.room(view.at, WALL) < WALL * 0.4 {
             crowded += 0.5;

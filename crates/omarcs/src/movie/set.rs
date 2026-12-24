@@ -8,12 +8,15 @@ use super::script::HERO;
 use crate::duels::Timeline;
 use crate::geometry::Mesh;
 use crate::match_facts::{MatchFacts, PlayerId};
+use crate::replay::GrenadeKind;
 
 pub type Vec3 = [f32; 3];
 
 /// Game units, which are inches, in a metre.
 pub const METRE: f32 = 39.37;
 pub const RATE: f32 = 64.0;
+/// How far a smoke reaches, a little less than it does in the open.
+const CLOUD: f32 = 135.0;
 
 pub fn add(a: Vec3, b: Vec3, share: f32) -> Vec3 {
     [0, 1, 2].map(|axis| a[axis] + b[axis] * share)
@@ -150,6 +153,11 @@ impl<'a> Set<'a> {
             .is_some_and(|row| self.facts.ticks.health(row) > 0)
     }
 
+    pub fn health(&self, player: PlayerId, tick: i32) -> Option<i32> {
+        let row = self.timeline.row(player, tick)?;
+        Some(self.facts.ticks.health(row))
+    }
+
     /// How far it is free from one point towards another, 1 being all the way.
     pub fn free(&self, from: Vec3, to: Vec3) -> f32 {
         self.mesh
@@ -159,6 +167,45 @@ impl<'a> Set<'a> {
 
     pub fn sees(&self, from: Vec3, to: Vec3) -> bool {
         self.free(from, to) >= 0.98
+    }
+
+    /// Who lies dead in the round of a tick: since when, and where.
+    pub fn fallen(&self, tick: f32) -> Vec<(f32, Vec3)> {
+        let rounds = self.facts.rounds.iter();
+        let Some(round) = rounds.rev().find(|round| round.start_tick as f32 <= tick) else {
+            return Vec::new();
+        };
+        self.facts
+            .kills
+            .iter()
+            .filter(|kill| (round.start_tick..=round.official_end_tick).contains(&kill.tick))
+            .filter_map(|kill| {
+                let at = self.stance(kill.victim?, kill.tick as f32)?.origin;
+                Some((kill.tick as f32, add(at, [0.0, 0.0, 12.0], 1.0)))
+            })
+            .collect()
+    }
+
+    /// Whether a smoke is in the way at a tick, or around the first point.
+    pub fn smoked(&self, from: Vec3, to: Vec3, tick: f32) -> bool {
+        self.facts
+            .replay
+            .grenades
+            .iter()
+            .filter(|grenade| grenade.kind == GrenadeKind::Smoke)
+            .filter(|grenade| {
+                grenade
+                    .popped
+                    .is_some_and(|popped| (popped as f32..grenade.ended as f32).contains(&tick))
+            })
+            .any(|grenade| {
+                let middle = add(grenade.position, [0.0, 0.0, 50.0], 1.0);
+                let way = add(to, from, -1.0);
+                let there = add(middle, from, -1.0);
+                let dot = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let share = (dot(there, way) / dot(way, way).max(1.0)).clamp(0.0, 1.0);
+                apart(middle, between(from, to, share)) < CLOUD
+            })
     }
 
     /// The distance to the nearest wall in a handful of directions, up to `most`.

@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::script::{Look, Music, Script};
+use super::set::{RATE, Set};
 use super::{Order, cut, highlights, keep, library, render, web, write_script};
 use crate::loaded::LoadedMatch;
 use crate::match_facts::{PlayerId, Side};
@@ -45,7 +46,7 @@ What makes one good:
 - Show each kill once, out of the hero's eyes, whole: finding them, aiming, hitting. Another view of the same kill \
 only if it shows something new.
 - Waiting is tension. If the hero hid or held an angle, keep it in real time, with the clock, and cut between them \
-and whoever is coming.
+and whoever is coming. Leave out most of it if nothing was at stake.
 - Show enemies from outside (follow, tripod), not out of their eyes: nobody knows whose arms those are.
 - Contrast: stop the music when it gets tense and bring it back on the kill that ends it.
 - Do not give away the ending in the title. Show how the round ended, not only the last kill.
@@ -452,6 +453,7 @@ fn round(loaded: &LoadedMatch, number: usize) -> Result<Value> {
             .find(|fact| Some(fact.steam_id) == player)
             .map(|fact| fact.name.as_str())
     };
+    let start = fact.freeze_end_tick.unwrap_or(fact.start_tick);
     let within = |tick: i32| (fact.start_tick..=fact.official_end_tick).contains(&tick);
     let mut events = Vec::new();
     for kill in facts.kills.iter().filter(|kill| within(kill.tick)) {
@@ -478,7 +480,10 @@ fn round(loaded: &LoadedMatch, number: usize) -> Result<Value> {
             BombMoment::DefuseStopped => "stops defusing",
             BombMoment::Defused => "defused the bomb",
             BombMoment::Exploded => "the bomb exploded",
-            BombMoment::PickedUp | BombMoment::Dropped => continue,
+            // Everyone starts with what they were given.
+            BombMoment::PickedUp | BombMoment::Dropped if event.tick <= start => continue,
+            BombMoment::PickedUp => "picks up the bomb",
+            BombMoment::Dropped => "drops the bomb",
         };
         events.push((
             event.tick,
@@ -486,7 +491,35 @@ fn round(loaded: &LoadedMatch, number: usize) -> Result<Value> {
         ));
     }
     events.sort_by_key(|(tick, _)| *tick);
-    let start = fact.freeze_end_tick.unwrap_or(fact.start_tick);
+    let planted = facts
+        .replay
+        .bomb_events
+        .iter()
+        .find(|event| within(event.tick) && event.moment == BombMoment::Planted)
+        .map(|event| event.tick);
+    let set = Set::new(facts, loaded.player, None);
+    for (tick, event) in &mut events {
+        let lost = |side: Side| {
+            let kills = facts.kills.iter();
+            kills
+                .filter(|kill| kill.victim_side == side && within(kill.tick) && kill.tick <= *tick)
+                .count()
+        };
+        // What makes the difference between a kill and a story.
+        event["alive"] = json!({
+            "t": 5_usize.saturating_sub(lost(Side::Terrorist)),
+            "ct": 5_usize.saturating_sub(lost(Side::CounterTerrorist)),
+        });
+        event["heroHealth"] = json!(set.health(loaded.player, *tick).unwrap_or(0));
+        let left = |from: i32, seconds: i32| {
+            let left = f64::from(seconds) - f64::from(*tick - from) / f64::from(RATE);
+            (left.max(0.0) * 10.0).round() / 10.0
+        };
+        match planted.filter(|at| at < tick) {
+            Some(at) => event["bombSecondsLeft"] = json!(left(at, 40)),
+            None => event["clockSecondsLeft"] = json!(left(start, 115)),
+        }
+    }
     let side = facts
         .kills
         .iter()
@@ -641,7 +674,7 @@ fn tools() -> Value {
         tool(
             "get_round",
             "Read a round",
-            "Every kill and what happened to the bomb in a round, with ticks, for writing shots about it.",
+            "Every kill and what happened to the bomb in a round, with ticks, how much time was left, who was alive after it and the hero's health, for finding the story and writing shots about it.",
             true,
             json!({ "match": match_id, "round": { "type": "integer", "minimum": 1 } }),
             &["match", "round"]

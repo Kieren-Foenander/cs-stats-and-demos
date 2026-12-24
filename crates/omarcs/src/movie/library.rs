@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::script::Script;
+use super::script::{Cue, Music, Script};
 use super::set::safe_id;
 use crate::{config, serve};
 
@@ -235,6 +235,27 @@ fn key(file: &Path) -> Result<String> {
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect())
+}
+
+/// What the music does on the kill that ends a silence: the game's own piece
+/// for the best player of the round, or else the biggest moment of the track.
+pub fn finale(music: &Music) -> Option<Cue> {
+    let kit = music.track.split_once('/').map(|(kit, _)| kit);
+    let anthem = kit
+        .map(|kit| format!("{kit}/roundmvpanthem_01"))
+        .filter(|track| tune(track).is_ok());
+    let lands = match anthem {
+        Some(_) => None,
+        None => Some(tune(&music.track).ok()?.best?),
+    };
+    Some(Cue {
+        start: anthem.is_some().then_some(0.0),
+        track: anthem,
+        lands,
+        volume: Some(music.volume),
+        fade: Some(0.005),
+        ..Cue::default()
+    })
 }
 
 /// The piece for a movie nobody chose music for.

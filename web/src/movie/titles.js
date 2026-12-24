@@ -16,7 +16,7 @@ const LATE = 10;
 const LAST = 5;
 const AMBER = "#ffb52e";
 /** How long the clock stands still when the bomb is planted, and a lost teammate is listed, in seconds. */
-const HELD = 1.1;
+const HELD = 1.7;
 const MOURNED = 6;
 /** How long titles take to come and go, in seconds. */
 const COME = 0.28;
@@ -67,8 +67,8 @@ export class Titles {
     if (shot.seat !== null) this.view(shot, stage, blind);
     if (reel.look.killFeed) this.feed(shot, stage.tick);
     if (shot.seat === reel.hero) this.plate(shot, second, stage.tick);
-    if (shot.mark !== undefined) this.mark(stage, shot.mark);
-    if (shot.clock) this.clock(shot, stage.tick, second);
+    if (shot.mark !== undefined) this.mark(stage, shot);
+    if (shot.clock) this.clock(shot, stage.tick, second, hero);
     if (shot.caption?.text && second >= shot.said) this.caption(shot, second, hero);
     return canvas;
   }
@@ -108,8 +108,8 @@ export class Titles {
     draw.save();
     draw.globalAlpha = here;
     if (style === "note") {
-      this.text(text.toUpperCase(), width / 2, this.bar + 134 * unit, 40, { weight: 900, align: "center", space: 2, shadow: 0.9 });
-      if (small) this.text(small.toUpperCase(), width / 2, this.bar + 170 * unit, 24, { weight: 700, align: "center", space: 2, shadow: 0.9 });
+      this.text(text.toUpperCase(), width / 2, this.bar + 138 * unit, 40, { weight: 900, align: "center", space: 2, shadow: 0.9 });
+      if (small) this.text(small.toUpperCase(), width / 2, this.bar + 174 * unit, 25, { weight: 700, align: "center", space: 2, shadow: 0.9 });
     } else if (style === "corner") {
       const x = 48 * unit;
       const y = height - this.bar - 62 * unit;
@@ -142,24 +142,41 @@ export class Titles {
   }
 
   /** Points at someone, also through walls, and says how far they are from the hero. */
-  mark(stage, seat) {
+  mark(stage, shot) {
+    const seat = shot.mark;
     const spot = stage.spot(seat);
     if (!spot) return;
-    const { draw, unit, reel } = this;
+    const { draw, unit, reel, match } = this;
     const [width, height] = reel.size;
-    // Never under the clock.
-    const [x, y] = [Math.max(0.05, Math.min(0.95, spot[0])) * width, Math.max(this.bar + 175 * unit, spot[1] * height - 10 * unit)];
+    // Never under the clock: beside a head that is up there.
+    const high = this.bar + (shot.caption?.style === "note" ? 250 : 215) * unit;
+    const above = spot[1] * height - 10 * unit;
+    const aside = (spot[0] < 0.5 ? 1 : -1) * 250 * unit * out((high - above) / (90 * unit));
+    const [x, y] = [Math.max(0.12 * width, Math.min(0.88 * width, spot[0] * width + aside)), Math.max(high + 20 * unit, above)];
     const color = SIDES[stage.round.sides[seat] === 2 ? "T" : "CT"];
-    draw.save();
-    draw.beginPath();
-    draw.moveTo(x - 9 * unit, y - 12 * unit);
-    draw.lineTo(x + 9 * unit, y - 12 * unit);
-    draw.lineTo(x, y);
-    draw.fillStyle = color;
-    draw.fill();
-    draw.restore();
-    const apart = seat === reel.hero ? null : stage.apart(seat, reel.hero);
-    if (apart !== null) this.text(`${Math.round(apart)} m`, x, y - 24 * unit, 30, { weight: 900, align: "center", shadow: 0.8 });
+    if (!aside) {
+      draw.save();
+      draw.beginPath();
+      draw.moveTo(x - 9 * unit, y - 12 * unit);
+      draw.lineTo(x + 9 * unit, y - 12 * unit);
+      draw.lineTo(x, y);
+      draw.fillStyle = color;
+      draw.fill();
+      draw.restore();
+    }
+    if (seat === reel.hero) return;
+    // Whoever can still plant is after the bomb, anyone else after the hero.
+    const bomb = stage.round.sides[seat] === 2 && stage.round.bomb(stage.tick);
+    const goal = bomb && !bomb.planted ? bomb.at : null;
+    const apart = goal ? stage.away(seat, goal) : stage.apart(seat, reel.hero);
+    if (apart === null) return;
+    const far = goal ? `${Math.round(apart)} m to the bomb` : `${Math.round(apart)} m`;
+    const { name } = match.players[seat];
+    draw.font = `900 ${28 * unit}px ${FACE}`;
+    const wide = Math.max(draw.measureText(far).width, draw.measureText(name).width * 0.78) + 28 * unit;
+    this.sign(x, y - 46 * unit, wide, 68 * unit, "rgba(8,8,10,0.55)");
+    this.text(far, x, y - 22 * unit, 28, { weight: 900, align: "center", shadow: 0 });
+    this.text(name, x, y - 54 * unit, 21, { weight: 800, align: "center", color, shadow: 0 });
   }
 
   /** What the clock says at a tick: `{ words, left, color, beat, stopped }`. */
@@ -182,7 +199,7 @@ export class Titles {
     return { words, color, beat, stopped, since };
   }
 
-  clock(shot, tick, second) {
+  clock(shot, tick, second, hero) {
     const { draw, unit } = this;
     const [width, height] = this.reel.size;
     const round = this.rounds.get(shot.round);
@@ -198,18 +215,36 @@ export class Titles {
     const rooms = [...words].map((letter) => (/\d/.test(letter) ? cell : /[:.]/.test(letter) ? cell * 0.42 : draw.measureText(letter).width));
     const scale = 1 + (big ? 0.05 : 0.14) * beat;
     const y = big ? height * 0.62 : this.bar + 84 * unit;
-    draw.translate(width / 2, y - size * 0.36 * unit);
+    // On a plate, for the sky is as bright as it is.
+    if (!big) this.sign(width / 2, y - 23 * unit, rooms.reduce((sum, room) => sum + room, 0) + 44 * unit, 62 * unit, "rgba(8,8,10,0.55)");
+    // Big, it stands beside the hero and reaches behind them.
+    const all = rooms.reduce((sum, room) => sum + room, 0);
+    const beside = Math.abs(hero - 0.5) < 0.06 ? width / 2 : hero > 0.5 ? hero * width - all * 0.53 : hero * width + all * 0.53;
+    draw.translate(big ? Math.max(all * 0.55, Math.min(width - all * 0.55, beside)) : width / 2, y - size * 0.36 * unit);
     draw.scale(scale, scale);
     draw.globalAlpha = big ? 0.94 * out(second / 0.2) : 1;
-    // Stopped by the plant it blinks.
-    if (stopped && since > 0.35 && Math.floor(since * 8) % 2) draw.globalAlpha *= 0.35;
-    let x = -rooms.reduce((sum, room) => sum + room, 0) / 2;
+    let x = -all / 2;
     [...words].forEach((letter, index) => {
       this.text(letter, x + rooms[index] / 2, size * 0.36 * unit, size, { weight: 900, align: "center", color, shadow: 0.55 });
       x += rooms[index];
     });
     draw.restore();
+    // How close that was is worth a word.
+    if (stopped && !big) {
+      this.sign(width / 2, this.bar + 116 * unit, 200 * unit, 42 * unit, MINE);
+      this.text("PLANTED", width / 2 + 2 * unit, this.bar + 127 * unit, 30, { weight: 900, align: "center", space: 4, shadow: 0 });
+    }
     if (!big) this.defuse(round, tick);
+  }
+
+  sign(x, y, wide, high, color) {
+    const { draw, unit } = this;
+    draw.save();
+    draw.beginPath();
+    draw.roundRect(x - wide / 2, y - high / 2, wide, high, 6 * unit);
+    draw.fillStyle = color;
+    draw.fill();
+    draw.restore();
   }
 
   /** How far somebody is with defusing. */
@@ -223,7 +258,7 @@ export class Titles {
     const all = kit ? 5 : 10;
     const done = Math.min(1, (tick - start.tick) / 64 / all);
     const [wide, high] = [380 * unit, 9 * unit];
-    const [x, y] = [(reel.size[0] - wide) / 2, this.bar + 104 * unit];
+    const [x, y] = [(reel.size[0] - wide) / 2, this.bar + 106 * unit];
     draw.save();
     draw.fillStyle = "rgba(8,8,10,0.6)";
     draw.fillRect(x, y, wide, high);
@@ -244,6 +279,8 @@ export class Titles {
     const name = (steamId) => match.players.find((player) => player.steamId === steamId)?.name ?? "";
     const [high, gap, size] = [38, 7, 21];
     let y = this.bar + 40 * unit;
+    // It has said what it had to once the round is over.
+    const gone = 1 - out((tick - round.about.end) / 64 / 0.6);
     for (const kill of seen) {
       const age = (tick - kill.tick) / 64;
       const icons = [NAMES[kill.weapon] ?? kill.weapon, kill.headshot && "headshot", kill.throughWall && "penetrate", kill.throughSmoke && "smoke_kill", kill.attackerBlind && "blind_kill", kill.noScope && "noscope"].filter(Boolean).map((icon) => this.icons.get(icon)).filter(Boolean);
@@ -258,7 +295,7 @@ export class Titles {
       const width = left + right + pictures.reduce((sum, wide) => sum + wide + pad * 0.7, 0) + pad * 2.6;
       let x = reel.size[0] - 40 * unit - width;
       draw.save();
-      draw.globalAlpha = out(age / 0.12);
+      draw.globalAlpha = out(age / 0.12) * gone;
       x += (1 - out(age / 0.18)) * 40 * unit;
       draw.beginPath();
       draw.roundRect(x, y, width, high * unit, 5 * unit);

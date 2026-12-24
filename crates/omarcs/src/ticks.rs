@@ -54,6 +54,7 @@ pub struct TickObservations {
 }
 
 #[cfg(test)]
+#[derive(Default)]
 pub struct TickSample {
     pub tick: i32,
     pub player: PlayerId,

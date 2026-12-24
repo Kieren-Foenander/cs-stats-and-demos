@@ -40,6 +40,7 @@ export const ZOOM_OUT = { awp: "Weapon_AWP.ZoomOut", ssg08: "Weapon_SSG08.Zoom",
 /** What is worked out from the round itself, since each game does so too. */
 export const WORKED_OUT = {
   supersonic: "BulletBy.Supersonic.Crack", subsonic: "BulletBy.Subsonic",
+  taken: "Player.PickupC4",
   beep: "C4.PlantSound", hurry: "C4.PlantSound_10sec", warning: "C4.ExplodeWarning", trip: "C4.ExplodeTriggerTrip", explode: "c4.explode", near: "c4.explode.close",
   nearlyEmpty: "Default.NearlyEmpty", empty: "Default.ClipEmpty_Rifle",
   ring: ["Flashbang.Ring.Long", "Flashbang.Ring.Medium", "Flashbang.Ring.Short"],

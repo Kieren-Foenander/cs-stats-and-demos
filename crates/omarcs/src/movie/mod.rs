@@ -160,6 +160,7 @@ pub fn write_script(order: &Order, loaded: &LoadedMatch) -> Result<cut::Cut> {
         &chosen,
         direct::Wish {
             title: order.title.clone(),
+            finale: music.as_ref().and_then(library::finale),
             music,
             look: order.look.clone(),
         },

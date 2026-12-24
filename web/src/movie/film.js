@@ -157,6 +157,12 @@ export class FilmStage extends ReplayStage {
     return a && b ? Math.hypot(...a.map((value, axis) => value - b[axis])) * INCH : null;
   }
 
+  /** How many metres someone is from a place. */
+  away(seat, there) {
+    const here = this.seen(seat, this.tick)?.origin;
+    return here ? Math.hypot(...here.map((value, axis) => value - there[axis])) * INCH : null;
+  }
+
   /** Where the hero is across the picture, from 0 to 1. */
   across() {
     const body = this.body(this.reel.hero);
