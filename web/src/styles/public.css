@@ -27,10 +27,11 @@
 .flat .minimap, .flat .minimap:hover { width: min(100vw - 2rem, 100svh - 11rem); background: none; cursor: default; }
 .flat-note { position: absolute; z-index: 5; left: 50%; bottom: calc(var(--bar) + .5rem); transform: translateX(-50%); padding: .35rem .9rem; background: var(--glass); border-radius: 3px; color: var(--soft); text-decoration: underline; text-underline-offset: .2em; }
 .flat-note:hover { color: var(--ink); }
-/* Held upright, all of the radar goes above the teams, below the way back. */
+/* Held upright, all of the radar goes above the teams, below the way back, and leaves room for the score above the bar. */
 @media (max-width: 760px) {
-  .flat .stage { height: calc(100vw + 3rem); }
-  .flat .minimap, .flat .minimap:hover { width: calc(100vw - 1rem); top: calc(50vw + 2.75rem); }
+  .flat { --radar: min(100vw - 1rem, 100svh - 20.5rem); }
+  .flat .stage { height: calc(var(--radar) + 4rem); }
+  .flat .minimap, .flat .minimap:hover { width: var(--radar); top: calc(var(--radar) / 2 + 3.25rem); }
 }
 /* Nobody has CS2 on a phone. */
 @media (hover: none) and (pointer: coarse) { .flat-note { display: none; } }

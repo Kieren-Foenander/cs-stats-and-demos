@@ -45,4 +45,9 @@ keeps the sign-in in `.env`. Without one, the website works the same but does no
 
 ## Putting it online
 
-`bun run deploy` does, with the Cloudflare account Alchemy is signed in to. `bun run destroy` takes it down again.
+`bun run deploy --stage <name>` does, with the Cloudflare account Alchemy is signed in to. `bun run destroy --stage <name>`
+takes it down again. It wants to know who may open the website, from `SITE_VISITORS` in `.env`:
+
+- ids of Cloudflare Access policies with commas between (`cf zero-trust access policies list`): only the people they let in,
+  after signing in
+- `everyone`: anybody with the address

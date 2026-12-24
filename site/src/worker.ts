@@ -33,6 +33,14 @@ const HEADERS = `/*
   Cache-Control: public, max-age=86400
 `
 
+/**
+ * Who can open the website: ids of Cloudflare Access policies with commas between, or "everyone". alchemy.run.ts does
+ * not put it online without either, so it never becomes public by accident.
+ */
+export const SITE_VISITORS = Config.String("SITE_VISITORS").pipe(Config.withDefault(""))
+
+export const EVERYONE = "everyone"
+
 const PROBLEMS: Record<Extract<Found, { found: false }>["why"], { readonly status: number; readonly error: string }> = {
   "bad-code": { status: 400, error: "That share code does not belong to a match." },
   gone: { status: 404, error: "Valve no longer has this demo. They delete them after a few weeks." },
@@ -45,12 +53,20 @@ const problem = (why: keyof typeof PROBLEMS) => HttpServerResponse.jsonUnsafe({ 
 
 export default Cloudflare.Worker(
   "Site",
-  {
-    main: import.meta.url,
-    assets: { directory: FILES, headers: HEADERS, runWorkerFirst: ["/demo/*"] },
-    compatibility: { date: "2026-11-01", flags: ["global_fetch_strictly_public"] },
-    observability: { enabled: true },
-  },
+  Effect.gen(function* () {
+    const visitors = yield* SITE_VISITORS
+    // `alchemy dev` runs on this computer, which Access cannot stand in front of.
+    const local = yield* Config.Boolean("ALCHEMY_DEV").pipe(Config.withDefault(false))
+    const open = local || visitors === EVERYONE || visitors === ""
+
+    return {
+      main: import.meta.url,
+      assets: { directory: FILES, headers: HEADERS, runWorkerFirst: ["/demo/*"] },
+      compatibility: { date: "2026-11-01", flags: ["global_fetch_strictly_public"] },
+      observability: { enabled: true },
+      access: open ? undefined : { name: "omarCS", policies: visitors.split(",").map((policy) => policy.trim()), sessionDuration: "720h", previews: true },
+    }
+  }),
   Effect.gen(function* () {
     const finders = yield* MatchFinder
     const visits = yield* Cloudflare.RateLimit("DEMOS", { namespaceId: 7301, simple: { limit: 6, period: 60 } })
