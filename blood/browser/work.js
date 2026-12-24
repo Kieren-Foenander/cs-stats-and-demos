@@ -22,22 +22,20 @@ export class Work {
     // Chromium (159) loses a stream that only its reader knows: then this never ends.
     this.reading = { part, stream };
     let had = 0;
-    const put = (value) => {
-      act(value);
-      had += value.length;
-    };
-    let reader;
+    let [reader, buffer] = [null, null];
     try {
       reader = stream.getReader({ mode: "byob" });
+      buffer = new ArrayBuffer(PIECE);
     } catch {
       // Not every browser can use a buffer again.
-      for await (const value of stream) put(value);
+      reader = stream.getReader();
     }
-    for (let buffer = new ArrayBuffer(PIECE); reader; ) {
-      const { value, done } = await reader.read(new Uint8Array(buffer));
+    for (;;) {
+      const { value, done } = await (buffer ? reader.read(new Uint8Array(buffer)) : reader.read());
       if (done) break;
-      put(value);
-      buffer = value.buffer;
+      act(value);
+      had += value.length;
+      if (buffer) buffer = value.buffer;
     }
     this.reading = null;
     if (had < to - from) throw new Error("the file ended early");

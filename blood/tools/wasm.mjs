@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { DemoReader } from "../browser/demo.js";
 
 const [module, demo, facts] = process.argv.slice(2);
-const reader = await DemoReader.start(await WebAssembly.compile(await readFile(module)), { workers: 0 });
+const reader = await DemoReader.start(await WebAssembly.compile(await readFile(module)), { workers: 0, warm: false });
 const started = performance.now();
 const { pieces, parts } = await reader.read(await openAsBlob(demo));
 const took = performance.now() - started;

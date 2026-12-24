@@ -121,9 +121,9 @@ export class DemoReader {
 
   async facts(file) {
     if (file.size >= 2 ** 32) throw new Error("this demo is too large");
-    const head = await bytesOf(file, 0, HEAD);
+    const [head, tail] = await Promise.all([bytesOf(file, 0, HEAD), bytesOf(file, Math.max(0, file.size - TAIL), file.size)]);
     if (![...MAGIC].every((letter, i) => head[i] === letter.charCodeAt(0))) throw new Error("this is not a CS2 demo");
-    const parts = (await this.looked(file, head)) ?? (await this.walked(file));
+    const parts = (await this.looked(file, head, tail)) ?? (await this.walked(file));
     if (!parts) throw new Error("this demo is damaged");
     const { lead } = this;
     const joined = lead.join(parts.map(({ lists }) => lists));
@@ -151,14 +151,14 @@ export class DemoReader {
   }
 
   /** Finds the parts with a few looks and reads them. Nothing if the demo is not as they mostly are. */
-  async looked(file, head) {
+  async looked(file, head, tail) {
     const { lead } = this;
     const preface = lead.preface(head);
     if (!preface) return null;
     const small = together([head.subarray(0, preface), STOP]);
     // That can be learned before anybody knows where the parts are.
     const learned = this.all("learn", small);
-    const full = await this.hunt(file, head);
+    const full = await this.hunt(file, head, tail);
     if (!full) return null;
     const tables = this.all("learnTables", full.tables);
     const parts = this.parts(file, small, full.starts, file.size, false);
@@ -167,9 +167,9 @@ export class DemoReader {
   }
 
   /** Finds the full packets with a few looks, and the string tables in them. Nothing if that is not certain. */
-  async hunt(file, head) {
+  async hunt(file, head, tail) {
     const { lead } = this;
-    const hunts = lead.hunt(head, await bytesOf(file, Math.max(0, file.size - TAIL), file.size), file.size);
+    const hunts = lead.hunt(head, tail, file.size);
     const listed = lead.listed();
     const cut = [];
     let sound = true;
