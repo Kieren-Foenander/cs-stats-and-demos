@@ -73,7 +73,7 @@ export class Lens {
               least = min(least, near);
               most = max(most, near);
             }
-            c = mix(c, uGhost.rgb, uGhost.a * clamp(0.2 * here + 0.6 * (most - least), 0.0, 1.0));
+            c = mix(c, uGhost.rgb, clamp(uGhost.a * (0.2 * here + 0.6 * (most - least)), 0.0, 1.0));
           }
           c = mix(c, vec3(1.0, 0.97, 0.92), uFlash);
           float grain = fract(sin(dot(gl_FragCoord.xy + uSeed, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
@@ -125,7 +125,7 @@ export class Lens {
     this.words.image = words;
     this.words.needsUpdate = true;
     uniforms.uGain.value = gain;
-    uniforms.uGhost.value.set(...(ghost ? [...ghost, 1] : [0, 0, 0, 0]));
+    uniforms.uGhost.value.set(...(ghost ?? [0, 0, 0, 0]));
     Object.assign(uniforms.uKnock, { value: knock });
     Object.assign(uniforms.uFlash, { value: flash });
     Object.assign(uniforms.uFade, { value: fade });

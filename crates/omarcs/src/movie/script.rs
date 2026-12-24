@@ -52,6 +52,8 @@ pub struct Look {
     pub kill_feed: bool,
     /// Whether the deaths of the hero's team are in that corner too.
     pub losses: bool,
+    /// Whether the crosshair is marked when the hero kills, out of their eyes.
+    pub hit_marker: bool,
 }
 
 impl Default for Look {
@@ -63,6 +65,7 @@ impl Default for Look {
             crosshair: true,
             kill_feed: true,
             losses: true,
+            hit_marker: true,
         }
     }
 }
@@ -138,6 +141,10 @@ pub struct Shot {
     /// Someone whose shape shows through walls: "hero", a name or a SteamID64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xray: Option<String>,
+    /// Out of the hero's eyes: how many times closer the picture rushes at what
+    /// they aim at as they kill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
     /// What the music does from here on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Cue>,

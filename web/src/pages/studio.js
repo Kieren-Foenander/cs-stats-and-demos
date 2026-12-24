@@ -1,5 +1,6 @@
 // Where movies are filmed. Only opened by `omarcs movie`, in a browser without
 // a window: draws every frame of a movie and sends it back.
+import * as THREE from "three";
 import { clock } from "../clock.js";
 import { FilmStage, knock } from "../movie/film.js";
 import { Lens } from "../movie/lens.js";
@@ -15,6 +16,10 @@ const SHADOWS = 6;
 /** How long a flash or a fade takes, in seconds. */
 const FLASH = 0.22;
 const FADE = 0.7;
+/** The colour of a shape behind a wall once it is dead, and how strong it is. */
+const DEAD = [1, 0.16, 0.1, 1.9];
+/** From here on it fades, in metres. */
+const CLOSE = 7;
 
 const send = async (what, body) => {
   const reply = await fetch(`/api/studio/${what}`, { method: "POST", body });
@@ -67,6 +72,13 @@ async function film(page) {
   await video(camera, rounds);
 }
 
+/** The colour and strength of someone's shape. Up close their body says enough. */
+function shape(stage, seat) {
+  if (!stage.round.dead(seat, stage.tick)) return [...sideColor(stage.round.sides[seat]), 1];
+  const away = stage.body(seat)?.getWorldPosition(new THREE.Vector3()).distanceTo(stage.camera.position) ?? 0;
+  return [...DEAD.slice(0, 3), DEAD[3] * THREE.MathUtils.smoothstep(away, CLOSE, 2 * CLOSE)];
+}
+
 /** Takes single frames of a movie. */
 class Camera {
   constructor(stage, lens, titles, reel, layers) {
@@ -115,7 +127,7 @@ class Camera {
     const last = index === reel.shots.length - 1;
     const flash = shot.enter === "flash" ? Math.max(0, 1 - second / FLASH) ** 2 * 0.8 : 0;
     const fade = Math.min(shot.enter === "fade" ? second / FADE : 1, last ? (shot.seconds - second) / FADE : 1);
-    lens.finish(words, { knock: written ? knock(shot, second) : 0, flash: written ? flash : 0, fade: written ? Math.max(0, Math.min(1, fade)) : 1, seed, gain: this.gain, ghost: ghost === null ? null : sideColor(stage.round.sides[ghost]) });
+    lens.finish(words, { knock: written ? knock(shot, second) : 0, flash: written ? flash : 0, fade: written ? Math.max(0, Math.min(1, fade)) : 1, seed, gain: this.gain, ghost: ghost === null ? null : shape(stage, ghost) });
   }
 }
 

@@ -20,6 +20,10 @@ const AMBER = "#ffb52e";
 /** How long the clock stands still when the bomb is planted, and a kill is listed, in seconds. */
 const HELD = 1.7;
 const LISTED = 7;
+/** How long a new kill of the hero is listed large, how much larger, and how long the mark on the crosshair stays, in seconds. */
+const LOUD = 0.9;
+const LARGER = 0.75;
+const MARKED = 0.55;
 /** Shots go back at most this many ticks to show a kill again. */
 const AGAIN = 192;
 /** How long titles take to come and go, in seconds. */
@@ -54,7 +58,7 @@ export class Titles {
 
   async ready() {
     const weapons = new Set([...this.rounds.values()].flatMap(({ about }) => about.kills.map(({ weapon }) => NAMES[weapon] ?? weapon)));
-    const wanted = [...[...weapons].map((name) => [name, `/api/icon/equipment/${name}.svg`]), ...["headshot", "penetrate", "smoke_kill", "blind_kill", "noscope"].map((name) => [name, `/api/icon/kill/icon_${name}.svg`])];
+    const wanted = [...[...weapons].map((name) => [name, `/api/icon/equipment/${name}.svg`]), ...["icon_headshot", "penetrate", "smoke_kill", "blind_kill", "noscope"].map((name) => [name, `/api/icon/kill/${name}.svg`])];
     await Promise.all(wanted.map(async ([name, address]) => this.icons.set(name, await load(address))));
     await Promise.all(["900 40px", "700 40px", "600 40px"].map((size) => document.fonts.load(`${size} ${FACE}`).catch(() => {})));
     if (!this.reel.look.crosshair) return;
@@ -70,6 +74,7 @@ export class Titles {
     const { draw, canvas, reel } = this;
     draw.reset();
     if (shot.seat !== null) this.view(shot, stage, blind);
+    if (shot.seat === reel.hero && reel.look.hitMarker) this.mark(shot, second);
     if (reel.look.killFeed) this.feed(shot, stage.tick);
     if (shot.clock && shot.clock !== "wall") this.clock(shot, stage.tick, second, hero);
     if (shot.caption?.text && second >= shot.said) this.caption(shot, second, hero);
@@ -129,7 +134,8 @@ export class Titles {
     draw.restore();
   }
 
-  caption({ caption: { text, small, style }, seconds: all, said, start }, now, hero) {
+  caption(shot, now, hero) {
+    const { caption: { text, small, style }, seconds: all, said, start } = shot;
     const { draw, unit } = this;
     const [width, height] = this.reel.size;
     const [second, seconds] = [now - said, all - said];
@@ -155,13 +161,16 @@ export class Titles {
       // Beside the hero, on the side with more room.
       const words = text.toUpperCase();
       const parts = words.split(" ");
-      const size = Math.min(210, (210 * width * 0.62) / this.wide(words, 210));
+      // Above the crosshair where a kill is marked on it.
+      const marked = this.reel.look.hitMarker && shot.seat === this.reel.hero && shot.kills.length > 0;
+      const most = marked ? 170 : 210;
+      const size = Math.min(most, (most * width * 0.62) / this.wide(words, most));
       const all = this.wide(words, size);
       const half = all / 2 + 60 * unit;
       // They stay on the side they landed on, whoever moves.
-      if (!this.sides.has(start)) this.sides.set(start, Math.abs(hero - 0.5) < 0.06 && parts.length > 1 ? 0.5 : hero > 0.5 ? 0.34 : 0.66);
+      if (!this.sides.has(start)) this.sides.set(start, marked || (Math.abs(hero - 0.5) < 0.06 && parts.length > 1) ? 0.5 : hero > 0.5 ? 0.34 : 0.66);
       const middle = width * this.sides.get(start);
-      draw.translate(Math.max(half, Math.min(width - half, middle)), height * 0.58);
+      draw.translate(Math.max(half, Math.min(width - half, middle)), height * (marked ? 0.33 : 0.58));
       const steady = 1 + 0.06 * (second / seconds);
       draw.scale(steady, steady);
       // One word with every beat, each landing hard.
@@ -306,7 +315,7 @@ export class Titles {
     const gone = tick >= last ? 1 : 1 - out((tick - round.about.end) / 64 / 0.6);
     for (const kill of seen) {
       const old = age(kill);
-      const icons = [NAMES[kill.weapon] ?? kill.weapon, kill.headshot && "headshot", kill.throughWall && "penetrate", kill.throughSmoke && "smoke_kill", kill.attackerBlind && "blind_kill", kill.noScope && "noscope"].filter(Boolean).map((icon) => this.icons.get(icon)).filter(Boolean);
+      const icons = [NAMES[kill.weapon] ?? kill.weapon, kill.noScope && "noscope", kill.throughSmoke && "smoke_kill", kill.throughWall && "penetrate", kill.attackerBlind && "blind_kill", kill.headshot && "icon_headshot"].filter(Boolean).map((icon) => this.icons.get(icon)).filter(Boolean);
       draw.font = `700 ${size * unit}px ${FACE}`;
       draw.letterSpacing = "0px";
       draw.fontStretch = "normal";
@@ -320,6 +329,12 @@ export class Titles {
       draw.save();
       draw.globalAlpha = out(old / 0.12) * gone * (tick >= last ? 1 : Math.min(1, Math.max(0, (LISTED + 0.4 - old) / 0.4)));
       x += (1 - out(old / 0.18)) * 40 * unit;
+      // A new one of the hero's is large until it has been read.
+      const large = tick < last && mineToo(kill) ? 1 + LARGER * (1 - out((old - LOUD) / 0.35)) : 1;
+      const edge = reel.size[0] - 40 * unit;
+      draw.translate(edge, y);
+      draw.scale(large, large);
+      draw.translate(-edge, -y);
       draw.beginPath();
       draw.roundRect(x, y, width, high * unit, 5 * unit);
       draw.fillStyle = "rgba(8,8,10,0.72)";
@@ -339,8 +354,33 @@ export class Titles {
       });
       this.text(names[1], x, base, size, { color: SIDES[kill.victimSide], shadow: 0 });
       draw.restore();
-      y += (high + gap) * unit;
+      y += (high * large + gap) * unit;
     }
+  }
+
+  /** Four strokes that snap in around the crosshair with a kill, for whoever dies may be too far away or hidden. */
+  mark({ kills }, second) {
+    const since = second - Math.max(-Infinity, ...kills.map(([at]) => at).filter((at) => at <= second));
+    if (!(since < MARKED)) return;
+    const { draw, unit } = this;
+    const [width, height] = this.reel.size;
+    const scale = 1 + 1.6 * Math.exp(-since / 0.04);
+    draw.save();
+    draw.translate(width / 2, height / 2);
+    draw.scale(scale, scale);
+    draw.globalAlpha = out((MARKED - since) / 0.2);
+    draw.lineCap = "round";
+    draw.beginPath();
+    for (const [x, y] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      draw.moveTo(x * 13 * unit, y * 13 * unit);
+      draw.lineTo(x * 30 * unit, y * 30 * unit);
+    }
+    for (const [wide, color] of [[9, "rgba(8,8,10,0.7)"], [5, MINE]]) {
+      draw.lineWidth = wide * unit;
+      draw.strokeStyle = color;
+      draw.stroke();
+    }
+    draw.restore();
   }
 
   /** What only shows on someone's own screen. */

@@ -75,7 +75,9 @@ still showed that they need changing. To let a camera be chosen again, set it wi
 More for a shot:
 - clock: the time the round has left. wall paints it on a wall or the floor of the map, in its light, with people \
 walking in front of it, and picks a camera that has such a wall; big stands behind the hero; small is at the top.
-- xray: someone whose shape glows through walls.
+- xray: someone whose shape glows through walls, red once they are dead.
+- zoom: seen with the hero's eyes, how many times closer the picture rushes at the target with a kill. Use 3 or 4, \
+with xray on the victim, when they are far away or behind smoke, or nobody will see the kill happen.
 - caption: {text, small, style, at}; style is title, punch (lands hard) or corner; `at` is the tick it appears at.
 - music: {at, track, start, lands, volume, muffle, fade}: what the music does from tick `at` on. volume 0 is \
 silence; `start` jumps to a second of the track; `lands` has that second fall on `at` and plays up to it; muffle \
@@ -84,7 +86,7 @@ takes away everything above so many hertz.
 the keypad of the bomb say more. loud: how loud the game is, 1.5 for quiet steps.
 - enter: cut, whip, flash or fade.
 
-look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed, losses}. \
+look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed, losses, hitMarker}. \
 music of the movie: {track: \"kit/piece\" from list_music or the absolute path of an audio file, start, volume, sync}.";
 
 type Loaded = Arc<LoadedMatch>;
@@ -634,7 +636,7 @@ fn tools() -> Value {
     let match_id = json!({ "type": "string", "description": "Id of a match, from list_matches or find_highlights" });
     let map =
         json!({ "type": "string", "description": "Only this map, such as cache or de_mirage" });
-    let look = json!({ "type": "object", "description": "{grade: game|warm|cold|noir, blur: 0-1, bars: 0 or 2.39, crosshair: bool, killFeed: bool, losses: bool (teammates lost, in the same corner)}" });
+    let look = json!({ "type": "object", "description": "{grade: game|warm|cold|noir, blur: 0-1, bars: 0 or 2.39, crosshair: bool, killFeed: bool, losses: bool (teammates lost, in the same corner), hitMarker: bool (a red mark on the crosshair with every kill)}" });
     let music = json!({
         "type": "object",
         "description": "Music that cuts and kills are timed to",
@@ -716,7 +718,7 @@ fn tools() -> Value {
                     "description": "Changes to single shots. Shots are counted from 1, as they were before any of these changes.",
                     "items": { "oneOf": [
                         { "type": "object", "description": "Replaces fields of a shot, such as camera, from, to, speed, caption, clock, music; null takes one away", "properties": { "change": { "type": "object", "properties": { "shot": { "type": "integer" }, "set": { "type": "object" } }, "required": ["shot", "set"] } }, "required": ["change"] },
-                        { "type": "object", "description": "Puts a new shot after another; 0 is before the first", "properties": { "add": { "type": "object", "properties": { "after": { "type": "integer" }, "shot": { "type": "object", "description": "{round, from, to, camera: {kind, who, …}, speed, ramps: [{from, to, speed}], enter, caption, clock, xray, music, sounds, loud, note}" } }, "required": ["after", "shot"] } }, "required": ["add"] },
+                        { "type": "object", "description": "Puts a new shot after another; 0 is before the first", "properties": { "add": { "type": "object", "properties": { "after": { "type": "integer" }, "shot": { "type": "object", "description": "{round, from, to, camera: {kind, who, …}, speed, ramps: [{from, to, speed}], enter, caption, clock, xray, zoom, music, sounds, loud, note}" } }, "required": ["after", "shot"] } }, "required": ["add"] },
                         { "type": "object", "properties": { "remove": { "type": "object", "properties": { "shot": { "type": "integer" } }, "required": ["shot"] } }, "required": ["remove"] },
                     ] },
                 },

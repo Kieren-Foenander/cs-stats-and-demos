@@ -84,6 +84,8 @@ pub struct Piece {
     /// Who shows through walls, by place in the match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub xray: Option<usize>,
+    /// How many times closer a kill is, seen with the hero's eyes.
+    pub zoom: f32,
     /// Where on the map the clock is painted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wall: Option<Wall>,
@@ -232,6 +234,7 @@ fn piece(
             .map(|who| set.seat(who))
             .transpose()?,
         xray: seat(&shot.xray)?,
+        zoom: shot.zoom.unwrap_or(1.0).clamp(1.0, 8.0),
         wall: take.wall,
         sounds: shot
             .sounds

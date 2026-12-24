@@ -11,6 +11,8 @@ const NEAR = 8;
 /** How long a kill shakes the picture, and a whip lasts, in seconds. */
 const KNOCK = 0.16;
 const WHIP = 0.15;
+/** How long the picture takes to rush at a target, in seconds. */
+const RUSH = 0.16;
 /** How far a whip turns, in degrees. */
 const SWEEP = 42;
 /** How light paint is where it is dark, before the picture is exposed. */
@@ -29,6 +31,12 @@ const turned = (a, b, share) => a + ((((b - a + 540) % 360) + 360) % 360 - 180) 
 /** The knock of a kill at `second` of a shot, 1 as it happens. */
 export function knock(shot, second) {
   return shot.kills.reduce((most, [at]) => (second >= at ? Math.max(most, Math.exp((at - second) / KNOCK)) : most), 0);
+}
+
+/** How many times closer a shot is at a second of it. */
+function rush({ zoom, kills }, second) {
+  const since = second - (kills[0]?.[0] ?? Infinity);
+  return since > 0 ? 1 + (zoom - 1) * (1 - (1 - Math.min(1, since / RUSH)) ** 3) + 0.05 * (zoom > 1) * since : 1;
 }
 
 export class FilmStage extends ReplayStage {
@@ -139,8 +147,9 @@ export class FilmStage extends ReplayStage {
     const { camera } = this;
     const hit = knock(shot, second);
     if (viewpoint !== null) {
-      const fov = this.fovOf(viewpoint);
-      this.eye(viewpoint, fov * (fov < FOV - 1 ? 1 : 1 - 0.055 * hit), this.round.dead(viewpoint, this.tick) ? [] : this.round.punch(viewpoint, this.tick));
+      const wide = this.fovOf(viewpoint);
+      const fov = (2 * Math.atan(Math.tan(radians(wide) / 2) / rush(shot, second)) * 180) / Math.PI;
+      this.eye(viewpoint, fov * (wide < FOV - 1 ? 1 : 1 - 0.055 * hit), this.round.dead(viewpoint, this.tick) ? [] : this.round.punch(viewpoint, this.tick));
     } else {
       const { at, pitch, yaw, roll, fov, focus, reach } = this.viewAt(shot, second);
       // Nobody holds a camera perfectly still.

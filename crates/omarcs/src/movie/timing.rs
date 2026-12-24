@@ -133,6 +133,7 @@ mod tests {
             caption: None,
             clock: None,
             xray: None,
+            zoom: None,
             music: None,
             sounds: Vec::new(),
             loud: 1.0,
