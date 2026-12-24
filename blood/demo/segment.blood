@@ -130,6 +130,9 @@ pub struct Segment {
     pub spots: Vec<Spot> = []
     pub voxels: Vec<u32> = []
     pub voxel_runs: Vec<Voxels> = []
+    /// See `facts/grids.blood`.
+    pub grown: Vec<Grown> = []
+    pub clouds: Vec<u8> = []
 }
 
 fn Segment.is_body(s: Segment, entity: u64) -> bool { entity < s.slots.len() && s.slots[entity].role == PAWN }

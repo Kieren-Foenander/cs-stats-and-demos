@@ -61,6 +61,12 @@ pub struct Spot {
 @derive(Copy)
 pub struct Voxels { pub life: u32, pub from: u32, pub to: u32 }
 
+/// A smoke whose cloud `facts` has grown already, and which of the clouds of the
+/// part that is, plus one. Zero if it has none.
+@repr(C)
+@derive(Copy)
+pub struct Grown { pub life: u32, pub cloud: u32 }
+
 /// First action and number of actions that are kept for each role.
 pub const FIRST_BODY: u8 = P_TEAM
 pub const FIRST_CONTROLLER: u8 = C_STEAM_ID

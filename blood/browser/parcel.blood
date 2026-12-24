@@ -10,7 +10,7 @@ namespace omarcs.browser
 @export("omarcs_shape")
 pub fn shape(part: u64, mut counts: [u32], mut sizes: [u32], mut numbers: [u32]) {
     let s: omarcs.demo.Segment = std.hot.box_take<omarcs.demo.Segment>(part)
-    let all: [(u64, u64); 29] = [
+    let all: [(u64, u64); 31] = [
         (s.names.text.len(), std.mem.size_of<u8>()),
         (s.names.ends.len(), std.mem.size_of<u32>()),
         (s.rows.ticks.len(), std.mem.size_of<i32>()),
@@ -40,6 +40,8 @@ pub fn shape(part: u64, mut counts: [u32], mut sizes: [u32], mut numbers: [u32])
         (s.spots.len(), std.mem.size_of<omarcs.demo.Spot>()),
         (s.voxels.len(), std.mem.size_of<u32>()),
         (s.voxel_runs.len(), std.mem.size_of<omarcs.demo.Voxels>()),
+        (s.grown.len(), std.mem.size_of<omarcs.demo.Grown>()),
+        (s.clouds.len(), std.mem.size_of<u8>()),
     ]
     for i in 0..all.len() {
         counts[i] = all[i].0.to_u32()
@@ -85,6 +87,8 @@ pub fn give(
     mut spots: [omarcs.demo.Spot],
     mut voxels: [u32],
     mut voxel_runs: [omarcs.demo.Voxels],
+    mut grown: [omarcs.demo.Grown],
+    mut clouds: [u8],
 ) {
     let s: omarcs.demo.Segment = std.hot.box_into_inner<omarcs.demo.Segment>(part)
     let _ = std.slice.copy_from(mut text, s.names.text.view_of())
@@ -116,6 +120,8 @@ pub fn give(
     let _ = std.slice.copy_from(mut spots, s.spots.view_of())
     let _ = std.slice.copy_from(mut voxels, s.voxels.view_of())
     let _ = std.slice.copy_from(mut voxel_runs, s.voxel_runs.view_of())
+    let _ = std.slice.copy_from(mut grown, s.grown.view_of())
+    let _ = std.slice.copy_from(mut clouds, s.clouds.view_of())
 }
 
 /// Makes a part of what `give` and `shape` gave elsewhere.
@@ -151,6 +157,8 @@ pub fn take(
     spots: [omarcs.demo.Spot],
     voxels: [u32],
     voxel_runs: [omarcs.demo.Voxels],
+    grown: [omarcs.demo.Grown],
+    clouds: [u8],
 ) -> u64 {
     std.hot.box_new(omarcs.demo.Segment {
         tick_rows: numbers[0].to_u64(), logged: numbers[2] != 0, last_logged: numbers[3].to_i32(),
@@ -182,5 +190,7 @@ pub fn take(
         spots: spots.to_vec(),
         voxels: voxels.to_vec(),
         voxel_runs: voxel_runs.to_vec(),
+        grown: grown.to_vec(),
+        clouds: clouds.to_vec(),
     })
 }

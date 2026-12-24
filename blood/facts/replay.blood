@@ -396,7 +396,7 @@ priv fn Replay.add_grenade(mut r: Replay, h: History, life: Life, thrown_as: u8,
     for i in 0..s.steps.len() { if s.steps[i].value.to_i32() > 0 { r.bounces.push(s.steps[i].tick) } }
 
     let cloud_number: u32 = 0
-    if h.voxels(life, mut s.bytes) && cloud(s.bytes.view_of(), mut s.cloud) {
+    if h.cloud(life, mut s.bytes, mut s.cloud) {
         r.clouds.push_bytes(s.cloud.view_of())
         cloud_number = (r.clouds.len() / CLOUD).to_u32()
     }

@@ -1,0 +1,104 @@
+namespace omarcs.facts
+
+// The grids that smokes grow in, as the Demo sends them: some bytes now and then,
+// and how many there are.
+//
+// Whoever reads a part can grow its clouds right away. That is half of the work
+// on a replay, which otherwise has to wait for all parts. A smoke that was there
+// when one part ended and the next one began is in both. Then a cloud holds if
+// its part knows as much about the grid as all of them together.
+
+/// Adds what a part knows about the grid of one of its lives.
+priv fn add_grid(s: omarcs.demo.Segment, life: u32, mut out: Vec<u8>) {
+    for run in s.voxel_runs {
+        if run.life != life { continue }
+        for i in run.from.to_u64()..run.to.to_u64() {
+            let v: u32 = s.voxels[i]
+            let index: u64 = (v >> 8).to_u64()
+            while out.len() <= index { out.push(0) }
+            out[index] = (v & 255).to_u8()
+        }
+    }
+}
+
+/// How long a part last said that the grid of a life is.
+priv fn grid_length(s: omarcs.demo.Segment, life: u32) -> Option<u64> {
+    let cell: u64 = s.lives[life.to_u64()].cells.to_u64() + (omarcs.demo.T_VOXEL_SIZE - omarcs.demo.FIRST_THING).to_u64()
+    let at: u32 = s.cells[cell].last
+    if at == 0 { return .None }
+    let length: u64 = s.changes[(at - 1).to_u64()].value.to_u64()
+    .Some(if length > 0x7fff_ffff { 0 } else { length })
+}
+
+/// The grid as far as one part knows it.
+priv fn grid_in(s: omarcs.demo.Segment, life: u32, mut out: Vec<u8>) {
+    out.clear()
+    add_grid(s, life, mut out)
+    out.truncate(grid_length(s, life) ?? 0)
+}
+
+/// Which cloud a life has in its part, zero if none grew. Nothing if nobody tried.
+priv fn cloud_in(s: omarcs.demo.Segment, life: u32) -> Option<u32> {
+    for g in s.grown { if g.life == life { return .Some(g.cloud) } }
+    .None
+}
+
+/// Grows the clouds of a part.
+pub fn grow_clouds(mut s: omarcs.demo.Segment) {
+    let grid: Vec<u8> = []
+    let grown: Vec<u8> = []
+    for i in 0..s.voxel_runs.len() {
+        let life: u32 = s.voxel_runs[i].life
+        if cloud_in(s, life) is .Some(_) { continue }
+        grid_in(s, life, mut grid)
+        let number: u32 = 0
+        if cloud(grid.view_of(), mut grown) {
+            s.clouds.append_copy(grown)
+            number = (s.clouds.len() / CLOUD).to_u32()
+        }
+        s.grown.push(omarcs.demo.Grown { life, cloud: number })
+    }
+}
+
+/// The cloud of a smoke. False if it has none.
+fn History.cloud(h: History, life: Life, mut grid: Vec<u8>, mut out: Vec<u8>) -> bool {
+    grid.clear()
+    let length: u64 = 0
+    // How many parts know anything about the grid, and the last that has some of it.
+    let knowing: u32 = 0
+    let last: Option<Piece> = .None
+    let at: u32 = life.first
+    while at != 0 {
+        let piece: Piece = h.pieces[(at - 1).to_u64()]
+        let p: u64 = piece.part.to_u64()
+        let said: Option<u64> = grid_length(h.parts[p], piece.life)
+        let has_some: bool = h.parts[p].voxel_runs.any { run => run.life == piece.life }
+        if has_some { last = .Some(piece) }
+        if has_some || said is .Some(_) { knowing += 1 }
+        length = said ?? length
+        at = piece.next
+    }
+    let .Some(piece) = last else { return false }
+    let p: u64 = piece.part.to_u64()
+    let early: Option<u32> = cloud_in(h.parts[p], piece.life)
+    if knowing > 1 || early is .None {
+        at = life.first
+        while at != 0 {
+            let piece: Piece = h.pieces[(at - 1).to_u64()]
+            add_grid(h.parts[piece.part.to_u64()], piece.life, mut grid)
+            at = piece.next
+        }
+        grid.truncate(length)
+        if early is .Some(_) {
+            let its: Vec<u8> = []
+            grid_in(h.parts[p], piece.life, mut its)
+            if !std.bytes.eq(its.view_of(), grid.view_of()) { early = .None }
+        }
+    }
+    let .Some(number) = early else { return cloud(grid.view_of(), mut out) }
+    if number == 0 { return false }
+    let from: u64 = (number - 1).to_u64() * CLOUD
+    out.clear()
+    out.push_bytes(h.parts[p].clouds.view_of()[from..from + CLOUD])
+    true
+}

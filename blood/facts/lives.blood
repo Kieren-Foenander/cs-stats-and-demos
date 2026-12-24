@@ -27,7 +27,7 @@ pub struct Life {
 }
 
 @derive(Copy)
-priv struct Piece { part: u32, life: u32, next: u32 = 0 }
+struct Piece { part: u32, life: u32, next: u32 = 0 }
 
 /// All parts of a Demo, and how the lives in them belong together.
 pub struct History {
@@ -392,34 +392,4 @@ priv fn arrive(mut kept: omarcs.demo.Spot, next: omarcs.demo.Spot, mut out: Vec<
     let at: [f32; 3] = [0.0, 0.0, 0.0]
     for axis in 0..3u64 { at[axis] = omarcs.demo.corner(kept.cell[axis]) + kept.inside[axis] }
     out.push(PointStep { tick: next.tick, at })
-}
-
-/// The bytes of a smoke's grid, as long as the server said it was. False if
-/// there never were any.
-pub fn History.voxels(h: History, life: Life, mut out: Vec<u8>) -> bool {
-    out.clear()
-    let any: bool = false
-    let at: u32 = life.first
-    while at != 0 {
-        let piece: Piece = h.pieces[(at - 1).to_u64()]
-        let p: u64 = piece.part.to_u64()
-        for r in 0..h.parts[p].voxel_runs.len() {
-            let run: omarcs.demo.Voxels = h.parts[p].voxel_runs[r]
-            if run.life != piece.life { continue }
-            for i in run.from.to_u64()..run.to.to_u64() {
-                let v: u32 = h.parts[p].voxels[i]
-                let index: u64 = (v >> 8).to_u64()
-                while out.len() <= index { out.push(0) }
-                out[index] = (v & 255).to_u8()
-                any = true
-            }
-        }
-        at = piece.next
-    }
-    let sizes: Vec<Step> = []
-    h.steps(life, omarcs.demo.T_VOXEL_SIZE, SAME_BITS, mut sizes)
-    let size: u64 = if sizes.len() > 0 { sizes[sizes.len() - 1].value.to_u64() } else { 0 }
-    if size > 0x7fff_ffff { size = 0 }
-    if out.len() > size { out.truncate(size) }
-    any
 }

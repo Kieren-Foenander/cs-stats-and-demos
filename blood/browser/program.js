@@ -10,7 +10,7 @@ const TICK_WIDTHS = [4, 2, 8, 1, 1, 4, 4, 4, 4, 4, 4, 4, 2, 2, 1, 8, 4];
 /** Which of them does not have a value for each row, and where the weapon in hand is. */
 const SPOTTED_BY = 15;
 const WEAPON = 13;
-const LISTS = 29;
+const LISTS = 31;
 
 const round = (bytes) => Math.ceil(bytes / 16) * 16;
 

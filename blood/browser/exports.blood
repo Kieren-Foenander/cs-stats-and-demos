@@ -196,6 +196,7 @@ pub fn end(begun: u64, mut rows: [u64]) -> u64 {
     if broken { return 0 }
     let s: omarcs.demo.Segment = reader.done()
     if !sure && (s.odd || (s.end != to && to != last)) { return 0 }
+    omarcs.facts.grow_clouds(mut s)
     let all: omarcs.demo.Rows = move s.rows
     s.rows = omarcs.demo.Rows { len: all.len, ticks: all.ticks.clone(), stretches: all.stretches.clone(), lanes: all.lanes.clone() }
     rows[0] = std.hot.box_new(move all)
