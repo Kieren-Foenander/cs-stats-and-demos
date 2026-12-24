@@ -237,9 +237,11 @@ fn key(file: &Path) -> Result<String> {
         .collect())
 }
 
-/// The second of a track that the last kill belongs on: its biggest moment.
+/// The second of a track that the last kill belongs on: its last drop, as the
+/// movie already begins with the biggest.
 pub fn drop(music: &Music) -> Option<f32> {
-    tune(&music.track).ok()?.best
+    let tune = tune(&music.track).ok()?;
+    tune.drops.last().copied().or(tune.best)
 }
 
 /// The piece for a movie nobody chose music for.

@@ -24,19 +24,19 @@ const WORTH = /^(mainmenu|roundmvpanthem(_\d+)?|bombplanted|startofmatch|endofma
 /** Samples a second that are plenty to find beats in. */
 const RATE = 22050;
 /**
- * The hardest ones with a clear drop on a steady beat, picked by measuring all
- * of them: how much louder the drop is than what comes before it, how loud it
- * stays and how much happens.
+ * Full and loud from the first second, also on small speakers, with a build and
+ * a clear drop on a steady beat: picked by measuring all of them above 300 Hz
+ * and listening to the best.
  */
 const RECOMMENDED = [
-  { track: "noisia_01/mainmenu", bpm: 115, mood: "dark and spacious: eerie tones, then a huge sparse bass; its MVP anthem is short and vicious" },
-  { track: "sarahschachner_01/mainmenu", bpm: 120, mood: "sly: a lonely brass figure, then a heavy low end" },
-  { track: "seanmurray_01/mainmenu", bpm: 145, mood: "cinematic: machines and a growl that open into a full orchestra" },
-  { track: "selectiveresponse_01/mainmenu", bpm: 150, mood: "relentless: fades to nothing, then four hits a bar at full force" },
-  { track: "borne_01/mainmenu", bpm: 140, mood: "busy and loud, with an early drop after a short build" },
-  { track: "skog_01/mainmenu", bpm: 110, mood: "heavy and dense, a short quiet start and then a wall of sound to the end" },
+  { track: "fool_01/mainmenu", bpm: 110, mood: "bright synth riff over a hard backbeat; a long snare build at 146 into an enormous second drop at 157" },
+  { track: "shockone_01/mainmenu", bpm: 117, mood: "fast and aggressive, a build at 143 into its biggest drop at 154" },
+  { track: "twerl_01/mainmenu", bpm: 116, mood: "melodic and euphoric, full from the start" },
   { track: "isoxo_01/mainmenu", bpm: 126, mood: "driving: one held breath, then the drop and no let-up" },
-  { track: "scarlxrd_01/mainmenu", bpm: 102, mood: "slow and brutal, the biggest drop comes late" },
+  { track: "skog_01/mainmenu", bpm: 110, mood: "heavy and dense, a short quiet start and then a wall of sound to the end" },
+  { track: "selectiveresponse_01/mainmenu", bpm: 150, mood: "relentless: fades to nothing, then four hits a bar at full force" },
+  { track: "seanmurray_01/mainmenu", bpm: 145, mood: "cinematic: machines and a growl that open into a full orchestra" },
+  { track: "noisia_01/mainmenu", bpm: 115, mood: "dark and sparse, with almost nothing small speakers can play in its first half minute" },
 ];
 
 /** Every kit, `{ kit, name, pieces: { mainmenu: seconds, … } }`, by name. */

@@ -44,6 +44,8 @@ pub struct Score {
     #[serde(skip)]
     pub files: Vec<PathBuf>,
     pub parts: Vec<Part>,
+    /// Every beat, in seconds of film.
+    pub beats: Vec<f32>,
 }
 
 /// A stretch in which the music does one thing.
@@ -325,7 +327,7 @@ fn compose(
     {
         let start = music
             .start
-            .unwrap_or_else(|| opening(&script.shots, &shelf.tracks[file].1, kills));
+            .unwrap_or_else(|| opening(&shelf.tracks[file].1));
         music.start = Some(start);
         let part = Part {
             file,
@@ -385,7 +387,17 @@ fn compose(
         now += Clock::new(shot).length();
     }
     notes.append(&mut shelf.notes);
+    let heard = parts
+        .iter()
+        .enumerate()
+        .flat_map(|(index, part)| {
+            let until = parts.get(index + 1).map_or(now, |next| next.start);
+            let beats = shelf.beats(part).into_iter();
+            beats.take_while(move |beat| *beat < until - 0.01)
+        })
+        .collect();
     (!parts.is_empty()).then(|| Score {
+        beats: heard,
         files: shelf
             .tracks
             .into_iter()
@@ -395,26 +407,15 @@ fn compose(
     })
 }
 
-/// Where a track has to start for the first kill to land where it opens up.
-fn opening(shots: &[Shot], tune: &Tune, kills: &[i32]) -> f32 {
-    let mut now = 0.0;
-    let first = shots.iter().find_map(|shot| {
-        let clock = Clock::new(shot);
-        let kill = kills
-            .iter()
-            .find(|kill| (shot.from..=shot.to).contains(kill));
-        let at = kill.map(|kill| now + clock.second(*kill as f32));
-        now += clock.length();
-        at
-    });
-    first
-        .and_then(|first| {
-            tune.best
-                .iter()
-                .chain(&tune.drops)
-                .map(|drop| drop - first)
-                .find(|start| *start >= 0.0)
-        })
+/// Where a movie begins in a track: right where it opens up, unless that is so
+/// late that little of it would be left.
+fn opening(tune: &Tune) -> f32 {
+    let last = tune.beats.last().copied().unwrap_or(0.0);
+    tune.best
+        .iter()
+        .chain(&tune.drops)
+        .copied()
+        .find(|drop| last - drop > 60.0)
         .unwrap_or(0.0)
 }
 

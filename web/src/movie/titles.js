@@ -20,6 +20,8 @@ const AMBER = "#ffb52e";
 /** How long the clock stands still when the bomb is planted, and a kill is listed, in seconds. */
 const HELD = 1.7;
 const LISTED = 7;
+/** Shots go back at most this many ticks to show a kill again. */
+const AGAIN = 192;
 /** How long titles take to come and go, in seconds. */
 const COME = 0.28;
 const GO = 0.22;
@@ -100,7 +102,33 @@ export class Titles {
     return width;
   }
 
-  caption({ caption: { text, small, style }, seconds: all, said }, now, hero) {
+  /** A word that lands `since` seconds ago: too big at first, its colors apart, the last one out of blue. */
+  slam(word, x, size, since, last) {
+    const { draw, unit } = this;
+    const far = Math.exp(-since / 0.07);
+    const scale = 1 + (last ? 2.4 : 1.5) * Math.exp(-since / 0.045) + 0.07 * Math.exp(-since / 0.2);
+    draw.save();
+    draw.translate(x, -size * 0.36 * unit);
+    draw.scale(scale, scale);
+    draw.translate(0, size * 0.36 * unit);
+    const look = { weight: 900, align: "center", wide: 125, space: -2 };
+    const alpha = draw.globalAlpha * Math.min(1, since / 0.05);
+    if (far > 0.02) {
+      draw.globalCompositeOperation = "lighter";
+      for (const [way, color] of [[-1, "#ff2a6d"], [1, "#19e3ff"]]) {
+        draw.globalAlpha = alpha * Math.min(1, far * 1.6);
+        this.text(word, way * (6 + 34 * far) * unit, 0, size, { ...look, color, shadow: 0 });
+      }
+      draw.globalCompositeOperation = "source-over";
+    }
+    draw.globalAlpha = alpha;
+    const cold = last ? Math.exp(-since / 0.16) : 0;
+    const color = `rgb(${[30, 120, 255].map((part) => Math.round(255 + (part - 255) * cold)).join(",")})`;
+    this.text(word, 0, 0, size, { ...look, color, shadow: 0.6 });
+    draw.restore();
+  }
+
+  caption({ caption: { text, small, style }, seconds: all, said, start }, now, hero) {
     const { draw, unit } = this;
     const [width, height] = this.reel.size;
     const [second, seconds] = [now - said, all - said];
@@ -123,16 +151,26 @@ export class Titles {
         this.text(small.toUpperCase(), width / 2 + 5 * unit, y + 62 * unit, 32, { weight: 600, align: "center", space: 10 });
       }
     } else {
-      // Lands big and stays, growing only a little.
-      const scale = 1 + 1.6 * (1 - out(second / 0.16)) + 0.05 * (second / seconds);
       // Beside the hero, on the side with more room.
       const words = text.toUpperCase();
-      const size = Math.min(190, (190 * width * 0.6) / this.wide(words, 190));
-      const half = this.wide(words, size) / 2 + 60 * unit;
+      const size = Math.min(210, (210 * width * 0.62) / this.wide(words, 210));
+      const all = this.wide(words, size);
+      const half = all / 2 + 60 * unit;
       const middle = width * (Math.abs(hero - 0.5) < 0.06 ? 0.5 : hero > 0.5 ? 0.36 : 0.64);
-      draw.translate(Math.max(half, Math.min(width - half, middle)), height * 0.56);
-      draw.scale(scale, scale);
-      this.text(words, 0, 0, size, { weight: 900, align: "center", wide: 125, space: -2 });
+      draw.translate(Math.max(half, Math.min(width - half, middle)), height * 0.58);
+      const steady = 1 + 0.06 * (second / seconds);
+      draw.scale(steady, steady);
+      // One word with every beat, each landing hard.
+      const parts = words.split(" ");
+      const beats = (this.reel.music?.beats ?? []).filter((beat) => beat > start + said + 0.2).map((beat) => beat - start - said);
+      const gap = this.wide(`${parts[0]} ${parts[0]}`, size) - 2 * this.wide(parts[0], size);
+      let x = -all / 2;
+      parts.forEach((part, index) => {
+        const room = this.wide(part, size);
+        const since = second - (index ? beats[index - 1] ?? index * 0.3 : 0);
+        if (since >= 0) this.slam(part, x + room / 2, size, since, index > 0 && index === parts.length - 1);
+        x += room + gap;
+      });
       if (small) this.text(small, 0, 62 * unit, 34, { weight: 600, align: "center" });
     }
     draw.restore();
@@ -243,20 +281,28 @@ export class Titles {
   }
 
   /** The hero's kills of the round so far, piling up, and who was lost just now. */
-  feed(shot, tick) {
+  feed(shot, now) {
+    // Seen once more from elsewhere, a kill is listed already.
+    const { shots } = this.reel;
+    const before = shots.slice(0, shots.indexOf(shot)).filter(({ round }) => round === shot.round).map(({ ticks }) => ticks.at(-1));
+    const tick = Math.max(now, ...before.filter((end) => end - now < AGAIN));
     const { draw, unit, match, reel } = this;
     const round = this.rounds.get(shot.round);
     const mine = match.players[reel.hero].steamId;
     const ours = round.sides[reel.hero] === 2 ? "T" : "CT";
     const mineToo = (kill) => kill.attacker === mine && kill.victimSide !== kill.attackerSide;
-    const seen = round.about.kills.filter((kill) => kill.tick <= tick && tick - kill.tick < (LISTED + 0.4) * 64 && (mineToo(kill) || (reel.look.losses && kill.victimSide === ours))).slice(-7);
+    // With the last of them all of the hero's kills come back.
+    const own = round.about.kills.filter(mineToo);
+    const last = own.length > 2 ? own.at(-1).tick : Infinity;
+    const age = (kill) => (tick >= last && mineToo(kill) ? tick - last : tick - kill.tick) / 64;
+    const seen = round.about.kills.filter((kill) => kill.tick <= tick && (tick >= last ? mineToo(kill) : age(kill) < LISTED + 0.4 && (mineToo(kill) || (reel.look.losses && kill.victimSide === ours)))).slice(-7);
     const name = (steamId) => match.players.find((player) => player.steamId === steamId)?.name ?? "";
     const [high, gap, size] = [38, 7, 21];
     let y = this.bar + 40 * unit;
     // It has said what it had to once the round is over.
-    const gone = 1 - out((tick - round.about.end) / 64 / 0.6);
+    const gone = tick >= last ? 1 : 1 - out((tick - round.about.end) / 64 / 0.6);
     for (const kill of seen) {
-      const age = (tick - kill.tick) / 64;
+      const old = age(kill);
       const icons = [NAMES[kill.weapon] ?? kill.weapon, kill.headshot && "headshot", kill.throughWall && "penetrate", kill.throughSmoke && "smoke_kill", kill.attackerBlind && "blind_kill", kill.noScope && "noscope"].filter(Boolean).map((icon) => this.icons.get(icon)).filter(Boolean);
       draw.font = `700 ${size * unit}px ${FACE}`;
       draw.letterSpacing = "0px";
@@ -269,8 +315,8 @@ export class Titles {
       const width = left + right + pictures.reduce((sum, wide) => sum + wide + pad * 0.7, 0) + pad * 2.6;
       let x = reel.size[0] - 40 * unit - width;
       draw.save();
-      draw.globalAlpha = out(age / 0.12) * gone * Math.min(1, Math.max(0, (LISTED + 0.4 - age) / 0.4));
-      x += (1 - out(age / 0.18)) * 40 * unit;
+      draw.globalAlpha = out(old / 0.12) * gone * (tick >= last ? 1 : Math.min(1, Math.max(0, (LISTED + 0.4 - old) / 0.4)));
+      x += (1 - out(old / 0.18)) * 40 * unit;
       draw.beginPath();
       draw.roundRect(x, y, width, high * unit, 5 * unit);
       draw.fillStyle = "rgba(8,8,10,0.72)";

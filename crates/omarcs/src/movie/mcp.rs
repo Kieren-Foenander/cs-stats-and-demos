@@ -45,10 +45,10 @@ What makes one good is what makes a montage good:
 - Music drives it from the first second to the last and never stops. Cuts and kills land on its beat; `sync` does \
 that. Pick a track that is full and loud, not a sparse one, and put its biggest drop on the hardest kill.
 - Every shot is somebody doing something. Cut out whatever is not; never speed through it.
-- Let the pictures speak. No explaining: no names, distances, or what the bomb does. The only words are the title, \
-\"1 vs 2\" as a punch on a beat when the hero is alone, and a word such as ACE after the last kill.
-- Show each kill out of the hero's eyes, whole: finding them, aiming, hitting. Between kills go outside: low, close, \
-moving, with a whip into the next one.
+- Let the pictures speak. No explaining: no names, distances, or what the bomb does. The only words are \
+\"1 vs 2\" as a punch when the hero is alone: each word lands on a beat. Add a title only if the user wants one.
+- Show each kill out of the hero's eyes, whole: finding them, aiming, hitting. Then for a second where it hit, at 0.3 \
+or slower. Between kills go outside: low, close, moving, with a whip into the next one.
 - If the hero had to wait for the last one, build it up: cut on the beat between the hero and whoever is coming, each \
 shot shorter than the one before, with `clock: wall` so that the time runs out on the walls around them. The music \
 builds under it and drops on the kill.

@@ -81,8 +81,8 @@ pub enum Grade {
 pub struct Music {
     /// `kit/piece` of a CS2 music kit, or the path of an audio file.
     pub track: String,
-    /// Seconds into the track where the movie starts. Left out, the first kill
-    /// lands where the music opens up.
+    /// Seconds into the track where the movie starts. Left out, it
+    /// starts where the music opens up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<f32>,
     #[serde(default = "full")]

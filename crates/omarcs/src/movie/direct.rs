@@ -92,16 +92,16 @@ pub fn direct(set: &Set, match_id: &str, highlights: &[&Highlight], wish: Wish) 
             _ => "One shot",
         });
     let place = map_title(&set.facts.map);
-    let title = wish.title.unwrap_or_else(|| name.clone());
-    if let Some(caption) = shots.first_mut().and_then(|shot| shot.caption.as_mut()) {
-        caption.text.clone_from(&title);
-        // Without giving away how it ends.
-        caption.small = if let [only] = highlights {
-            format!("{place} · Round {}", only.round)
-        } else {
-            place.clone()
-        };
+    // A title only if somebody asked for one.
+    if let Some((title, shot)) = wish.title.clone().zip(shots.first_mut()) {
+        shot.caption = Some(Caption {
+            text: title,
+            small: String::new(),
+            style: CaptionStyle::Title,
+            at: None,
+        });
     }
+    let title = wish.title.unwrap_or(name);
     Ok(Script {
         id: String::new(),
         title,
@@ -178,20 +178,8 @@ impl Story<'_> {
                     });
                 }
             }
+            self.impact(run[run.len() - 1], last);
             before = end + 38;
-        }
-        // Once more from outside, if there was not much else to show.
-        if count == 1 && !waited {
-            let kill = runs[0][runs[0].len() - 1].tick;
-            if let Some(shot) = self.shot(
-                kill - 4,
-                kill + 8,
-                Camera::Bullet { tick: kill },
-                0.11,
-                "With the last bullet",
-            ) {
-                shot.enter = Enter::Flash;
-            }
         }
         self.close(before);
     }
@@ -304,24 +292,8 @@ impl Story<'_> {
             ]);
             self.shots.extend(shot);
         }
-        let round = self.round.number;
         if let Some(shot) = self.shots.first_mut() {
-            shot.enter = Enter::Fade;
-            shot.caption = Some(if first {
-                Caption {
-                    text: String::new(),
-                    small: String::new(),
-                    style: CaptionStyle::Title,
-                    at: None,
-                }
-            } else {
-                Caption {
-                    text: format!("Round {round}"),
-                    small: String::new(),
-                    style: CaptionStyle::Corner,
-                    at: None,
-                }
-            });
+            shot.enter = Enter::Flash;
         }
     }
 
@@ -569,13 +541,40 @@ impl Story<'_> {
         }
     }
 
-    /// What it was, and how the round ended.
-    fn close(&mut self, from: i32) {
-        let text = match self.kills.len() {
-            5.. => "ACE".to_owned(),
-            1 => return,
-            count => format!("{count}K"),
+    /// A kill once more from where it hit, very slowly: the last one along with
+    /// the bullet.
+    fn impact(&mut self, kill: &KillFact, last: bool) {
+        let Some(victim) = kill.victim.map(|victim| victim.0.to_string()) else {
+            return;
         };
+        let (from, to) = (kill.tick - 5, kill.tick + 18);
+        let note = "Where it hit";
+        let bullet = Camera::Bullet { tick: kill.tick };
+        let shot = self.best([
+            self.plan(
+                kill.tick - 4,
+                kill.tick + 10,
+                bullet,
+                0.2,
+                "With the bullet",
+            )
+            .filter(|_| last),
+            self.plan(from, to, follow(&victim, None), 0.3, note),
+            self.plan(from, to, tripod(&victim), 0.3, note),
+        ]);
+        if let Some(mut shot) = shot {
+            if last {
+                shot.enter = Enter::Flash;
+            }
+            self.shots.push(shot);
+        }
+    }
+
+    /// The player afterwards, and how the round ended.
+    fn close(&mut self, from: i32) {
+        if self.kills.len() < 2 {
+            return;
+        }
         let defused = self.moment(
             Some(self.set.hero),
             BombMoment::Defused,
@@ -596,12 +595,11 @@ impl Story<'_> {
         });
         let mut now = (from + 80).min(began.unwrap_or(i32::MAX));
         if self.set.alive(self.set.hero, now)
-            && let Some(mut shot) = self.best([
-                self.plan(from, now, follow(HERO, None), 0.8, "What it was"),
-                self.plan(from, now, tripod(HERO), 0.8, "What it was"),
+            && let Some(shot) = self.best([
+                self.plan(from, now, follow(HERO, None), 0.8, "The player"),
+                self.plan(from, now, tripod(HERO), 0.8, "The player"),
             ])
         {
-            shot.caption = Some(punch(&text));
             self.shots.push(shot);
         }
         if let Some((began, end)) = began.zip(defused) {
@@ -821,11 +819,13 @@ mod tests {
             let shown = script
                 .shots
                 .iter()
+                .filter(|shot| matches!(shot.camera, Camera::Eyes { .. }))
                 .filter(|shot| (shot.from..=shot.to).contains(&kill));
             assert_eq!(shown.count(), 1, "kill at {kill}");
         }
+        // Only an impact goes back in time.
         for shots in script.shots.windows(2) {
-            assert!(shots[0].from < shots[1].from && shots[0].to <= shots[1].from + 1);
+            assert!(shots[0].to <= shots[1].from + 1 || shots[1].speed < 0.5);
         }
         for shot in &script.shots {
             if let Camera::Eyes { who } = &shot.camera {
@@ -844,12 +844,6 @@ mod tests {
         assert!(cues.iter().all(|cue| cue.volume.is_none()));
         // Nothing is sped up, and nothing explains itself.
         assert!(script.shots.iter().all(|shot| shot.speed <= 1.0));
-        let words = script
-            .shots
-            .iter()
-            .filter_map(|shot| shot.caption.as_ref())
-            .map(|caption| caption.text.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(words, ["Player 1", "3K"]);
+        assert!(script.shots.iter().all(|shot| shot.caption.is_none()));
     }
 }
