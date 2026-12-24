@@ -139,6 +139,8 @@ calls! {
             }
             ["icon", folder, name] => Answer::Bytes(game.icon(folder, name)?.bytes),
             ["art", map, height, view] => Answer::Bytes(game.art(map, height, view)?.bytes),
+            ["figure", name] => Answer::Bytes(game.figure(name)?),
+            ["sound", ref name @ ..] => Answer::Bytes(game.sound(&name.join("/"))?),
             ["radar", map] => Answer::Json(game.radar(map)?),
             ["names", ref folder @ ..] => Answer::Json(json!(game.names(&folder.join("/"))?)),
             _ => bail!("nothing in the game is called {address}"),

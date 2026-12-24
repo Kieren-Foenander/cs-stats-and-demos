@@ -28,40 +28,9 @@ const game = [
 ].find(existsSync);
 const exporter = process.env.OMARCS_VRF ?? join(data, "vrf-21.2/Source2Viewer-CLI");
 
-const PLAYERS = { ct: "ctm_sas", t: "tm_phoenix" };
+// Rust makes the same models for the public website, by the same names (crates/omarcs/src/game/figure.rs).
+const { players: PLAYERS, guns: GUNS, parts: PARTS, kicks: KICKS } = JSON.parse(await readFile(new URL("../../crates/omarcs/src/game/guns.json", import.meta.url), "utf8"));
 const THROWN = ["grenade/_default_grenade", "grenade"];
-/**
- * What a gun's model is called, then the folder and ending of its first-person
- * clips, and of its third-person ones where those are named differently.
- */
-const GUNS = {
-  ak47: ["rif", "rifle/rifle_ak", "ak"], aug: ["rif", "rifle/rifle_aug"], famas: ["rif", "rifle/rifle_famas"], galilar: ["rif", "rifle/rifle_galilar"],
-  m4a1_silencer: ["rif", "rifle/_default_rifle", "rifle", "rifle/rifle_m4a1_silencer", "m4a1s"], m4a4: ["rif", "rifle/rifle_m4a4"], sg556: ["rif", "rifle/rifle_sg556"],
-  awp: ["snip", "rifle/rifle_awp"], g3sg1: ["snip", "rifle/rifle_g3sg1"], scar20: ["snip", "rifle/rifle_scar20", "scar20", "rifle/rifle_scar"], ssg08: ["snip", "rifle/rifle_ssg08"],
-  bizon: ["smg", "rifle/rifle_bizon"], mac10: ["smg", "rifle/rifle_mac10"], mp5sd: ["smg", "rifle/rifle_mp5sd"], mp7: ["smg", "rifle/rifle_mp7"],
-  mp9: ["smg", "rifle/rifle_mp9"], p90: ["smg", "rifle/rifle_p90"], ump45: ["smg", "rifle/rifle_ump45"],
-  mag7: ["shot", "rifle/rifle_mag7"], nova: ["shot", "rifle/rifle_nova"], sawedoff: ["shot", "rifle/rifle_sawedoff"], xm1014: ["shot", "rifle/rifle_xm1014"],
-  m249: ["mach", "rifle/rifle_m249"], negev: ["mach", "rifle/rifle_negev"],
-  cz75a: ["pist", "pistol/pistol_cz75a"], deagle: ["pist", "pistol/pistol_deagle"], elite: ["pist", "pistol/pistol_elite"], fiveseven: ["pist", "pistol/pistol_fiveseven"],
-  glock18: ["pist", "pistol/pistol_glock18", "glock", "pistol/pistol_glock"], hkp2000: ["pist", "pistol/pistol_hkp2000", "hkp"], p250: ["pist", "pistol/pistol_p250"],
-  revolver: ["pist", "pistol/pistol_revolver"], taser: ["pist", "pistol/pistol_taser"], tec9: ["pist", "pistol/pistol_tec9"],
-  usp_silencer: ["pist", "pistol/_default_pistol", "pistol", "pistol/pistol_usp", "usp"],
-  knife_ct: ["knife/knife_default_ct/weapon_knife_default_ct", "knife/_default_knife", "knife", "knife/default_ct", "default_ct"],
-  knife_t: ["knife/knife_default_t/weapon_knife_default_t", "knife/knife_default_t", "default_t", "knife/default_t"],
-  hegrenade: ["grenade/hegrenade/weapon_hegrenade", "grenade/grenade_hegrenade", "hegrenade", ...THROWN], flashbang: ["grenade/flashbang/weapon_flashbang", "grenade/grenade_flashbang", "flashbang", ...THROWN],
-  smokegrenade: ["grenade/smokegrenade/weapon_smokegrenade", "grenade/grenade_smokegrenade", "smoke", ...THROWN], decoy: ["grenade/decoy/weapon_decoy", "grenade/_default_grenade", "grenade"],
-  molotov: ["grenade/molotov/weapon_molotov", "grenade/grenade_molotov"], incendiary: ["grenade/incendiary/weapon_incendiarygrenade", "grenade/grenade_incendiary", "incendiary", ...THROWN],
-  c4: ["c4/weapon_c4", "equipment/c4", "c4"],
-};
-const KNIVES = ["bayonet", "bowie", "butterfly", "canis", "cord", "css", "falchion", "flip", "gut", "karambit", "kukri", "m9", "navaja", "outdoor", "push", "skeleton", "stiletto", "tactical", "talon", "ursus"];
-for (const name of KNIVES) GUNS[`knife_${name}`] = [`knife/knife_${name}/weapon_knife_${name}`, `knife/knife_${name}`];
-/** Small parts that go on a gun. */
-const PARTS = {
-  stattrak: "weapons/models/shared/stattrak/stattrak_module", "stattrak-knife": "weapons/models/shared/stattrak/stattrak_module_knife",
-  nametag: "weapons/models/shared/nametag/nametag_module",
-};
-/** Whose third-person shot is not named like the rest. */
-const KICKS = { cz75a: "cz75", elite: "right1_elite" };
 /** What people do with a gun other than hold and shoot it, in first and in third person. */
 function moves(kind, folder, ending, outside, outsideEnding) {
   const [view, world] = ["anims/viewmodel", "anims/world"];

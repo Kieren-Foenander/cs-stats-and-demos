@@ -3,6 +3,7 @@
 mod archive;
 mod bytes;
 mod disk;
+mod figure;
 mod files;
 pub mod install;
 mod kv3;
@@ -12,6 +13,7 @@ mod meshopt;
 mod model;
 mod pictures;
 mod resource;
+mod sound;
 pub mod world;
 
 #[cfg(test)]

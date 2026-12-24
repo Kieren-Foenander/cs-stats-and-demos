@@ -57,7 +57,12 @@ pub struct Mesh {
     pub draws: Vec<Draw>,
     /// How many bones move each vertex.
     weights: i64,
+    /// The way back from each of its bones when it was made.
+    pub binds: Vec<[[f32; 4]; 3]>,
 }
+
+/// Which bones move each vertex, and how much of 255 each does.
+pub type Pulls = Vec<[Vec<[u16; 4]>; 2]>;
 
 pub struct Model {
     pub meshes: Vec<Mesh>,
@@ -88,6 +93,44 @@ impl Vertices {
                 let uv = self.get::<2>(field, vertex);
                 uv.iter().all(|value| *value > -0.001 && *value < 1.001)
             })
+        })
+    }
+
+    /// Four numbers of which the first three are a direction.
+    pub fn whole(&self, field: &Field, vertex: usize) -> [f32; 4] {
+        whole(self.get(field, vertex))
+    }
+
+    /// Numbers of `field` that are not to be read as parts of something.
+    fn counts(&self, field: &Field, vertex: usize) -> Result<[u16; 8]> {
+        let at = vertex * self.size + field.offset;
+        let bytes = |count: usize| {
+            std::array::from_fn(|place| {
+                if place < count {
+                    u16::from(self.data[at + place])
+                } else {
+                    0
+                }
+            })
+        };
+        let words = |count: usize| {
+            std::array::from_fn(|place| {
+                if place < count {
+                    self.word16(at + place * 2)
+                } else {
+                    0
+                }
+            })
+        };
+        Ok(match field.format {
+            28 | 30 => bytes(4),
+            // These say they are wider, but hold twice as many.
+            11 | 12 => bytes(8),
+            4 => words(8),
+            14 => words(4),
+            35 => words(2).map(|word| ((u32::from(word) * 255 + 32767) / 65535) as u16),
+            38 => words(2),
+            other => bail!("bones are written in a way that is not known ({other})"),
         })
     }
 
@@ -170,7 +213,7 @@ impl Field {
     /// How many numbers it has.
     pub fn parts(&self) -> usize {
         match self.format {
-            2 | 10..=14 | 28 | 30 => 4,
+            2 | 4 | 10..=14 | 28 | 30 => 4,
             6 => 3,
             16 | 34..=38 => 2,
             _ => 1,
@@ -179,7 +222,7 @@ impl Field {
 
     fn width(&self) -> usize {
         match self.format {
-            2 => 16,
+            2 | 4 => 16,
             6 => 12,
             10..=16 => 8,
             _ => 4,
@@ -372,9 +415,15 @@ impl Mesh {
             .flat_map(|object| object.get("m_drawCalls").list())
             .map(Draw::read)
             .collect::<Result<_>>()?;
+        let bones = data.get("m_skeleton").get("m_bones").list().iter();
+        let binds = bones.map(|bone| {
+            let [a, b, c, d, e, f, g, h, i, j, k, l] = bone.get("m_invBindPose").floats()?;
+            Some([[a, b, c, d], [e, f, g, h], [i, j, k, l]])
+        });
         Ok(Self {
             name,
             index,
+            binds: binds.collect::<Option<_>>().unwrap_or_default(),
             vertices,
             indices,
             draws,
@@ -406,6 +455,52 @@ impl Mesh {
                 Ok(corner)
             })
             .collect()
+    }
+
+    /// Which of a model's bones move these vertices. `bones` says which ones
+    /// those of the mesh are.
+    pub fn pulls(&self, list: &Vertices, bones: &[usize], used: &[usize]) -> Result<Option<Pulls>> {
+        let Some(places) = list.field("BLENDINDICES") else {
+            return Ok(None);
+        };
+        let weights = list
+            .field("BLENDWEIGHT")
+            .or_else(|| list.field("BLENDWEIGHTS"));
+        // Without weights all pull alike.
+        let most = (self.weights.clamp(1, 8)) as usize;
+        let alike = std::array::from_fn(|place| if place < most { 255 / most as u16 } else { 0 });
+        let mut pulls = vec![[Vec::new(), Vec::new()]; if most > 4 { 2 } else { 1 }];
+        for vertex in used {
+            let mut places = list.counts(places, *vertex)?;
+            let mut weights = match weights {
+                Some(field) => list.counts(field, *vertex)?,
+                None => alike,
+            };
+            for (place, weight) in places.iter_mut().zip(&mut weights) {
+                let bone = bones.get(usize::from(*place));
+                *place = match bone.filter(|_| *weight > 0) {
+                    Some(bone) => u16::try_from(*bone)?,
+                    None => 0,
+                };
+            }
+            // No bone may pull twice.
+            for later in (1..8).rev() {
+                if weights[later] == 0 {
+                    continue;
+                }
+                let first = places.iter().position(|place| *place == places[later]);
+                if let Some(first) = first.filter(|first| *first < later) {
+                    weights[first] += weights[later];
+                    (weights[later], places[later]) = (0, 0);
+                }
+            }
+            for (set, [some, pull]) in pulls.iter_mut().enumerate() {
+                let at = |all: &[u16; 8]| std::array::from_fn(|place| all[set * 4 + place]);
+                some.push(at(&places));
+                pull.push(at(&weights));
+            }
+        }
+        Ok(Some(pulls))
     }
 
     /// Whether bones move all of it.
@@ -539,6 +634,18 @@ impl Model {
         place
             .and_then(|place| self.looks[look].1.get(place))
             .map_or(material, |name| name)
+    }
+
+    /// Which of the model's bones those of a mesh are, by the model's `data`.
+    pub fn remap(data: &Kv, mesh: &Mesh) -> Option<Vec<usize>> {
+        let starts = data.get("m_remappingTableStarts").list();
+        let table = data.get("m_remappingTable").list();
+        let start = starts.get(mesh.index)?.index()?;
+        let end = starts.get(mesh.index + 1).and_then(Kv::index);
+        let bones = table.get(start..end.unwrap_or(table.len()))?;
+        // One that is not in the model finds nothing later on.
+        let bones = bones.iter().map(|bone| bone.index().unwrap_or(usize::MAX));
+        Some(bones.collect())
     }
 
     /// Whether a mesh hangs on bones instead of standing where it is put.

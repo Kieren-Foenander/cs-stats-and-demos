@@ -24,6 +24,11 @@ impl Resource {
         Ok(Self { file, blocks })
     }
 
+    /// Which way its kind of file is written.
+    pub fn version(&self) -> Result<u16> {
+        Ok((word(&self.file, 4)? >> 16) as u16)
+    }
+
     /// The name and length of every block.
     #[cfg(test)]
     pub fn names(&self) -> impl Iterator<Item = (String, usize)> {
@@ -40,6 +45,13 @@ impl Resource {
     pub fn named(&self, name: &[u8; 4]) -> Option<&[u8]> {
         let index = self.blocks.iter().position(|(other, ..)| other == name)?;
         self.block(index).ok()
+    }
+
+    /// What follows the part of the file that is kept in memory, such as the
+    /// sound of a sound.
+    pub fn rest(&self) -> &[u8] {
+        let start = word(&self.file, 0).unwrap_or(u32::MAX) as usize;
+        self.file.get(start..).unwrap_or_default()
     }
 
     /// The values in the block of that name.

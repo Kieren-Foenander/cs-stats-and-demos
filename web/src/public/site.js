@@ -8,6 +8,8 @@ import { kept } from "./shelf.js";
 const worker = () => new Worker("/worker.js", { type: "module" });
 /** A part of a map, or of the scenery around it. */
 const MAP = /^\/assets\/((?:de|cs|ar)_\w+?)(-sky)?\.(json|bin)$/;
+/** Anything else people wear, hold or hear, by what the engine calls it. */
+const THING = /^\/assets\/(?:([\w-]+)\.glb|sounds\/([\w/-]+)\.\w+)$/;
 const events = new EventTarget();
 let library = null;
 let game = null;
@@ -24,8 +26,8 @@ export function onGame(tell) {
   return () => events.removeEventListener("game", tell);
 }
 
-/** Asks a worker for a texture without a detour through the service worker, which would copy it. */
-const straight = (path) => path.startsWith("/api/texture/") ? new Promise((resolve) => {
+/** Asks a worker for a texture or a model without a detour through the service worker, which would copy it. */
+const straight = (path) => /^\/api\/texture\/|\.glb$/.test(path) ? new Promise((resolve) => {
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = ({ data: { status, body } }) => {
     port.close();
@@ -60,6 +62,10 @@ function route(address, port) {
   if (address.startsWith("/api/scene/")) return say(port, 200, { status: files ? "ready" : "flat" });
   if (/^\/api\/(texture|icon|art|radar)\//.test(address)) return files ? game.postMessage({ role: "game", address }, [port]) : say(port, 404, { error: "CS2 is not connected" });
   if (MAP.test(address)) return world(address, port);
+  if (THING.test(address)) {
+    const [, figure, sound] = address.match(THING);
+    return files ? game.postMessage({ role: "game", address: figure ? `/api/figure/${figure}` : `/api/sound/${sound}` }, [port]) : say(port, 404, { error: "CS2 is not connected" });
+  }
   if (address.startsWith("/api/")) return library.postMessage({ role: "demos", address }, [port]);
   say(port, 404, { error: `there is no ${address}` });
 }

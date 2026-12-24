@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::archive::Archive;
 use super::files::Files;
 use super::world::{self, World};
-use super::{disk, pictures};
+use super::{disk, figure, pictures, sound};
 
 pub struct Install {
     /// The folder that `csgo` and `core` are in.
@@ -99,6 +99,22 @@ impl Install {
             }
         }
         bail!("CS2 has no texture {name}")
+    }
+
+    /// A player, a gun or their movements as glTF, by the name the website
+    /// has for it.
+    pub fn figure(&self, name: &str) -> Result<Vec<u8>> {
+        let own = self.own()?;
+        let mut archives = vec![Arc::clone(&own)];
+        archives.extend(self.archive(&self.game.join("core/pak01_dir.vpk")).ok());
+        figure::read(&own, &Files::new(archives), name).with_context(|| name.to_owned())
+    }
+
+    /// A sound by its place in the game's folder of sounds.
+    pub fn sound(&self, name: &str) -> Result<Vec<u8>> {
+        let file = self.own()?.read(&format!("sounds/{name}.vsnd_c"))?;
+        let file = file.with_context(|| format!("CS2 has no sound {name}"))?;
+        sound::read(file).with_context(|| name.to_owned())
     }
 
     /// The names of the game's own files that start with `folder`.
