@@ -431,6 +431,7 @@ priv fn Segment.take_body(mut s: Segment, entity: u64, slot: Slot, action: u32, 
             P_MODEL => s.note_wide(cell, v.number)
             P_PUNCH => s.note_vector(cell, v.vector)
             P_PUNCH_SPEED => s.note_vector(cell, v.vector)
+            P_PUSH => s.note_vector(cell, v.vector)
             P_WEAPONS => s.note_element(cell, element(action, w.index), bits_of(v))
             P_ATTRIBUTE => s.note_element(cell, element(action, w.outer), bits_of(v))
             P_ATTRIBUTE_VALUE => s.note_element(cell, element(action, w.outer), if action & LENGTH_OF != 0 { bits_of(v) } else { v.f32().to_bits() })

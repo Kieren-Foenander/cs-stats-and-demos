@@ -206,6 +206,9 @@ fn replay(replay: &Replay, out: &mut Columns) {
     track(out, "tracks.punch", all.iter().map(|x| &x.punch), |out, name, values| {
         out.add(name, values.into_iter().flatten().copied());
     });
+    track(out, "tracks.push", all.iter().map(|x| &x.push), |out, name, values| {
+        out.add(name, values.into_iter().flatten().copied());
+    });
 
     items(&replay.items, out);
     grenades(replay, out);

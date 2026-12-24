@@ -131,6 +131,8 @@ pub struct PlayerTracks {
     pub held: Track<Option<usize>>,
     /// Aim punch: angle, its speed and the server tick both belong to.
     pub punch: Track<[f32; 6]>,
+    /// What pushed their body as they died, as mass times speed.
+    pub push: Track<[f32; 3]>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -409,6 +411,11 @@ impl Replay {
                 .filter_map(|handle| item_at(entities::as_u32(handle)?, tick))
                 .collect();
             tracks.carried.push(tick, items);
+        }
+        for (tick, push) in life.changes("m_vRagdollDamageForce") {
+            if let Some(push) = entities::as_vector(push) {
+                tracks.push.push(*tick, push.map(f32::round));
+            }
         }
         for (tick, angle) in life.changes("CCSPlayer_AimPunchServices.m_predictableBaseAngle") {
             let Some(angle) = entities::as_vector(angle) else {

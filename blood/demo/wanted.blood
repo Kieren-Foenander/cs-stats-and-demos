@@ -47,51 +47,52 @@ pub const P_EQUIPMENT: u8 = 39
 pub const P_MODEL: u8 = 40
 pub const P_PUNCH: u8 = 41
 pub const P_PUNCH_SPEED: u8 = 42
-pub const P_ZOOM: u8 = 43
-pub const P_DEFUSER: u8 = 44
-pub const P_HELMET: u8 = 45
-pub const P_WEAPONS: u8 = 46
-pub const P_ATTRIBUTE: u8 = 47
-pub const P_ATTRIBUTE_VALUE: u8 = 48
-pub const C_STEAM_ID: u8 = 49
-pub const C_PAWN: u8 = 50
-pub const C_COLOR: u8 = 51
-pub const C_CROSSHAIR: u8 = 52
-pub const C_MONEY: u8 = 53
-pub const C_SPENT: u8 = 54
-pub const R_WIN_REASON: u8 = 55
-pub const T_CELL_X: u8 = 56
-pub const T_CELL_Y: u8 = 57
-pub const T_CELL_Z: u8 = 58
-pub const T_VEC_X: u8 = 59
-pub const T_VEC_Y: u8 = 60
-pub const T_VEC_Z: u8 = 61
-pub const T_ROTATION: u8 = 62
-pub const T_OWNER: u8 = 63
-pub const T_THROWER: u8 = 64
-pub const T_BOUNCES: u8 = 65
-pub const T_ORIGIN: u8 = 66
-pub const T_VELOCITY: u8 = 67
-pub const T_INCENDIARY: u8 = 68
-pub const T_VOXEL_SIZE: u8 = 69
-pub const T_VOXELS: u8 = 70
-pub const T_FIRE_AT: u8 = 71
-pub const T_BURNING: u8 = 72
-pub const T_FIRE_COUNT: u8 = 73
-pub const T_BOMB_SITE: u8 = 74
-pub const T_TIMER: u8 = 75
-pub const T_ITEM: u8 = 76
-pub const T_CLIP: u8 = 77
-pub const T_RESERVE: u8 = 78
-pub const T_RELOADING: u8 = 79
-pub const T_SILENCED: u8 = 80
-pub const T_NAME_TAG: u8 = 81
-pub const T_OWNER_LOW: u8 = 82
-pub const T_OWNER_HIGH: u8 = 83
-pub const T_ATTRIBUTE: u8 = 84
-pub const T_ATTRIBUTE_VALUE: u8 = 85
+pub const P_PUSH: u8 = 43
+pub const P_ZOOM: u8 = 44
+pub const P_DEFUSER: u8 = 45
+pub const P_HELMET: u8 = 46
+pub const P_WEAPONS: u8 = 47
+pub const P_ATTRIBUTE: u8 = 48
+pub const P_ATTRIBUTE_VALUE: u8 = 49
+pub const C_STEAM_ID: u8 = 50
+pub const C_PAWN: u8 = 51
+pub const C_COLOR: u8 = 52
+pub const C_CROSSHAIR: u8 = 53
+pub const C_MONEY: u8 = 54
+pub const C_SPENT: u8 = 55
+pub const R_WIN_REASON: u8 = 56
+pub const T_CELL_X: u8 = 57
+pub const T_CELL_Y: u8 = 58
+pub const T_CELL_Z: u8 = 59
+pub const T_VEC_X: u8 = 60
+pub const T_VEC_Y: u8 = 61
+pub const T_VEC_Z: u8 = 62
+pub const T_ROTATION: u8 = 63
+pub const T_OWNER: u8 = 64
+pub const T_THROWER: u8 = 65
+pub const T_BOUNCES: u8 = 66
+pub const T_ORIGIN: u8 = 67
+pub const T_VELOCITY: u8 = 68
+pub const T_INCENDIARY: u8 = 69
+pub const T_VOXEL_SIZE: u8 = 70
+pub const T_VOXELS: u8 = 71
+pub const T_FIRE_AT: u8 = 72
+pub const T_BURNING: u8 = 73
+pub const T_FIRE_COUNT: u8 = 74
+pub const T_BOMB_SITE: u8 = 75
+pub const T_TIMER: u8 = 76
+pub const T_ITEM: u8 = 77
+pub const T_CLIP: u8 = 78
+pub const T_RESERVE: u8 = 79
+pub const T_RELOADING: u8 = 80
+pub const T_SILENCED: u8 = 81
+pub const T_NAME_TAG: u8 = 82
+pub const T_OWNER_LOW: u8 = 83
+pub const T_OWNER_HIGH: u8 = 84
+pub const T_ATTRIBUTE: u8 = 85
+pub const T_ATTRIBUTE_VALUE: u8 = 86
 /// Nothing to keep, but the Rust parser logs it, and the time of the last entry counts.
-pub const TOUCH: u8 = 86
+pub const TOUCH: u8 = 87
 
 /// Set in an action when the value is the length of a list.
 pub const LENGTH_OF: u32 = 0x8000
@@ -99,7 +100,7 @@ pub const LENGTH_OF: u32 = 0x8000
 /// The Rust parser flattens lists that are the second field of a structure so.
 pub const ALWAYS_FIRST: u32 = 0x4000
 
-pub const WANTED: [Need; 91] = [
+pub const WANTED: [Need; 92] = [
     Need { act: P_TEAM, role: PAWN, name: "m_iTeamNum" },
     Need { act: P_HEALTH, role: PAWN, name: "m_iHealth" },
     Need { act: P_CELL_X, role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_cellX" },
@@ -134,6 +135,7 @@ pub const WANTED: [Need; 91] = [
     Need { act: P_MODEL, role: PAWN, inside: "CBodyComponentBaseAnimGraph", name: "m_hModel" },
     Need { act: P_PUNCH, role: PAWN, inside: "CCSPlayer_AimPunchServices", name: "m_predictableBaseAngle" },
     Need { act: P_PUNCH_SPEED, role: PAWN, inside: "CCSPlayer_AimPunchServices", name: "m_predictableBaseAngleVel" },
+    Need { act: P_PUSH, role: PAWN, name: "m_vRagdollDamageForce" },
     Need { act: P_ZOOM, role: PAWN, inside: "CCSPlayer_CameraServices", name: "m_iFOV" },
     Need { act: P_DEFUSER, role: PAWN, inside: "CCSPlayer_ItemServices", name: "m_bHasDefuser" },
     Need { act: P_HELMET, role: PAWN, inside: "CCSPlayer_ItemServices", name: "m_bHasHelmet" },

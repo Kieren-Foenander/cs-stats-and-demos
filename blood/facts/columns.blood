@@ -513,6 +513,10 @@ priv fn Columns.add_players(mut c: Columns, f: MatchFacts) {
     c.unsigned("tracks.carried.value", f.replay.players.carried.items)
     c.number_track("tracks.held", 117, f.replay.players.held)
     c.six_track("tracks.punch", f.replay.players.punch)
+    c.changes("tracks.push", f.replay.players.push.counts, f.replay.players.push.ticks)
+    let pushes: Vec<f32> = Vec.with_capacity(f.replay.players.push.values.len() * 3)
+    for v in f.replay.players.push.values { for i in 0..3u64 { pushes.push(v[i]) } }
+    c.floats("tracks.push.value", pushes)
 }
 
 priv fn Columns.add_items(mut c: Columns, f: MatchFacts) {

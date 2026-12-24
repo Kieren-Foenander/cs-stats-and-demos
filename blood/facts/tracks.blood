@@ -50,6 +50,12 @@ fn Track.push_six(mut t: Track<[f32; 6]>, tick: i32, value: [f32; 6]) {
     t.add(tick, value)
 }
 
+/// The same for three.
+fn Track.push_three(mut t: Track<[f32; 3]>, tick: i32, value: [f32; 3]) {
+    if t.ticks.len() > t.start && omarcs.demo.same(t.values[t.values.len() - 1], value) { return }
+    t.add(tick, value)
+}
+
 /// Lists of items over time.
 pub struct ListTrack {
     pub counts: Vec<u32> = []

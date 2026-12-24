@@ -39,6 +39,8 @@ pub struct PlayerTracks {
     pub held: Track<u32> = Track<u32> {}
     /// Aim punch: the angle and its speed.
     pub punch: Track<[f32; 6]> = Track<[f32; 6]> {}
+    /// What pushed their body as they died, as mass times speed.
+    pub push: Track<[f32; 3]> = Track<[f32; 3]> {}
 }
 
 @derive(Copy)
@@ -271,6 +273,7 @@ priv fn PlayerTracks.append(mut p: PlayerTracks, x: PlayerTracks) {
     p.carried.append(x.carried)
     p.held.append(x.held)
     p.punch.append(x.punch)
+    p.push.append(x.push)
 }
 
 priv fn ItemTracks.append(mut t: ItemTracks, x: ItemTracks) {
@@ -523,6 +526,7 @@ priv fn PlayerTracks.close(mut p: PlayerTracks) {
     p.carried.close()
     p.held.close()
     p.punch.close()
+    p.push.close()
 }
 
 priv fn Replay.add_controller(mut r: Replay, h: History, life: Life, mut look: Look, mut s: Scratch) {
@@ -607,6 +611,12 @@ priv fn Replay.add_body(mut r: Replay, h: History, life: Life, item_of: Vec<u32>
         while speeds < s.more.len() && s.more[speeds].tick <= v.tick { speeds += 1 }
         let speed: [f32; 3] = if speeds > 0 { s.more[speeds - 1].value } else { [0.0, 0.0, 0.0] }
         r.players.punch.push_six(v.tick, [v.value[0], v.value[1], v.value[2], speed[0], speed[1], speed[2]])
+    }
+
+    h.vector_steps(life, omarcs.demo.P_PUSH, mut s.vectors)
+    for i in 0..s.vectors.len() {
+        let v: VectorStep = s.vectors[i]
+        r.players.push.push_three(v.tick, [v.value[0].round(), v.value[1].round(), v.value[2].round()])
     }
 }
 
