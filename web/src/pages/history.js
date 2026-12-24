@@ -15,7 +15,7 @@ const kept = { map: null, all: false };
 const average = (matches, key) => matches.reduce((sum, match) => sum + match.stats[key], 0) / (matches.length || 1);
 const wins = (matches) => matches.filter(({ stats }) => stats.result === "W").length;
 /** Two matches in a row on one map show other parts of its picture. */
-const CROPS = [22, 48, 72, 35];
+const CROPS = [22, 32, 42, 50];
 const link = (match) => `#/match/${match.id}`;
 
 export async function historyPage() {

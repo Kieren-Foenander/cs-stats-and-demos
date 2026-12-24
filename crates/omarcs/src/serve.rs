@@ -486,8 +486,9 @@ impl Site {
     }
 
     /// A map's loading screen, 360, 720 or 1080 pixels high. View 0 is the
-    /// one from the main menu; the others only come in the larger sizes, and a
-    /// map without the one asked for shows its first.
+    /// one from the main menu; the others only come in the larger sizes. A few
+    /// are missing or packed in a way browsers cannot read: those are shown
+    /// smaller, or else as the first one.
     fn art(&self, map: &str, height: &str, view: &str) -> Result<Reply> {
         if !map_name(map) {
             bail!("{map} is not a map name");
@@ -496,20 +497,27 @@ impl Site {
             bail!("no pictures of size {height}");
         }
         let view = view.parse::<u8>().context("view is not a number")?;
-        let folder = format!("panorama/images/map_icons/screenshots/{height}");
-        let mut file = None;
+        let named = |height: &str, name: &str| {
+            format!("panorama/images/map_icons/screenshots/{height}/{name}_png.vtex_c")
+        };
+        let other = format!("{map}_{view}");
+        let mut choices = vec![named(height, map)];
         if view > 0 {
-            file = self.game_file(&format!("{folder}/{map}_{view}_png.vtex_c"))?;
+            choices.splice(0..0, [named(height, &other), named("720p", &other)]);
         }
-        if file.is_none() {
-            file = self.game_file(&format!("{folder}/{map}_png.vtex_c"))?;
+        for choice in choices {
+            let Some(file) = self.game_file(&choice)? else {
+                continue;
+            };
+            if let Ok(photo) = game_files::photo(&file) {
+                return Ok(Reply {
+                    status: "200 OK",
+                    kind: "image/png",
+                    body: Body::Bytes(photo.to_vec()),
+                });
+            }
         }
-        let file = file.with_context(|| format!("CS2 has no picture of {map}"))?;
-        Ok(Reply {
-            status: "200 OK",
-            kind: "image/png",
-            body: Body::Bytes(game_files::photo(&file)?.to_vec()),
-        })
+        bail!("CS2 has no picture of {map}")
     }
 
     /// Opened again when a game update replaces it.
