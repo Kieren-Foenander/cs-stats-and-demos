@@ -12,6 +12,7 @@ use super::script::{Camera, Caption, ClockStyle, EffectKind, Enter, Look, Script
 use super::set::Set;
 use super::timing::{Clock, land, part};
 use super::wall::Wall;
+use crate::match_facts::PlayerId;
 
 /// Longer movies than this would take hours and fill the disk.
 const LONGEST: f32 = 15.0 * 60.0;
@@ -76,6 +77,10 @@ pub struct Piece {
     pub said: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock: Option<ClockStyle>,
+    /// Who words stand behind, by place in the match. Nobody where a bullet
+    /// hits: up close there they would cover it all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<usize>,
     /// Who shows through walls, by place in the match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub xray: Option<usize>,
@@ -223,6 +228,9 @@ fn piece(
         caption: shot.caption.clone(),
         said: second(shot.caption.as_ref().and_then(|it| it.at), shot.from),
         clock: shot.clock,
+        about: about(set, &shot.camera)
+            .map(|who| set.seat(who))
+            .transpose()?,
         xray: seat(&shot.xray)?,
         wall: take.wall,
         sounds: shot
@@ -268,6 +276,18 @@ fn piece(
             .collect(),
         seen: take.seen,
     })
+}
+
+/// Who a camera is on: the hero unless it says otherwise.
+fn about(set: &Set, camera: &Camera) -> Option<PlayerId> {
+    match camera {
+        Camera::Eyes { who }
+        | Camera::Follow { who, .. }
+        | Camera::Tripod { who, .. }
+        | Camera::Descend { who, .. } => set.player(who).ok(),
+        Camera::Duel { .. } | Camera::Path { .. } => Some(set.hero),
+        Camera::Bullet { .. } => None,
+    }
 }
 
 /// The tracks of a movie, each listened to once.

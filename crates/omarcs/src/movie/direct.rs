@@ -92,16 +92,19 @@ pub fn direct(set: &Set, match_id: &str, highlights: &[&Highlight], wish: Wish) 
             _ => "One shot",
         });
     let place = map_title(&set.facts.map);
-    // A title only if somebody asked for one.
-    if let Some((title, shot)) = wish.title.clone().zip(shots.first_mut()) {
+    let title = wish.title.unwrap_or(name);
+    if let Some(shot) = shots.first_mut() {
         shot.caption = Some(Caption {
-            text: title,
-            small: String::new(),
+            text: title.clone(),
+            // Without giving away how it ends.
+            small: match highlights {
+                [only] => format!("{place} · Round {}", only.round),
+                _ => place.clone(),
+            },
             style: CaptionStyle::Title,
             at: None,
         });
     }
-    let title = wish.title.unwrap_or(name);
     Ok(Script {
         id: String::new(),
         title,
@@ -565,6 +568,16 @@ impl Story<'_> {
         if let Some(mut shot) = shot {
             if last {
                 shot.enter = Enter::Flash;
+                // Lands as the bullet does.
+                shot.caption = match self.kills.len() {
+                    5.. => Some("ACE".to_owned()),
+                    count @ 3.. => Some(format!("{count}K")),
+                    _ => None,
+                }
+                .map(|text| Caption {
+                    at: Some(kill.tick),
+                    ..punch(&text)
+                });
             }
             self.shots.push(shot);
         }
@@ -844,6 +857,12 @@ mod tests {
         assert!(cues.iter().all(|cue| cue.volume.is_none()));
         // Nothing is sped up, and nothing explains itself.
         assert!(script.shots.iter().all(|shot| shot.speed <= 1.0));
-        assert!(script.shots.iter().all(|shot| shot.caption.is_none()));
+        let words = script
+            .shots
+            .iter()
+            .filter_map(|shot| shot.caption.as_ref())
+            .map(|caption| caption.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(words, ["Player 1", "3K"]);
     }
 }

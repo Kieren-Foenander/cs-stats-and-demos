@@ -164,9 +164,9 @@ export class FilmStage extends ReplayStage {
     return body?.root ?? null;
   }
 
-  /** Where the hero is across the picture, from 0 to 1. */
-  across() {
-    const body = this.body(this.reel.hero);
+  /** Where whoever a shot is about is across the picture, from 0 to 1. */
+  across(shot) {
+    const body = this.body(shot.about ?? -1);
     if (!body) return 0.5;
     return (new THREE.Vector3().setFromMatrixPosition(body.matrixWorld).project(this.camera).x + 1) / 2;
   }

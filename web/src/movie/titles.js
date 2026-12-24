@@ -49,6 +49,7 @@ export class Titles {
     /** How much of the picture is behind a black bar at the top, and at the bottom. */
     this.bar = bars > width / height ? (height - width / bars) / 2 : 0;
     this.icons = new Map();
+    this.sides = new Map();
   }
 
   async ready() {
@@ -153,15 +154,17 @@ export class Titles {
     } else {
       // Beside the hero, on the side with more room.
       const words = text.toUpperCase();
+      const parts = words.split(" ");
       const size = Math.min(210, (210 * width * 0.62) / this.wide(words, 210));
       const all = this.wide(words, size);
       const half = all / 2 + 60 * unit;
-      const middle = width * (Math.abs(hero - 0.5) < 0.06 ? 0.5 : hero > 0.5 ? 0.36 : 0.64);
+      // They stay on the side they landed on, whoever moves.
+      if (!this.sides.has(start)) this.sides.set(start, Math.abs(hero - 0.5) < 0.06 && parts.length > 1 ? 0.5 : hero > 0.5 ? 0.34 : 0.66);
+      const middle = width * this.sides.get(start);
       draw.translate(Math.max(half, Math.min(width - half, middle)), height * 0.58);
       const steady = 1 + 0.06 * (second / seconds);
       draw.scale(steady, steady);
       // One word with every beat, each landing hard.
-      const parts = words.split(" ");
       const beats = (this.reel.music?.beats ?? []).filter((beat) => beat > start + said + 0.2).map((beat) => beat - start - said);
       const gap = this.wide(`${parts[0]} ${parts[0]}`, size) - 2 * this.wide(parts[0], size);
       let x = -all / 2;
