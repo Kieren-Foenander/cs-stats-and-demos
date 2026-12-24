@@ -32,14 +32,16 @@ pub fn wishes(hunts: u64, mut out: [u32]) -> u32 {
     count
 }
 
-/// Shows a hunt what it wished for. `base` is where the piece starts. Gives where
-/// the full packet ends that it was looking for, or zero if it is not there.
+/// Shows a hunt what it wished for. `base` is where the piece starts. `place` gets
+/// where the full packet starts and ends that it was for, zeros if that is not there.
 @export("omarcs_look")
-pub fn look(hunts: u64, hunt: u32, piece: [u8], base: u32) -> u32 {
-    std.hot.with_box_mut<omarcs.demo.Hunts, u32>(hunts) { h =>
-        h.look(hunt.to_u64(), piece, base.to_u64())
-        h.end_of(hunt.to_u64()).to_u32()
-    }
+pub fn look(hunts: u64, hunt: u32, piece: [u8], base: u32, mut place: [u32]) {
+    let h: omarcs.demo.Hunts = std.hot.box_take<omarcs.demo.Hunts>(hunts)
+    h.look(hunt.to_u64(), piece, base.to_u64())
+    let (from, to) = h.place_of(hunt.to_u64())
+    place[0] = from.to_u32()
+    place[1] = to.to_u32()
+    std.hot.box_put(hunts, move h)
 }
 
 /// Ends the hunt. Gives how many full packets there are, and where each starts
@@ -55,6 +57,22 @@ pub fn found(hunts: u64, mut out: [u32]) -> u32 {
     }
     all.len().to_u32()
 }
+
+// The string tables of the full packets, which every part has to know. They are a
+// small share of what those hold, so one instance picks them out for all.
+
+@export("omarcs_listed")
+pub fn listed() -> u64 { std.hot.box_new(omarcs.demo.Listed {}) }
+
+/// Notes the tables of full packet `i`. Gives zero if it is broken.
+@export("omarcs_list")
+pub fn list(listed: u64, i: u32, packet: [u8]) -> u32 {
+    std.hot.with_box_mut<omarcs.demo.Listed, u32>(listed) { l => try { l.add(i.to_u64(), packet)?; 1 } catch { _ => 0 } }
+}
+
+/// The tables of all of them as bytes, for `learn_tables`. Forgets the rest.
+@export("omarcs_tables")
+pub fn tables(listed: u64) -> u64 { std.hot.box_new(std.hot.box_into_inner<omarcs.demo.Listed>(listed).together().packed()) }
 
 // Going through the whole Demo instead.
 
@@ -109,12 +127,12 @@ pub fn learn(small: [u8]) -> u64 {
     std.hot.box_new(Learned { outline: move o, strides: move t })
 }
 
-/// Takes in full packets that were not in `small`. All parts need to know about
-/// all of them. Gives zero if they are broken.
+/// Takes in the string tables of full packets that were not in `small`. Gives zero
+/// if they are broken.
 @export("omarcs_learn_tables")
-pub fn learn_tables(learned: u64, packets: [u8]) -> u32 {
+pub fn learn_tables(learned: u64, tables: [u8]) -> u32 {
     let l: Learned = std.hot.box_take<Learned>(learned)
-    let fine: bool = try { l.outline.add_tables(packets)?; true } catch { _ => false }
+    let fine: bool = try { l.outline.known.tables.add_packed(tables)?; true } catch { _ => false }
     std.hot.box_put(learned, move l)
     if fine { 1 } else { 0 }
 }

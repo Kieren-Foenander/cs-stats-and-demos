@@ -175,8 +175,9 @@ pub fn Hunts.look(mut h: Hunts, i: u64, piece: [u8], base: u64) {
     h.all[i] = x
 }
 
-/// Where the full packet ends that hunt `i` is for. Zero as long as nobody found it.
-pub fn Hunts.end_of(h: Hunts, i: u64) -> u64 { h.all[i].end }
+/// Where the full packet that hunt `i` is for starts and ends. Zero as long as
+/// nobody found it.
+pub fn Hunts.place_of(h: Hunts, i: u64) -> (u64, u64) { (h.all[i].found, h.all[i].end) }
 
 /// Where the full packets start, and where each of them ends.
 pub fn Hunts.found(h: Hunts) -> Vec<(u64, u64)> {

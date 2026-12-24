@@ -117,6 +117,39 @@ fn Tables.take_over(mut t: Tables, later: Tables) {
     for i in 0..256u64 { if later.users[i] != 0 { t.users[i] = later.users[i] } }
 }
 
+/// The tables as bytes, for another instance of this program: the steam ids, and
+/// then each baseline behind its class and its length.
+pub fn Tables.packed(t: Tables) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(t.bytes.len() + 4096)
+    for id in t.users { out.push_u64_le(id) }
+    for class in 0..t.to.len() {
+        if !t.has_baseline(class) { continue }
+        let (from, to) = t.baseline(class)
+        out.push_u32_le(class.to_u32())
+        out.push_u32_le((to - from).to_u32())
+        out.push_bytes(t.bytes.view_of()[from..to])
+    }
+    out
+}
+
+/// Takes in what `packed` gave, which wins over what was there.
+pub fn Tables.add_packed(mut t: Tables, d: [u8]) fails { Broken } {
+    if d.len() < 2048 { fail Broken.CutShort }
+    for i in 0..256u64 {
+        let id: u64 = std.bytes.load_u64_le(d, i * 8)
+        if id != 0 { t.users[i] = id }
+    }
+    let at: u64 = 2048
+    while at + 8 <= d.len() {
+        let class: u64 = std.bytes.load_u32_le(d, at).to_u64()
+        let size: u64 = std.bytes.load_u32_le(d, at + 4).to_u64()
+        at += 8
+        if size > d.len() - at { fail Broken.CutShort }
+        t.add_baseline(class, d[at..at + size])
+        at += size
+    }
+}
+
 /// Keeps a baseline, with room for a load after it.
 fn Tables.add_baseline(mut t: Tables, class: u64, value: [u8]) {
     let from: u64 = t.bytes.len()

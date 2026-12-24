@@ -51,8 +51,8 @@ export class Work {
     this.program.learn(small);
   }
 
-  learnTables(packets) {
-    this.program.learnTables(packets);
+  learnTables(tables) {
+    this.program.learnTables(tables);
   }
 
   /** Reads a part. Gives its lists, or nothing if this is no part. The rows stay here. */

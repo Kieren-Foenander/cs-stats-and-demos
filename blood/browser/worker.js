@@ -6,7 +6,7 @@ let work = null;
 const acts = {
   start: async (module) => void (work = await Work.start(module)),
   learn: (small) => work.learn(small),
-  learnTables: (packets) => work.learnTables(packets),
+  learnTables: (tables) => work.learnTables(tables),
   read: async (file, part) => {
     const lists = await work.read(file, part);
     return lists && work.program.give(lists);

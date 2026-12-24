@@ -128,18 +128,25 @@ pub fn preface(head: [u8]) -> u64 {
     0
 }
 
-/// Takes in the string tables of full packets, which stand one behind the other.
-pub fn Outline.add_tables(mut o: Outline, packets: [u8]) fails { Broken } {
-    let at: u64 = 0
-    while at < packets.len() {
-        let f: Frame = frame_at(packets, at)?
-        if f.kind() != DEM_FULL_PACKET || f.end() > packets.len() { fail Broken.Malformed }
-        match full_tables(packets, at) {
-            .Ok(t) => o.known.tables.take_over(t)
-            .Err(e) => { fail e }
-        }
-        at = f.end()
+/// The string tables in the full packets of a Demo, in whatever order those come.
+pub struct Listed { all: Vec<Tables> = [] }
+
+/// Notes the tables of full packet `i`.
+pub fn Listed.add(mut l: Listed, i: u64, packet: [u8]) fails { Broken } {
+    let f: Frame = frame_at(packet, 0)?
+    if f.kind() != DEM_FULL_PACKET || f.end() > packet.len() { fail Broken.Malformed }
+    while l.all.len() <= i { l.all.push(Tables {}) }
+    match full_tables(packet, 0) {
+        .Ok(t) => { l.all[i] = move t }
+        .Err(e) => { fail e }
     }
+}
+
+/// All of them, where later ones win.
+pub fn Listed.together(l: Listed) -> Tables {
+    let all: Tables = Tables {}
+    for t in l.all { all.take_over(t) }
+    all
 }
 
 /// Reads what is at the start of a Demo, and finds its parts.

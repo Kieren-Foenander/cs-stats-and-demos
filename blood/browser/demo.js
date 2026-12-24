@@ -148,32 +148,37 @@ export class DemoReader {
     const learned = this.all("learn", small);
     const full = await this.hunt(file, head);
     if (!full) return null;
-    const tables = this.all("learnTables", together(full.map(({ bytes }) => bytes)));
-    const parts = this.parts(file, small, full.map(({ from }) => from), file.size, false);
+    const tables = this.all("learnTables", full.tables);
+    const parts = this.parts(file, small, full.starts, file.size, false);
     await Promise.all([learned, tables, parts]);
     return parts;
   }
 
-  /** Finds the full packets with a few looks. Nothing if that is not certain. */
+  /** Finds the full packets with a few looks, and the string tables in them. Nothing if that is not certain. */
   async hunt(file, head) {
     const { lead } = this;
     const hunts = lead.hunt(head, await bytesOf(file, Math.max(0, file.size - TAIL), file.size), file.size);
-    const seen = [];
+    const listed = lead.listed();
+    const cut = [];
+    let sound = true;
+    const list = (hunt, packet) => void (sound = lead.list(listed, hunt, packet) && sound);
     for (let wishes; (wishes = lead.wishes(hunts)).length; ) {
       await Promise.all(wishes.map(async ([hunt, from, to]) => {
         const piece = await bytesOf(file, from, to);
-        const end = lead.look(hunts, hunt, piece, from);
+        const [start, end] = lead.look(hunts, hunt, piece, from);
+        if (!end) return;
+        const had = piece.subarray(start - from, end - from);
         // It often reaches further than the look that found it.
-        if (end) seen[hunt] = { base: from, piece, rest: end > to ? bytesOf(file, to, end) : new Uint8Array(0) };
+        if (end > to) cut.push(bytesOf(file, to, end).then((rest) => list(hunt, together([had, rest]))));
+        else list(hunt, had);
       }));
     }
+    await Promise.all(cut);
+    const tables = lead.tables(listed);
     const full = lead.found(hunts);
     // The Rust parser leaves out a frame that reaches the end of the file.
-    if (!full.length || full.some(([, to]) => to >= file.size)) return null;
-    return Promise.all(full.map(async ([from, to], i) => {
-      const { base, piece, rest } = seen[i];
-      return { from, bytes: together([piece.subarray(from - base, to - base), await rest]) };
-    }));
+    if (!sound || !full.length || full.some(([, to]) => to >= file.size)) return null;
+    return { starts: full.map(([from]) => from), tables };
   }
 
   /** The same by going through all of the demo. */

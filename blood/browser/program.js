@@ -88,15 +88,34 @@ export class Program {
     return Array.from({ length: words.length / 3 }, (_, i) => words.subarray(i * 3, i * 3 + 3));
   }
 
-  /** Gives where the full packet ends that this hunt was for, or zero if it is not in the piece. */
+  /** Gives where the full packet that this hunt is for starts and ends, or zeros if it is not in the piece. */
   look(hunts, hunt, piece, base) {
-    return this.lend(piece, (at, length) => this.exports.omarcs_look(hunts, hunt, at, length, base)) >>> 0;
+    return this.words(2, (at, room) => {
+      this.lend(piece, (from, length) => this.exports.omarcs_look(hunts, hunt, from, length, base, at, room));
+      return room;
+    });
   }
 
   /** Where the full packets are, as `[from, to]`. None if that is not certain. */
   found(hunts) {
     const words = this.words(2 * 1024, (at, room) => 2 * this.exports.omarcs_found(hunts, at, room));
     return Array.from({ length: words.length / 2 }, (_, i) => words.subarray(i * 2, i * 2 + 2));
+  }
+
+  // Picking the string tables out of the full packets.
+
+  listed() {
+    return this.exports.omarcs_listed();
+  }
+
+  /** Notes the tables of full packet `i`. Gives zero if it is broken. */
+  list(listed, i, packet) {
+    return this.lend(packet, (at, length) => this.exports.omarcs_list(listed, i, at, length));
+  }
+
+  /** The tables of all of them, for `learnTables`. */
+  tables(listed) {
+    return this.written(this.exports.omarcs_tables(listed));
   }
 
   // Going through the whole demo instead.
@@ -137,9 +156,9 @@ export class Program {
     if (!this.learned) throw new Error(DAMAGED);
   }
 
-  /** Learns the string tables of these full packets, one behind the other. */
-  learnTables(packets) {
-    if (!this.learned || !this.lend(packets, (at, length) => this.exports.omarcs_learn_tables(this.learned, at, length))) throw new Error(DAMAGED);
+  /** Learns the string tables of all full packets, as `tables` gives them. */
+  learnTables(tables) {
+    if (!this.learned || !this.lend(tables, (at, length) => this.exports.omarcs_learn_tables(this.learned, at, length))) throw new Error(DAMAGED);
   }
 
   /** Room for a piece of a demo, which stays the same until somebody needs more. */
