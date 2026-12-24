@@ -15,10 +15,10 @@ pub const DEEPEST: u64 = 5
 /// Ends the paths of an entity.
 pub const OP_STOP: u8 = 39
 
-priv struct Code { op: u8, bits: str }
+struct Code { op: u8, bits: str }
 
 /// The Huffman code of every path operation, first bit first.
-priv const CODES: [Code; 40] = [
+const CODES: [Code; 40] = [
     Code { op: 0, bits: "0" }, Code { op: 39, bits: "10" }, Code { op: 1, bits: "1110" }, Code { op: 11, bits: "1111" },
     Code { op: 8, bits: "11000" }, Code { op: 4, bits: "11010" }, Code { op: 2, bits: "110010" }, Code { op: 29, bits: "110011" },
     Code { op: 9, bits: "11011100" }, Code { op: 7, bits: "11011010" }, Code { op: 32, bits: "11011110" },

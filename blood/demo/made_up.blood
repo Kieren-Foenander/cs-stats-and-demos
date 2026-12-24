@@ -1,0 +1,499 @@
+namespace omarcs.demo
+
+// Demos that nobody played.
+//
+// They have what the fast ways through a Demo need to go wrong: every kind of
+// value, every path operation, lists of any length, entities that come and go.
+// What chance puts in there makes no sense, but there is only one right way to
+// read it, for the plain code here as well as for the Rust parser. The page also
+// reads one before the first real Demo arrives. So the browser has compiled the
+// program by then.
+
+/// A field of a structure, as the send tables tell of it. The fields of a
+/// structure follow each other, and what one holds has to be further up.
+priv struct Told {
+    of: str
+    kind: str
+    name: str
+    holds: str = ""
+    encoder: str = ""
+    bits: u32 = 0
+    low: f32 = 0.0
+    high: f32 = 0.0
+    flags: u32 = 0
+}
+
+priv const BODY: str = "CBodyComponentBaseAnimGraph"
+priv const PAWN_CLASS: str = "CCSPlayerPawn"
+priv const CONTROLLER_CLASS: str = "CCSPlayerController"
+priv const GUN: str = "CAK47"
+priv const SMOKE: str = "CSmokeGrenadeProjectile"
+priv const CHICKEN: str = "CChicken"
+
+priv const TOLD: [Told; 89] = [
+    Told { of: BODY, kind: "uint16", name: "m_cellX" },
+    Told { of: BODY, kind: "uint16", name: "m_cellY" },
+    Told { of: BODY, kind: "uint16", name: "m_cellZ" },
+    Told { of: BODY, kind: "CNetworkedQuantizedFloat", name: "m_vecX" },
+    Told { of: BODY, kind: "CNetworkedQuantizedFloat", name: "m_vecY" },
+    Told { of: BODY, kind: "CNetworkedQuantizedFloat", name: "m_vecZ" },
+    Told { of: BODY, kind: "QAngle", name: "m_angRotation" },
+    Told { of: BODY, kind: "CStrongHandle< InfoForResourceTypeCModel >", name: "m_hModel" },
+    Told { of: BODY, kind: "float32", name: "m_flScale", bits: 10, high: 4.0, flags: 1 },
+    Told { of: BODY, kind: "CNetworkUtlVectorBase< uint8 >", name: "m_poses", encoder: "fixed8" },
+    Told { of: BODY, kind: "CNetworkUtlVectorBase< uint8 >", name: "m_morePoses", encoder: "fixed8" },
+    Told { of: "SellbackPurchaseEntry_t", kind: "uint16", name: "m_unDefIdx" },
+    Told { of: "SellbackPurchaseEntry_t", kind: "int32", name: "m_nCost" },
+    Told { of: "SellbackPurchaseEntry_t", kind: "bool", name: "m_bPrevHelmet" },
+    Told { of: "SellbackPurchaseEntry_t", kind: "CHandle< CBaseEntity >", name: "m_hItem" },
+    Told { of: "CCSPlayer_BuyServices", kind: "CUtlVectorEmbeddedNetworkVar< SellbackPurchaseEntry_t >", name: "m_vecSellbackPurchaseEntries", holds: "SellbackPurchaseEntry_t" },
+    Told { of: "WeaponPurchaseCount_t", kind: "uint16", name: "m_nItemDefIndex" },
+    Told { of: "WeaponPurchaseCount_t", kind: "uint16", name: "m_nCount" },
+    Told { of: "CCSPlayer_ActionTrackingServices", kind: "CHandle< CBasePlayerWeapon >", name: "m_hLastWeaponBeforeC4AutoSwitch" },
+    Told { of: "CCSPlayer_ActionTrackingServices", kind: "CUtlVectorEmbeddedNetworkVar< WeaponPurchaseCount_t >", name: "m_weaponPurchases", holds: "WeaponPurchaseCount_t" },
+    Told { of: "CCSPlayer_MovementServices", kind: "float32", name: "m_flDuckAmount", bits: 8, high: 1.0 },
+    Told { of: "CCSPlayer_MovementServices", kind: "float32", name: "m_flStamina", bits: 9, low: -100.0, high: 100.0, flags: 4 },
+    Told { of: "CCSPlayer_MovementServices", kind: "Vector", name: "m_vecLadderNormal", encoder: "normal" },
+    Told { of: "CCSPlayer_WeaponServices", kind: "CHandle< CBasePlayerWeapon >", name: "m_hActiveWeapon" },
+    Told { of: "CCSPlayer_WeaponServices", kind: "CNetworkUtlVectorBase< CHandle< CBasePlayerWeapon > >", name: "m_hMyWeapons" },
+    Told { of: "CCSPlayer_WeaponServices", kind: "uint16[32]", name: "m_iAmmo" },
+    Told { of: "CCSPlayer_ItemServices", kind: "bool", name: "m_bHasDefuser" },
+    Told { of: "CCSPlayer_ItemServices", kind: "bool", name: "m_bHasHelmet" },
+    Told { of: "CCSPlayer_CameraServices", kind: "QAngle", name: "m_vecCsViewPunchAngle", bits: 16 },
+    Told { of: "CCSPlayer_CameraServices", kind: "uint32", name: "m_iFOV" },
+    Told { of: "CCSPlayer_AimPunchServices", kind: "GameTick_t", name: "m_predictableBaseTick" },
+    Told { of: "CCSPlayer_AimPunchServices", kind: "QAngle", name: "m_predictableBaseAngle" },
+    Told { of: "CCSPlayer_AimPunchServices", kind: "QAngle", name: "m_predictableBaseAngleVel" },
+    Told { of: "CEconItemAttribute", kind: "uint16", name: "m_iAttributeDefinitionIndex" },
+    Told { of: "CEconItemAttribute", kind: "float32", name: "m_iRawValue32" },
+    Told { of: "CEconItemAttribute", kind: "int32", name: "m_nRefundableCurrency" },
+    Told { of: PAWN_CLASS, kind: "CBodyComponent", name: "m_CBodyComponent", holds: BODY },
+    Told { of: PAWN_CLASS, kind: "uint8", name: "m_iTeamNum" },
+    Told { of: PAWN_CLASS, kind: "int32", name: "m_iHealth" },
+    Told { of: PAWN_CLASS, kind: "float32", name: "m_flSimulationTime" },
+    Told { of: PAWN_CLASS, kind: "CPlayer_MovementServices*", name: "m_pMovementServices", holds: "CCSPlayer_MovementServices" },
+    Told { of: PAWN_CLASS, kind: "CPlayer_WeaponServices*", name: "m_pWeaponServices", holds: "CCSPlayer_WeaponServices" },
+    Told { of: PAWN_CLASS, kind: "CPlayer_ItemServices*", name: "m_pItemServices", holds: "CCSPlayer_ItemServices" },
+    Told { of: PAWN_CLASS, kind: "CPlayer_CameraServices*", name: "m_pCameraServices", holds: "CCSPlayer_CameraServices" },
+    Told { of: PAWN_CLASS, kind: "CCSPlayer_BuyServices*", name: "m_pBuyServices", holds: "CCSPlayer_BuyServices" },
+    Told { of: PAWN_CLASS, kind: "CCSPlayer_ActionTrackingServices*", name: "m_pActionTrackingServices", holds: "CCSPlayer_ActionTrackingServices" },
+    Told { of: PAWN_CLASS, kind: "CCSPlayer_AimPunchServices*", name: "m_pAimPunchServices", holds: "CCSPlayer_AimPunchServices" },
+    Told { of: PAWN_CLASS, kind: "QAngle", name: "m_angEyeAngles", encoder: "qangle_precise" },
+    Told { of: PAWN_CLASS, kind: "int32", name: "m_iShotsFired" },
+    Told { of: PAWN_CLASS, kind: "uint32[2]", name: "m_bSpottedByMask" },
+    Told { of: PAWN_CLASS, kind: "int32", name: "m_ArmorValue" },
+    Told { of: PAWN_CLASS, kind: "bool", name: "m_bIsScoped" },
+    Told { of: PAWN_CLASS, kind: "float32", name: "m_flFlashDuration" },
+    Told { of: PAWN_CLASS, kind: "char[18]", name: "m_szLastPlaceName" },
+    Told { of: PAWN_CLASS, kind: "Vector", name: "m_vRagdollDamageForce" },
+    Told { of: PAWN_CLASS, kind: "VectorWS", name: "m_vLookTargetPosition", encoder: "coord" },
+    Told { of: PAWN_CLASS, kind: "uint64", name: "m_nLastThinkTick" },
+    Told { of: PAWN_CLASS, kind: "CUtlVectorEmbeddedNetworkVar< CEconItemAttribute >", name: "m_Attributes", holds: "CEconItemAttribute" },
+    Told { of: "CCSPlayerController_InGameMoneyServices", kind: "int32", name: "m_iAccount" },
+    Told { of: "CCSPlayerController_InGameMoneyServices", kind: "int32", name: "m_iCashSpentThisRound" },
+    Told { of: CONTROLLER_CLASS, kind: "CCSPlayerController_InGameMoneyServices*", name: "m_pInGameMoneyServices", holds: "CCSPlayerController_InGameMoneyServices" },
+    Told { of: CONTROLLER_CLASS, kind: "uint8", name: "m_iTeamNum" },
+    Told { of: CONTROLLER_CLASS, kind: "char[128]", name: "m_iszPlayerName" },
+    Told { of: CONTROLLER_CLASS, kind: "uint64", name: "m_steamID", encoder: "fixed64" },
+    Told { of: CONTROLLER_CLASS, kind: "CHandle< CCSPlayerPawn >", name: "m_hPlayerPawn" },
+    Told { of: CONTROLLER_CLASS, kind: "uint32", name: "m_iPing" },
+    Told { of: "CCSGameRules", kind: "uint8", name: "m_nRoundStartCount" },
+    Told { of: "CCSGameRules", kind: "uint8", name: "m_nRoundEndCount" },
+    Told { of: "CCSGameRules", kind: "int32", name: "m_eRoundWinReason" },
+    Told { of: "CCSGameRules", kind: "int32", name: "m_totalRoundsPlayed" },
+    Told { of: "CCSGameRulesProxy", kind: "CCSGameRules*", name: "m_pGameRules", holds: "CCSGameRules" },
+    Told { of: GUN, kind: "CBodyComponent", name: "m_CBodyComponent", holds: BODY },
+    Told { of: GUN, kind: "CHandle< CBaseEntity >", name: "m_hOwnerEntity" },
+    Told { of: GUN, kind: "uint16", name: "m_iItemDefinitionIndex" },
+    Told { of: GUN, kind: "int32", name: "m_iClip1" },
+    Told { of: GUN, kind: "int32[2]", name: "m_pReserveAmmo" },
+    Told { of: GUN, kind: "bool", name: "m_bInReload" },
+    Told { of: GUN, kind: "char[161]", name: "m_szCustomName" },
+    Told { of: GUN, kind: "CUtlVectorEmbeddedNetworkVar< CEconItemAttribute >", name: "m_Attributes", holds: "CEconItemAttribute" },
+    Told { of: SMOKE, kind: "CBodyComponent", name: "m_CBodyComponent", holds: BODY },
+    Told { of: SMOKE, kind: "CHandle< CBaseEntity >", name: "m_hThrower" },
+    Told { of: SMOKE, kind: "int32", name: "m_nBounces" },
+    Told { of: SMOKE, kind: "Vector", name: "m_vInitialPosition" },
+    Told { of: SMOKE, kind: "Vector", name: "m_vInitialVelocity" },
+    Told { of: SMOKE, kind: "CUtlVector< uint8 >", name: "m_VoxelFrameData", encoder: "fixed8" },
+    Told { of: SMOKE, kind: "int32", name: "m_nVoxelFrameDataSize" },
+    Told { of: CHICKEN, kind: "CBodyComponent", name: "m_CBodyComponent", holds: BODY },
+    Told { of: CHICKEN, kind: "float32", name: "m_flSimulationTime" },
+    Told { of: CHICKEN, kind: "CUtlBinaryBlock", name: "m_trail" },
+]
+
+/// By class number. Entities are numbered in that order as well.
+priv const MADE_UP: [str; 6] = ["CCSGameRulesProxy", CONTROLLER_CLASS, PAWN_CLASS, GUN, SMOKE, CHICKEN]
+/// The first entity of each class, and behind them the first of nobody.
+priv const FIRST_OF: [u64; 7] = [0, 1, 11, 21, 41, 45, 75]
+priv const MANY: u64 = 75
+/// How often each class of entity changes, once in so many packets.
+priv const CHANGES: [u64; 6] = [1_000_000, 40, 1, 12, 6, 2]
+priv const HABITS: u64 = 6
+
+/// Who makes a Demo up.
+priv struct Maker {
+    d: Dice
+    schema: Schema
+    codes: [u32; 40]
+    out: Vec<u8> = []
+    /// Updates have fields of their own once in so many times.
+    wild: u64
+    /// As in older Demos, see `EntityData`.
+    vis_bits: bool
+    /// By class: all its fields, with a few elements of every list.
+    paths: Vec<Vec<Path>> = []
+    /// By class, `HABITS` for each: fields that change together.
+    habits: Vec<Vec<Path>> = []
+    here: [bool; 75] = [false; 75]
+    serials: [u64; 75] = [0; 75]
+    rounds: u64 = 0
+}
+
+/// Makes a Demo up. `apart` is how many ticks lie between its packets.
+pub fn make_up(seed: u64, ticks: u64, apart: u64, wild: u64, vis_bits: bool) -> Vec<u8> fails { Broken } {
+    let tables: Vec<u8> = send_tables()
+    let classes: Vec<u8> = []
+    for i in 0..MADE_UP.len() {
+        let class: Vec<u8> = []
+        push_number(mut class, 1, i)
+        push_field(mut class, 2, MADE_UP[i])
+        push_field(mut class, 3, MADE_UP[i])
+        push_field(mut classes, 1, class.view_of())
+    }
+    let schema: Schema = Schema.build(tables.view_of(), classes.view_of(), true)?
+    let m: Maker = Maker { d: Dice { state: seed }, schema: move schema, codes: path_codes(), wild, vis_bits }
+    for class in 0..MADE_UP.len() {
+        let all: Vec<Path> = []
+        m.schema.list(m.schema.classes[class].fields, Path { at: [0; 8] }, mut all)
+        m.paths.push(move all)
+        for _ in 0..HABITS {
+            let some: Vec<Path> = m.some(class, 8 + class * 3)
+            m.habits.push(move some)
+        }
+    }
+    m.out.push_bytes(MAGIC)
+    m.out.push_u64_le(0)
+    let head: Vec<u8> = []
+    push_field(mut head, 1, "PBDEMS2")
+    push_field(mut head, 5, "de_nowhere")
+    m.frame(DEM_FILE_HEADER, 0xffff_ffff, head.view_of())
+    m.frame(DEM_SEND_TABLES, 0xffff_ffff, tables.view_of())
+    m.frame(DEM_CLASS_INFO, 0xffff_ffff, classes.view_of())
+    let signon: Pen = Pen {}
+    let created: Vec<u8> = m.table("instancebaseline", MADE_UP.len())?
+    signon.message(NET_CREATE_TABLE, created.view_of())
+    created = m.table("userinfo", 10)?
+    signon.message(NET_CREATE_TABLE, created.view_of())
+    m.packet(DEM_SIGNON_PACKET, 0xffff_ffff, move signon)
+    m.frame(DEM_SYNC_TICK, 0xffff_ffff, [])
+    for tick in 0..ticks + 1 {
+        if tick % apart == 0 {
+            let p: Pen = Pen {}
+            m.noise(mut p)
+            let changed: Vec<u8> = m.entities(tick)?
+            p.message(NET_ENTITIES, changed.view_of())
+            m.noise(mut p)
+            m.packet(DEM_PACKET, tick, move p)
+        }
+        if tick % 3840 == 1 { m.full_packet(tick)? }
+    }
+    m.frame(DEM_STOP, ticks, [])
+    let info: Vec<u8> = []
+    push_number(mut info, 2, ticks)
+    let end: u32 = m.out.len().to_u32()
+    std.bytes.store_u32_le_slice(mut m.out, 8, end)
+    m.plain_frame(DEM_FILE_INFO, ticks, info.view_of())
+    m.out
+}
+
+/// The send tables: all names, all fields, and which structure has which.
+priv fn send_tables() -> Vec<u8> {
+    let names: Names = Names {}
+    let fields: Vec<u8> = []
+    let structures: Vec<u8> = []
+    let own: Vec<u8> = []
+    for i in 0..TOLD.len() {
+        let field: Vec<u8> = []
+        push_number(mut field, 1, names.add(TOLD[i].kind).to_u64())
+        push_number(mut field, 2, names.add(TOLD[i].name).to_u64())
+        if TOLD[i].bits != 0 { push_number(mut field, 3, TOLD[i].bits.to_u64()) }
+        if TOLD[i].low != 0.0 { push_float(mut field, 4, TOLD[i].low) }
+        if TOLD[i].high != 0.0 { push_float(mut field, 5, TOLD[i].high) }
+        if TOLD[i].flags != 0 { push_number(mut field, 6, TOLD[i].flags.to_u64()) }
+        if TOLD[i].holds.len() > 0 { push_number(mut field, 7, names.add(TOLD[i].holds).to_u64()) }
+        if TOLD[i].encoder.len() > 0 { push_number(mut field, 10, names.add(TOLD[i].encoder).to_u64()) }
+        push_field(mut fields, 3, field.view_of())
+        push_number(mut own, 3, i)
+        if i + 1 == TOLD.len() || !std.bytes.eq(TOLD[i + 1].of, TOLD[i].of) {
+            let structure: Vec<u8> = []
+            push_number(mut structure, 1, names.add(TOLD[i].of).to_u64())
+            push_number(mut structure, 2, 0)
+            structure.append_copy(own)
+            push_field(mut structures, 1, structure.view_of())
+            own.clear()
+        }
+    }
+    let all: Vec<u8> = move structures
+    for i in 0..names.len() { push_field(mut all, 2, names.at(i)) }
+    all.append_copy(fields)
+    let sized: Vec<u8> = []
+    push_varint(mut sized, all.len())
+    sized.append_copy(all)
+    let message: Vec<u8> = []
+    push_field(mut message, 1, sized.view_of())
+    message
+}
+
+/// Lists all values from here on down.
+@overflow(wrap)
+priv fn Schema.list(s: Schema, fields: Below, path: Path, mut out: Vec<Path>) {
+    // Long lists of bytes are what most of a Demo is.
+    let bytes: bool = fields.mask == 0 && step_kind(s.steps[fields.first.to_u64()]) == BYTE
+    let count: u64 = if fields.mask != 0 { fields.count.to_u64() } else if bytes { 150 } else { 5 }
+    for i in 0..count {
+        let p: Path = path
+        p.at[p.last] = i.to_i32()
+        let entry: u64 = (fields.first + (if fields.mask != 0 { i.to_u32() } else { 0 })).to_u64()
+        if step_kind(s.steps[entry]) != NONE { out.push(p) }
+        if s.below[entry].count > 0 {
+            p.last += 1
+            s.list(s.below[entry], p, mut out)
+        }
+    }
+}
+
+/// About `usual` fields of a class, and a stretch of a list if it has a long one.
+priv fn Maker.some(mut m: Maker, class: u64, usual: u64) -> Vec<Path> {
+    let some: Vec<Path> = []
+    let count: u64 = m.paths[class].len()
+    let from: u64 = m.d.roll(count)
+    let size: u64 = m.d.roll(40)
+    for i in 0..count {
+        let stretch: bool = i >= from && i < from + size
+        if stretch || m.d.roll(count) < usual { some.push(m.paths[class][i]) }
+    }
+    some
+}
+
+/// Notes which fields follow, and then what they are.
+@overflow(wrap)
+priv fn Maker.write(mut m: Maker, mut w: Pen, entity: u64, class: u64, paths: Vec<Path>) fails { Broken } {
+    let from: Path = Path {}
+    for p in paths {
+        w.step(mut m.d, m.codes, from, p)
+        from = p
+    }
+    w.stop(m.codes)
+    let fields: Below = m.schema.classes[class].fields
+    for p in paths {
+        let entry: u64 = m.schema.entry_at(fields, p)?
+        let step: u32 = m.schema.steps[entry]
+        if step & (LENGTH_OF << 16) == 0 && m.sense(entity, (step >> 16) & 255) is .Some(value) {
+            w.given(step, value)
+        } else {
+            w.value(mut m.d, m.schema, entry, step)
+        }
+    }
+}
+
+/// The values that have to make some sense, or else there are no players.
+@overflow(wrap)
+priv fn Maker.sense(mut m: Maker, entity: u64, act: u32) -> Option<u64> {
+    let act: u8 = act.to_u8()
+    match act {
+        P_TEAM => .Some(2 + entity % 2)
+        C_TEAM => .Some(2 + (entity + 10) % 2)
+        P_HEALTH => .Some(m.d.roll(101))
+        P_CELL_X => .Some(20 + m.d.roll(24))
+        P_CELL_Y => .Some(20 + m.d.roll(24))
+        P_CELL_Z => .Some(30 + m.d.roll(4))
+        C_STEAM_ID => .Some(1000 + entity)
+        C_PAWN => .Some(m.handle(entity + 10))
+        P_ACTIVE => .Some(m.handle(21 + m.d.roll(20)))
+        P_WEAPONS => .Some(m.handle(21 + m.d.roll(20)))
+        T_OWNER => .Some(m.handle(11 + m.d.roll(10)))
+        T_THROWER => .Some(m.handle(11 + m.d.roll(10)))
+        T_ITEM => .Some([1u64, 7, 9, 16, 40, 60][m.d.roll(6)])
+        R_ROUND_STARTS => .Some(m.rounds)
+        R_ROUND_ENDS => .Some(m.rounds)
+        R_ROUNDS_PLAYED => .Some(m.rounds)
+        R_WIN_REASON => .Some(7 + m.d.roll(3))
+        _ => .None
+    }
+}
+
+/// What others call an entity.
+priv fn Maker.handle(m: Maker, entity: u64) -> u64 { entity | (m.serials[entity] << 14) }
+
+/// Writes everything about an entity that has just come.
+@overflow(wrap)
+priv fn Maker.create(mut m: Maker, mut w: Pen, entity: u64, class: u64) fails { Broken } {
+    w.write(class, m.schema.class_bits)
+    w.write(m.serials[entity], 17)
+    w.varint(m.d.number())
+    // The elements at the start of the long lists will do.
+    let all: Vec<Path> = []
+    for p in m.paths[class] { if p.at[p.last] < 20 || p.last == 0 { all.push(p) } }
+    m.write(mut w, entity, class, all)?
+}
+
+/// What changes with a packet: a `CSVCMsg_PacketEntities`.
+@overflow(wrap)
+priv fn Maker.entities(mut m: Maker, tick: u64) -> Vec<u8> fails { Broken } {
+    let w: Pen = Pen {}
+    let last: u64 = 0xffff_ffff_ffff_ffff
+    let count: u64 = 0
+    // A round ends every 640 ticks, and the next one starts a little later.
+    if tick % 640 < 8 { m.rounds = tick / 640 }
+    for class in 0..MADE_UP.len() {
+        for entity in FIRST_OF[class]..FIRST_OF[class + 1] {
+            let news: bool = class == 0 && tick % 640 < 40 || m.d.once_in(CHANGES[class])
+            if !news && m.here[entity] { continue }
+            // Only the last classes come and go.
+            let gone: bool = m.here[entity] && class > 2 && m.d.once_in(100)
+            if !m.here[entity] && tick > 0 && !m.d.once_in(50) { continue }
+            w.ubit_var(entity - last - 1)
+            last = entity
+            count += 1
+            if gone {
+                w.write(3, 2)
+                m.here[entity] = false
+                continue
+            }
+            if !m.here[entity] {
+                w.write(2, 2)
+                m.here[entity] = true
+                m.serials[entity] = 1 + m.d.roll(1000)
+                m.create(mut w, entity, class)?
+                continue
+            }
+            w.write(0, 2)
+            if m.vis_bits {
+                let out_of_sight: bool = m.d.once_in(10)
+                w.write(if out_of_sight { 1 } else { 0 }, 2)
+                if out_of_sight { continue }
+            }
+            let paths: Vec<Path> = if m.d.once_in(m.wild) { m.some(class, 12) } else { m.habits[class * HABITS + m.d.roll(HABITS)].clone() }
+            m.write(mut w, entity, class, paths)?
+        }
+    }
+    entities_message(count, (move w).done(), m.vis_bits)
+}
+
+priv fn entities_message(count: u64, entities: Vec<u8>, vis_bits: bool) -> Vec<u8> {
+    let message: Vec<u8> = []
+    push_number(mut message, 1, 16384)
+    push_number(mut message, 2, count)
+    push_field(mut message, 7, entities.view_of())
+    if vis_bits { push_number(mut message, 16, 1) }
+    message
+}
+
+/// Everything there is, once more.
+@overflow(wrap)
+priv fn Maker.full_packet(mut m: Maker, tick: u64) fails { Broken } {
+    let tables: Vec<u8> = []
+    for name in ["instancebaseline", "userinfo"] {
+        let table: Vec<u8> = []
+        push_field(mut table, 1, name)
+        for i in 0..(if name.len() > 8 { MADE_UP.len() } else { 10 }) {
+            let item: Vec<u8> = []
+            let value: Vec<u8> = m.entry(name.len() > 8, i)?
+            let key: str = "$i"
+            push_field(mut item, 1, key)
+            push_field(mut item, 2, value.view_of())
+            push_field(mut table, 2, item.view_of())
+        }
+        push_field(mut tables, 1, table.view_of())
+    }
+    let w: Pen = Pen {}
+    let last: u64 = 0xffff_ffff_ffff_ffff
+    let count: u64 = 0
+    for class in 0..MADE_UP.len() {
+        for entity in FIRST_OF[class]..FIRST_OF[class + 1] {
+            if !m.here[entity] { continue }
+            w.ubit_var(entity - last - 1)
+            last = entity
+            count += 1
+            w.write(2, 2)
+            m.create(mut w, entity, class)?
+        }
+    }
+    let p: Pen = Pen {}
+    p.message(NET_ENTITIES, entities_message(count, (move w).done(), m.vis_bits).view_of())
+    let packet: Vec<u8> = []
+    push_field(mut packet, 3, (move p).done().view_of())
+    let whole: Vec<u8> = []
+    push_field(mut whole, 1, tables.view_of())
+    push_field(mut whole, 2, packet.view_of())
+    m.frame(DEM_FULL_PACKET, tick, whole.view_of())
+}
+
+/// The value of an entry in a string table: the baseline of a class, or a user.
+priv fn Maker.entry(mut m: Maker, is_baseline: bool, i: u64) -> Vec<u8> fails { Broken } {
+    if !is_baseline {
+        let user: Vec<u8> = []
+        push_field(mut user, 1, "somebody")
+        push_fixed64(mut user, 2, 1001 + i)
+        push_number(mut user, 3, i)
+        return user
+    }
+    let w: Pen = Pen {}
+    let some: Vec<Path> = m.some(i, 20)
+    m.write(mut w, FIRST_OF[i], i, some)?
+    (move w).done()
+}
+
+/// The message that creates a string table.
+@overflow(wrap)
+priv fn Maker.table(mut m: Maker, name: str, count: u64) -> Vec<u8> fails { Broken } {
+    let w: Pen = Pen {}
+    for i in 0..count {
+        let key: str = "$i"
+        w.write(1, 1)
+        w.write(1, 1)
+        w.write(0, 1)
+        w.add(key)
+        w.write(0, 8)
+        w.write(1, 1)
+        let value: Vec<u8> = m.entry(name.len() > 8, i)?
+        w.write(value.len(), 17)
+        w.add(value.view_of())
+    }
+    let message: Vec<u8> = []
+    push_field(mut message, 1, name)
+    push_number(mut message, 2, count)
+    push_field(mut message, 7, (move w).done().view_of())
+    message
+}
+
+/// Messages nobody reads.
+priv fn Maker.noise(mut m: Maker, mut p: Pen) {
+    for _ in 0..m.d.roll(4) {
+        let body: Vec<u8> = []
+        for _ in 0..m.d.roll(12) { body.push(m.d.roll(256).to_u8()) }
+        p.message(8 + m.d.roll(20).to_u32(), body.view_of())
+    }
+}
+
+/// Adds a frame with a packet of messages.
+priv fn Maker.packet(mut m: Maker, kind: u32, tick: u64, move messages: Pen) {
+    let packet: Vec<u8> = []
+    push_field(mut packet, 3, (move messages).done().view_of())
+    m.frame(kind, tick, packet.view_of())
+}
+
+/// Adds a frame, packed if that makes it smaller.
+priv fn Maker.frame(mut m: Maker, kind: u32, tick: u64, payload: [u8]) {
+    let packed: Vec<u8> = snappy.compress(payload) catch { _ => { return m.plain_frame(kind, tick, payload) } }
+    if packed.len() >= payload.len() { return m.plain_frame(kind, tick, payload) }
+    m.plain_frame(kind | COMPRESSED, tick, packed.view_of())
+}
+
+priv fn Maker.plain_frame(mut m: Maker, kind: u32, tick: u64, payload: [u8]) {
+    push_varint(mut m.out, kind.to_u64())
+    push_varint(mut m.out, tick)
+    push_varint(mut m.out, payload.len())
+    m.out.push_bytes(payload)
+}

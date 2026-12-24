@@ -3,41 +3,19 @@ namespace omarcs.demo
 // Reading a part whose bytes come in pieces, as they do from a file in the
 // browser. Nothing happens in these Demos, but there is a sound now and then.
 
-/// Writes numbers of any number of bits.
-priv struct Pen { bytes: Vec<u8> = [], at: u64 = 0 }
-
-priv fn Pen.write(mut p: Pen, value: u64, count: u64) {
-    for i in 0..count {
-        if p.at & 7 == 0 { p.bytes.push(0) }
-        p.bytes[p.at >> 3] |= (((value >> i) & 1) << (p.at & 7)).to_u8()
-        p.at += 1
-    }
-}
-
-/// Adds a message, whose number has 14 bits.
-priv fn Pen.message(mut p: Pen, number: u32, body: Vec<u8>) {
-    p.write((number & 15).to_u64() | 32, 6)
-    p.write((number >> 4).to_u64(), 8)
-    let size: Vec<u8> = []
-    push_varint(mut size, body.len())
-    for x in size { p.write(x.to_u64(), 8) }
-    for x in body { p.write(x.to_u64(), 8) }
-}
-
 /// Adds a frame with a packet of sounds, whose names count up.
 priv fn add_sounds(mut demo: Vec<u8>, mut d: Dice, tick: u64, mut name: u64) {
     let p: Pen = Pen {}
     // Most frames have a few, some more than a short piece holds.
     let count: u64 = if d.roll(20) == 0 { 400 } else { d.roll(5) }
     for _ in 0..count {
-        let body: Vec<u8> = [2 << 3]
-        push_varint(mut body, name)
+        let body: Vec<u8> = []
+        push_number(mut body, 2, name)
         name += 1
-        p.message(NET_SOUND, body)
+        p.message(NET_SOUND, body.view_of())
     }
-    let packet: Vec<u8> = [(3 << 3) | 2]
-    push_varint(mut packet, p.bytes.len())
-    packet.append_copy(p.bytes)
+    let packet: Vec<u8> = []
+    push_field(mut packet, 3, (move p).done().view_of())
     let is_packed: bool = d.roll(3) != 0
     let payload: Vec<u8> = if is_packed { snappy.compress(packet.view_of()) catch { _ => { assert false; return } } } else { move packet }
     demo.push((DEM_PACKET | (if is_packed { COMPRESSED } else { 0 })).to_u8())

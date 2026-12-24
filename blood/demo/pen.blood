@@ -1,0 +1,349 @@
+namespace omarcs.demo
+
+// The other way round: writes what the rest of this folder reads. Only made-up
+// Demos need it, see `made_up.blood`.
+
+/// Numbers that look like chance, the same ones every time.
+struct Dice { state: u64 }
+
+/// A number from zero up to, but not including, `sides`.
+@overflow(wrap)
+fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    (d.state >> 33) % sides
+}
+
+/// True once in so many times.
+fn Dice.once_in(mut d: Dice, times: u64) -> bool { d.roll(times) == 0 }
+
+/// Mostly a small number, now and then one with up to 28 bits.
+@overflow(wrap)
+fn Dice.number(mut d: Dice) -> u64 {
+    let bits: u64 = [1u64, 4, 7, 7, 8, 14, 21, 28][d.roll(8)]
+    d.roll(1u64 << bits)
+}
+
+fn push_varint(mut out: Vec<u8>, value: u64) {
+    let v: u64 = value
+    while v >= 128 {
+        out.push((v & 127 | 128).to_u8())
+        v >>= 7
+    }
+    out.push(v.to_u8())
+}
+
+/// Adds a number to a protobuf message.
+fn push_number(mut out: Vec<u8>, field: u64, value: u64) {
+    push_varint(mut out, field << 3)
+    push_varint(mut out, value)
+}
+
+/// Adds bytes, a text or another message to a protobuf message.
+fn push_field(mut out: Vec<u8>, field: u64, bytes: [u8]) {
+    push_varint(mut out, (field << 3) | 2)
+    push_varint(mut out, bytes.len())
+    out.push_bytes(bytes)
+}
+
+/// Adds a number of four bytes to a protobuf message.
+fn push_float(mut out: Vec<u8>, field: u64, value: f32) {
+    push_varint(mut out, (field << 3) | 5)
+    out.push_u32_le(value.to_bits())
+}
+
+/// Adds a number of eight bytes to a protobuf message.
+fn push_fixed64(mut out: Vec<u8>, field: u64, value: u64) {
+    push_varint(mut out, (field << 3) | 1)
+    out.push_u64_le(value)
+}
+
+/// Writes numbers of any number of bits.
+struct Pen {
+    /// What is written, and zeros behind that.
+    bytes: Vec<u8> = []
+    at: u64 = 0
+}
+
+/// Writes at most 56 bits.
+@overflow(wrap)
+fn Pen.write(mut p: Pen, value: u64, count: u64) {
+    let from: u64 = p.at >> 3
+    if p.bytes.len() < from + 8 { p.bytes.resize_u8(from * 2 + 64, 0) }
+    let had: u64 = std.bytes.load_u64_le(p.bytes.view_of(), from)
+    std.bytes.store_u64_le_slice(mut p.bytes, from, had | (value << (p.at & 7)))
+    p.at += count
+}
+
+/// What has been written.
+fn Pen.done(move p: Pen) -> Vec<u8> {
+    let bytes: Vec<u8> = move p.bytes
+    bytes.truncate((p.at + 7) >> 3)
+    bytes
+}
+
+@overflow(wrap)
+fn Pen.add(mut p: Pen, bytes: [u8]) { for x in bytes { p.write(x.to_u64(), 8) } }
+
+@overflow(wrap)
+fn Pen.varint(mut p: Pen, value: u64) {
+    let v: u64 = value
+    while v >= 128 {
+        p.write(v & 127 | 128, 8)
+        v >>= 7
+    }
+    p.write(v, 8)
+}
+
+/// See `Bits.signed`.
+@overflow(wrap)
+fn Pen.signed(mut p: Pen, value: i32) { p.varint(((value << 1) ^ (value >> 31)).to_u32().to_u64()) }
+
+/// See `Bits.ubit_var`.
+@overflow(wrap)
+fn Pen.ubit_var(mut p: Pen, value: u64) {
+    let (kind, more): (u64, u64) = if value < 16 { (0, 0) } else if value < 256 { (1, 4) } else if value < 4096 { (2, 8) } else { (3, 28) }
+    p.write((value & 15) | (kind << 4), 6)
+    p.write(value >> 4, more)
+}
+
+/// See `Bits.path_number`.
+@overflow(wrap)
+priv fn Pen.path_number(mut p: Pen, value: i32) {
+    let v: u64 = value.to_u64()
+    if v < 4 { return p.write(1 | (v << 1), 3) }
+    if v < 16 { return p.write(2 | (v << 2), 6) }
+    if v < 1024 { return p.write(4 | (v << 3), 13) }
+    if v < 0x2_0000 { return p.write(8 | (v << 4), 21) }
+    p.write(v << 4, 35)
+}
+
+/// Adds a message of a packet.
+fn Pen.message(mut p: Pen, number: u32, body: [u8]) {
+    p.ubit_var(number.to_u64())
+    p.varint(body.len())
+    p.add(body)
+}
+
+/// Codes of the path operations, with their length above them.
+fn path_codes() -> [u32; 40] {
+    let all: [u32; 40] = [0; 40]
+    for code in CODES {
+        let bits: u32 = 0
+        for i in 0..code.bits.len() { if code.bits.byte(i) == 49 { bits |= 1u32 << i.to_u32() } }
+        all[code.op.to_u64()] = bits | (code.bits.len().to_u32() << 24)
+    }
+    all
+}
+
+/// Writes the operation that leads from one path to a later one. There are
+/// often several, of which chance picks one.
+@overflow(wrap)
+fn Pen.step(mut w: Pen, mut d: Dice, codes: [u32; 40], from: Path, to: Path) {
+    let same: u64 = 0
+    while same < from.last && same < to.last && from.at[same] == to.at[same] { same += 1 }
+    let odd: bool = d.once_in(16)
+    if to.last > from.last { return w.step_down(mut d, codes, from, to, odd || same < from.last) }
+    if to.last < from.last { return w.step_up(mut d, codes, from, to, odd || same < to.last) }
+    let ahead: i32 = to.at[to.last] - from.at[to.last]
+    if odd || same < to.last {
+        let short: bool = true
+        for i in 0..to.last + 1 { if (to.at[i] - from.at[i] + 7).to_u32() > 15 { short = false } }
+        w.operation(codes, if short { 38 } else { 36 })
+        for i in 0..to.last + 1 {
+            let more: i32 = to.at[i] - from.at[i]
+            w.write(if more != 0 { 1 } else { 0 }, 1)
+            if more != 0 { if short { w.write((more + 7).to_u64(), 4) } else { w.signed(more) } }
+        }
+        return
+    }
+    if ahead < 5 { return w.operation(codes, (ahead - 1).to_u64()) }
+    w.operation(codes, 4)
+    w.path_number(ahead - 5)
+}
+
+priv fn Pen.operation(mut w: Pen, codes: [u32; 40], op: u64) { w.write((codes[op] & 0xff_ffff).to_u64(), (codes[op] >> 24).to_u64()) }
+
+/// Ends the paths.
+fn Pen.stop(mut w: Pen, codes: [u32; 40]) { w.operation(codes, OP_STOP.to_u64()) }
+
+/// Goes to a path that is further down.
+@overflow(wrap)
+priv fn Pen.step_down(mut w: Pen, mut d: Dice, codes: [u32; 40], from: Path, to: Path, odd: bool) {
+    let more: u64 = to.last - from.last
+    let ahead: i32 = to.at[from.last] - from.at[from.last]
+    let next: i32 = to.at[from.last + 1]
+    if odd {
+        w.operation(codes, 26)
+        for i in 0..from.last + 1 {
+            let by: i32 = to.at[i] - from.at[i]
+            w.write(if by != 0 { 1 } else { 0 }, 1)
+            if by != 0 { w.signed(by - 1) }
+        }
+        w.ubit_var(more)
+        for i in 0..more { w.path_number(to.at[from.last + 1 + i]) }
+        return
+    }
+    if more == 1 {
+        if ahead < 2 {
+            // Without going on first, or with one step.
+            let op: u64 = if ahead == 0 { 5 } else { 7 }
+            if next == 0 { return w.operation(codes, op) }
+            w.operation(codes, op + 1)
+            return w.path_number(next)
+        }
+        if next == 0 {
+            w.operation(codes, 9)
+            return w.path_number(ahead)
+        }
+        let bits: u64 = if ahead - 2 < 8 && next - 1 < 8 { 3 } else if ahead - 2 < 16 && next - 1 < 16 { 4 } else { 0 }
+        if bits == 0 || d.once_in(8) {
+            w.operation(codes, 10)
+            w.path_number(ahead - 2)
+            return w.path_number(next - 1)
+        }
+        w.operation(codes, 8 + bits)
+        w.write((ahead - 2).to_u64(), bits)
+        return w.write((next - 1).to_u64(), bits)
+    }
+    if more > 3 || d.once_in(8) {
+        w.operation(codes, 25)
+        w.ubit_var(more)
+        w.ubit_var(ahead.to_u64())
+        for i in 0..more { w.path_number(to.at[from.last + 1 + i]) }
+        return
+    }
+    let small: bool = true
+    for i in 0..more { if to.at[from.last + 1 + i] > 31 { small = false } }
+    let first: u64 = 13 + (if ahead == 0 { 0 } else if ahead == 1 { 4 } else { 8 }) + (more - 2) * 2
+    w.operation(codes, first + (if small { 1 } else { 0 }))
+    if ahead > 1 { w.ubit_var((ahead - 2).to_u64()) }
+    for i in 0..more {
+        let at: i32 = to.at[from.last + 1 + i]
+        if small { w.write(at.to_u64(), 5) } else { w.path_number(at) }
+    }
+}
+
+/// Goes to a path that is further up.
+@overflow(wrap)
+priv fn Pen.step_up(mut w: Pen, mut d: Dice, codes: [u32; 40], from: Path, to: Path, odd: bool) {
+    let less: i32 = (from.last - to.last).to_i32()
+    let ahead: i32 = to.at[to.last] - from.at[to.last]
+    if odd {
+        w.operation(codes, 35)
+        w.path_number(less)
+        for i in 0..to.last + 1 {
+            let by: i32 = to.at[i] - from.at[i]
+            w.write(if by != 0 { 1 } else { 0 }, 1)
+            if by != 0 { w.signed(by) }
+        }
+        return
+    }
+    if to.last == 0 && !d.once_in(4) {
+        if ahead == 1 { return w.operation(codes, 29) }
+        if ahead <= 8 {
+            w.operation(codes, 31)
+            return w.write((ahead - 1).to_u64(), 3)
+        }
+        if ahead <= 64 {
+            w.operation(codes, 32)
+            return w.write((ahead - 1).to_u64(), 6)
+        }
+        w.operation(codes, 30)
+        return w.path_number(ahead - 1)
+    }
+    if less == 1 {
+        if ahead == 1 { return w.operation(codes, 27) }
+        w.operation(codes, 28)
+        return w.path_number(ahead - 1)
+    }
+    w.operation(codes, if ahead == 1 { 33 } else { 34 })
+    w.path_number(less)
+    if ahead != 1 { w.signed(ahead) }
+}
+
+/// Writes a value by its kind that chance picks.
+@overflow(wrap)
+fn Pen.value(mut w: Pen, mut d: Dice, s: Schema, entry: u64, step: u32) {
+    match step_kind(step) {
+        UNSIGNED64 => w.varint(if d.once_in(8) { d.roll(1 << 30) << 25 } else { d.number() })
+        BOOL => w.write(d.roll(2), 1)
+        FLOAT32 => w.float(mut d)
+        VECTOR => { for _ in 0..3u64 { w.float(mut d) } }
+        EYE_ANGLES => { for _ in 0..3u64 { w.float(mut d) } }
+        BYTE => w.write(d.roll(256), 8)
+        SIGNED_BYTE => w.write(d.roll(256), 8)
+        BYTE64 => w.write(d.roll(256), 8)
+        FIXED64 => { for _ in 0..2u64 { w.write(d.roll(1 << 31), 32) } }
+        ANGLES_BITS => { for _ in 0..3u64 { w.write(d.roll(1u64 << ((step & 255) / 3).to_u64()), ((step & 255) / 3).to_u64()) } }
+        QUANTIZED => {
+            let q: Quantized = s.quantized[s.scale[entry].to_u64()]
+            for _ in 0..q.flags.popcount() {
+                let is: u64 = if d.once_in(4) { 1 } else { 0 }
+                w.write(is, 1)
+                if is != 0 { return }
+            }
+            w.write(d.roll(1u64 << q.bits.to_u64()), q.bits.to_u64())
+        }
+        COORD => w.coord(mut d)
+        VECTOR_COORD => { for _ in 0..3u64 { w.coord(mut d) } }
+        NORMAL => {
+            let has: u64 = d.roll(4)
+            w.write(has, 2)
+            for _ in 0..has.popcount() { w.write(d.roll(4096), 12) }
+            w.write(d.roll(2), 1)
+        }
+        ANGLES_COORD => {
+            let has: u64 = d.roll(8)
+            w.write(has, 3)
+            for _ in 0..has.popcount() { w.coord(mut d) }
+        }
+        ANGLES_PRECISE => {
+            let has: u64 = d.roll(8)
+            w.write(has, 3)
+            for _ in 0..has.popcount() { w.write(d.roll(1 << 20), 20) }
+        }
+        STRING => {
+            for _ in 0..d.roll(16) { w.write(97 + d.roll(26), 8) }
+            w.write(0, 8)
+        }
+        BLOCK => {
+            let size: u64 = d.roll(20)
+            w.varint(size)
+            for _ in 0..size { w.write(d.roll(256), 8) }
+        }
+        GAME_MODE => {
+            w.write(d.roll(2), 1)
+            w.ubit_var(d.roll(1000))
+        }
+        _ => w.varint(d.number())
+    }
+}
+
+/// Writes a value that has to be a certain number.
+fn Pen.given(mut w: Pen, step: u32, value: u64) {
+    match step_kind(step) {
+        SIGNED => w.signed(value.to_i32())
+        BOOL => w.write(value, 1)
+        FIXED64 => {
+            w.write(value & 0xffff_ffff, 32)
+            w.write(value >> 32, 32)
+        }
+        _ => w.varint(value)
+    }
+}
+
+@overflow(wrap)
+priv fn Pen.float(mut w: Pen, mut d: Dice) {
+    let value: f32 = (d.roll(1 << 20).to_i32() - (1 << 19)).to_f32() / 64.0
+    w.write(value.to_bits().to_u64(), 32)
+}
+
+@overflow(wrap)
+priv fn Pen.coord(mut w: Pen, mut d: Dice) {
+    let has: u64 = d.roll(4)
+    w.write(has, 2)
+    if has == 0 { return }
+    w.write(d.roll(2), 1)
+    if has & 1 != 0 { w.write(d.roll(1 << 14), 14) }
+    if has & 2 != 0 { w.write(d.roll(32), 5) }
+}

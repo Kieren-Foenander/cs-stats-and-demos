@@ -1,16 +1,5 @@
 namespace omarcs.demo
 
-/// Numbers that look like chance, the same ones every time. The tests of this
-/// folder share it.
-struct Dice { state: u64 }
-
-/// A number from zero up to, but not including, `sides`.
-@overflow(wrap)
-fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
-    d.state = d.state * 6364136223846793005 + 1442695040888963407
-    (d.state >> 33) % sides
-}
-
 test "dice give all numbers" {
     let d: Dice = Dice { state: 7 }
     let seen: [u32; 6] = [0; 6]

@@ -15,6 +15,8 @@ pub struct Known {
     pub tables: Tables
     /// The string tables the Demo starts with, for updates of them.
     pub kinds: Vec<TableKind>
+    /// Leaves out all fast ways through an update, which the tests compare with that.
+    pub plainly: bool = false
 }
 
 /// An entity as the server numbers them.
@@ -159,7 +161,7 @@ fn Segment.read_entities(mut s: Segment, k: Known, own: Tables, mut t: Strides, 
     let c: Cursor = Cursor { at: e.bits.at, end: e.bits.end, left: e.updates }
     loop {
         // A full packet only has new entities.
-        if mode == LIVE {
+        if mode == LIVE && !k.plainly {
             quick(
                 mut c, s.slots.view_of(), t.pool.view_of(), t.items.view_of(), t.found.view_of(),
                 t.runs, mut t.guesses, mut t.near, mut t.trail, mut s.lanes, k.schema, d, e.vis_bits,
@@ -246,6 +248,7 @@ priv fn Segment.add_controller(mut s: Segment, entity: u32) -> u32 {
 /// Reads the values an entity got.
 @overflow(wrap)
 priv fn Segment.update(mut s: Segment, k: Known, mut t: Strides, d: [u8], mut b: Bits, entity: u64, mode: u32) fails { Broken } {
+    if k.plainly { return s.update_plainly(k, d, mut b, entity, mode)? }
     if entity >= s.slots.len() || s.slots[entity].class == 0 { fail Broken.Malformed }
     let slot: Slot = s.slots[entity]
     let start: u32 = t.start((slot.class - 1).to_u64(), slot.fields)

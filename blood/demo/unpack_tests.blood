@@ -75,15 +75,6 @@ priv fn by_package(packed: [u8], size: u64) -> Option<Vec<u8>> {
     .Some(move out)
 }
 
-fn push_varint(mut out: Vec<u8>, value: u64) {
-    let v: u64 = value
-    while v >= 128 {
-        out.push((v & 127 | 128).to_u8())
-        v >>= 7
-    }
-    out.push(v.to_u8())
-}
-
 test "every kind of element comes out right" (seed: u64) {
     let d: Dice = Dice { state: seed + 1 }
     for elements in [1u64, 2, 7, 60, 900] {
