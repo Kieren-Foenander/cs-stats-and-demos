@@ -37,19 +37,15 @@ pub struct Schema {
 
 /// A value the facts need, by the names around it.
 pub struct Need {
+    /// What to do with it, one of the numbers in `wanted.blood`.
+    pub act: u8
     pub role: u32
     /// Names of the structures around the field: the one that holds it, and the
     /// one around that. Empty for a field of the class itself.
     pub around: str = ""
     pub inside: str = ""
     pub name: str
-    /// Where the value goes in an entity's state, zero for nowhere.
-    pub slot: u8 = 0
 }
-
-/// Set in a slot when the value counts as the first of its list, wherever it is.
-/// The Rust parser flattens lists that are the second field of a structure so.
-pub const SLOT_FIRST: u32 = 0x40
 
 // What a field is, apart from its type.
 priv const POINTER: u8 = 0
@@ -474,8 +470,8 @@ priv struct Place {
     depth: u32 = 0
     around: u32 = 0xffff_ffff
     inside: u32 = 0xffff_ffff
-    /// Added to the slots of values in here.
-    slots: u32 = 0
+    /// Added to the actions of values in here.
+    flags: u32 = 0
 }
 
 priv fn Place.within(p: Place, name: u32) -> Place {
@@ -488,7 +484,7 @@ priv fn Builder.action_of(b: Builder, wanted: [NeedWords], p: Place, name: u32) 
     for w in wanted {
         if w.name == name && w.role == p.role && w.depth == p.depth
             && (p.depth < 1 || w.inside == p.inside) && (p.depth < 2 || w.around == p.around) {
-            return if w.action >> 8 != 0 { w.action | (p.slots << 8) } else { w.action }
+            return w.act | p.flags
         }
     }
     0
@@ -502,7 +498,7 @@ priv struct NeedWords {
     around: u32
     inside: u32
     name: u32
-    action: u32
+    act: u32
 }
 
 /// Lays out a structure once more for one class, with what to do for each value.
@@ -526,7 +522,7 @@ priv fn Builder.instance(mut b: Builder, wanted: [NeedWords], structure: u64, p:
             let inner: Layout = b.layouts[to]
             if inner.asked {
                 let inside: Place = p.within(b.word_of(inner.symbol))
-                if s.category == LIST && i == 1 && p.depth == 1 { inside.slots = SLOT_FIRST }
+                if s.category == LIST && i == 1 && p.depth == 1 { inside.flags = ALWAYS_FIRST }
                 let fields: Below = b.instance(wanted, to, inside)
                 if s.category == POINTER {
                     b.out.below[at] = fields
@@ -534,8 +530,9 @@ priv fn Builder.instance(mut b: Builder, wanted: [NeedWords], structure: u64, p:
                     let element: u64 = b.out.steps.len()
                     b.out.add(step_of(NONE, 0), fields, 0)
                     b.out.below[at] = Below { first: element.to_u32(), count: 1, mask: 0 }
-                    // A list's length is logged as its first logged value.
-                    b.out.steps[at] |= b.first_number(fields) << 16
+                    // The Rust parser logs a list's length as the first value it logs in there.
+                    let first_act: u32 = b.first_logged(fields)
+                    if first_act != 0 { b.out.steps[at] |= (first_act | LENGTH_OF) << 16 }
                 }
             }
         } else {
@@ -547,7 +544,9 @@ priv fn Builder.instance(mut b: Builder, wanted: [NeedWords], structure: u64, p:
                     let element: u64 = b.out.steps.len()
                     b.out.add(s.step | action, Below {}, s.scale)
                     b.out.below[at] = Below { first: element.to_u32(), count: 1, mask: 0 }
-                    if s.category == LIST { b.out.steps[at] |= action }
+                    if s.category == LIST && (action >> 16) >= FIRST_LOGGED.to_u32() {
+                        b.out.steps[at] |= action | (LENGTH_OF << 16)
+                    }
                 }
             }
         }
@@ -557,12 +556,12 @@ priv fn Builder.instance(mut b: Builder, wanted: [NeedWords], structure: u64, p:
 
 priv fn Schema.entry(s: Schema, at: u64) -> (u32, Below, u16) { (s.steps[at], s.below[at], s.scale[at]) }
 
-/// The replay number of the first plain value with one.
-priv fn Builder.first_number(b: Builder, fields: Below) -> u32 {
+/// The action of the first plain value that also goes into the replay.
+priv fn Builder.first_logged(b: Builder, fields: Below) -> u32 {
     for i in 0..fields.count.to_u64() {
         let at: u64 = fields.first.to_u64() + i
-        let number: u32 = (b.out.steps[at] >> 16) & 0xff
-        if number != 0 && b.out.below[at].count == 0 { return number }
+        let act: u32 = (b.out.steps[at] >> 16) & 0xff
+        if act >= FIRST_LOGGED.to_u32() && b.out.below[at].count == 0 { return act }
     }
     0
 }
@@ -570,15 +569,14 @@ priv fn Builder.first_number(b: Builder, fields: Below) -> u32 {
 /// Compiles the send tables and class list of a Demo.
 ///
 /// `tables` is the payload of the send tables frame and `list` that of the class
-/// info frame. Values in `replayed` get their position plus one as the number in
-/// the replay log.
+/// info frame. `touched` adds the values of `TOUCHED` to those of `WANTED`.
 @overflow(wrap)
-pub fn Schema.build(tables: [u8], list: [u8], replayed: [Need], tracked: [Need]) -> Schema fails { Broken } {
+pub fn Schema.build(tables: [u8], list: [u8], touched: bool) -> Schema fails { Broken } {
     let b: Builder = Builder {}
     for w in SPECIAL { let _ = b.words.add(w) }
     let asks: Vec<NeedWords> = []
-    for i in 0..replayed.len() { asks.push(b.ask(replayed[i], i.to_u32() + 1)) }
-    for w in tracked { asks.push(b.ask(w, 0)) }
+    for w in WANTED { asks.push(b.ask(w)) }
+    if touched { for w in TOUCHED { asks.push(b.ask(w)) } }
     while b.asked.len() < b.words.len() { b.asked.push(false) }
 
     let outer: Proto = Proto.over(0, tables.len())
@@ -616,14 +614,14 @@ pub fn Schema.build(tables: [u8], list: [u8], replayed: [Need], tracked: [Need])
     b.out
 }
 
-priv fn Builder.ask(mut b: Builder, n: Need, number: u32) -> NeedWords {
+priv fn Builder.ask(mut b: Builder, n: Need) -> NeedWords {
     let name: u32 = b.words.add(n.name)
     let inside: u32 = if n.inside.len() > 0 { b.words.add(n.inside) } else { NO_NAME }
     let around: u32 = if n.around.len() > 0 { b.words.add(n.around) } else { NO_NAME }
     let depth: u32 = if inside == NO_NAME { 0 } else if around == NO_NAME { 1 } else { 2 }
     while b.asked.len() < b.words.len() { b.asked.push(false) }
     b.asked[name.to_u64()] = true
-    NeedWords { role: n.role, depth, around, inside, name, action: number | (n.slot.to_u32() << 8) }
+    NeedWords { role: n.role, depth, around, inside, name, act: n.act.to_u32() }
 }
 
 /// Reads the class list. Classes with a role get entries of their own.

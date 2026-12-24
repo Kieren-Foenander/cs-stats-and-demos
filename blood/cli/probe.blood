@@ -125,7 +125,7 @@ fn probe_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
             if f.kind() == omarcs.demo.DEM_CLASS_INFO {
                 list.push_bytes(out.view_range(0, n))
                 let started: u64 = std.perf.now_ns()
-                schema = omarcs.demo.Schema.build(tables.view_of(), list.view_of(), omarcs.demo.REPLAYED, omarcs.demo.TRACKED)?
+                schema = omarcs.demo.Schema.build(tables.view_of(), list.view_of(), true)?
                 let took: u64 = std.perf.now_ns() - started
                 std.sys.Stdio.write_out("schema: ${took / 1000} us, ${schema.steps.len()} entries, ${schema.quantized.len()} scales, ${schema.classes.len()} classes, ${tables.len()} bytes\n")?
             }
