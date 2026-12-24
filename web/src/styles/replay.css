@@ -136,8 +136,6 @@
 .peek { position: absolute; z-index: 5; bottom: 2.5rem; transform: translateX(-50%); padding: .05rem .5rem; background: var(--ink); color: var(--ground); font-weight: 650; border-radius: 2px; pointer-events: none; }
 .events:has(button:hover) ~ .peek { display: none; }
 .time { margin-left: .8rem; color: #dbe2df; }
-.sound { display: flex; align-items: center; }
-.sound:empty { display: none; }
 
 /* Nobody has touched anything for a while: only the match is left. */
 .replay.resting { cursor: none; }

@@ -1,8 +1,8 @@
 // The sound of a whole edit, worked out ahead: pieces of rounds at any speed, each
 // heard from its own place, with nothing that clicks where they meet.
 import { SECOND } from "../../round.js";
-import { OPEN, crowdOf, curveAt, heardFrom, paceOf } from "./curves.js";
-import { whereIs } from "./heard.js";
+import { OPEN, paceOf } from "./curves.js";
+import { hearing } from "./heard.js";
 import { limit } from "./limit.js";
 import { SOFT, Voice } from "./voice.js";
 
@@ -13,13 +13,13 @@ const OVERHANG = 0.14, BEFORE = 4;
 /** Seconds in which something that is told to stop does. */
 const ENDS = 0.12;
 /** Quieter than this nobody would hear it. */
-const FAINT = 0.0015;
+export const FAINT = 0.0015;
 /** Pieces that follow each other this closely, in ticks, are one: nothing is cut. */
 const JOINED = 3;
 /** Seconds that are played at once, and how many of those pieces side by side. */
 const SLICE = 3, LANES = 8;
 /** Room for a few guns at once, so that the limiter only has to help with fights. */
-const HEADROOM = 0.6;
+export const HEADROOM = 0.6;
 
 /** Pieces of the same round that go on where the one before stopped, together. */
 export function runsOf(segments) {
@@ -127,13 +127,12 @@ function plan(bank, run, only) {
 }
 
 /** The ear at a second, and how a voice sounds to it. */
-function hear({ clock, sound, event, volume, walls, missed, start }, second) {
-  const now = Math.min(second, clock.end - 1e-6), [segment, into] = clock.piece(now), tick = segment.tickAt(into), speed = clock.speedAt(now);
-  const level = volume * (segment.gain ?? 1) * crowdOf(speed) * (event.time ? curveAt(event.time, missed + (tick - clock.tickAt(start)) / SECOND) : 1);
-  if (sound.ui) return { gain: level, wide: 1, cutoff: OPEN, from: [0, 0, -1], speed };
-  const ear = segment.listener(into), at = whereIs(sound, segment.round, event, tick, ear.at);
-  const blocked = walls.length ? between(walls, (now - start) * WALLS) : 0, heard = heardFrom(event, at, ear, blocked);
-  return { ...heard, gain: heard.gain * level, speed, at, ear };
+function hear(voice, second) {
+  const { clock, walls, missed, start } = voice, now = Math.min(second, clock.end - 1e-6), [segment, into] = clock.piece(now);
+  const tick = segment.tickAt(into), speed = clock.speedAt(now), ear = voice.sound.ui ? null : segment.listener(into);
+  const age = missed + (tick - clock.tickAt(start)) / SECOND, blocked = walls.length ? between(walls, (now - start) * WALLS) : 0;
+  const heard = hearing(voice, { round: segment.round, tick, ear, speed, age, blocked });
+  return { ...heard, gain: heard.gain * (segment.gain ?? 1), speed, ear };
 }
 
 /** A value from a list at a place between two of them. */

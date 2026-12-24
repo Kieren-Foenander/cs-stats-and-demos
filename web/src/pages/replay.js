@@ -7,6 +7,7 @@ import { loadRadar } from "../radar.js";
 import { makeBar } from "../replay/bar.js";
 import { makeHud } from "../replay/hud.js";
 import { keyCard } from "../replay/keys.js";
+import { ReplaySound } from "../replay/sound.js";
 import { ReplayStage } from "../replay3d.js";
 import { SECOND, loadMatch, loadRound } from "../round.js";
 import { api, curtain, h, mapName, prepare } from "../ui.js";
@@ -48,11 +49,10 @@ export async function replayPage(id, number, startTick, startPlayer) {
   const white = h("div", { class: "white" });
   const stage = h("div", { class: "stage" }, scope, cross, white);
 
-  const map = h("canvas", { class: "minimap", role: "img", "aria-label": "Radar", title: "Click for a bigger map (M)", onclick: pickOnMap });
+  const map = h("canvas", { class: "minimap", role: "img", "aria-label": "Radar", title: "Click for a bigger map (R)", onclick: pickOnMap });
   const hud = makeHud({ match, me, choose });
-  // The volume button goes in here; it is hidden while empty.
-  const sound = h("div", { class: "sound" });
-  const bar = makeBar({ match, me, sound, act: { togglePlay, setSpeed, setCamera, nextNames, openRound, jump, seek, hold, toggleMap: () => setBig(!state.big), toggleFull, toggleKeys: () => keys.toggle() } });
+  const sound = new ReplaySound();
+  const bar = makeBar({ match, me, sound: sound.node, act: { togglePlay, setSpeed, setCamera, nextNames, openRound, jump, seek, hold, toggleMap: () => setBig(!state.big), toggleFull, toggleKeys: () => keys.toggle() } });
   const keys = keyCard();
   const back = h("a", { class: "back", href: `#/match/${id}`, title: "Back to the match (Esc)" }, glyph("back"), h("b", {}, mapName(match.map)), h("span", {}, `${report.stats?.roundsFor ?? ""}–${report.stats?.roundsAgainst ?? ""}`));
   const page = h("main", { class: "viewer replay", onpointermove: (event) => !event.buttons && !document.pointerLockElement && wake(), onpointerdown: wake, onfocusin: (event) => event.target.matches(":focus-visible") && wake() },
@@ -222,7 +222,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       ".": () => seek(state.tick + 1), ",": () => seek(state.tick - 1),
       "]": () => openRound(round.number + 1), "[": () => openRound(round.number - 1),
       f: toggleFull, c: () => setCamera(CAMERAS[(CAMERAS.indexOf(state.mode) + 1) % CAMERAS.length]), v: () => setCamera(state.mode === "behind" ? "eyes" : "behind"),
-      m: () => setBig(!state.big), n: nextNames, h: () => page.classList.toggle("bare"), "?": () => keys.toggle(),
+      r: () => setBig(!state.big), m: () => sound.toggle(), n: nextNames, h: () => page.classList.toggle("bare"), "?": () => keys.toggle(),
       Escape: () => (state.big ? setBig(false) : (location.hash = `#/match/${id}`)),
     }[event.key];
     if (action) {
@@ -260,6 +260,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       }
       viewer.tick = state.tick;
       follow(now);
+      sound.follow(viewer, state);
     };
     const problems = await viewer.ready;
     if (gone) return;
@@ -284,6 +285,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
       document.removeEventListener("fullscreenchange", render);
       clearTimeout(wake.timer);
       if (document.fullscreenElement) document.exitFullscreen();
+      sound.dispose();
       viewer?.dispose();
     };
   };

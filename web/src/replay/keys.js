@@ -5,7 +5,7 @@ import { h } from "../ui.js";
 const GROUPS = [
   ["Watch", [[["Space"], "Play and pause"], [["←", "→"], "Skip five seconds"], [["↑", "↓"], "Previous and next kill"], [["[", "]"], "Previous and next round"], [[",", "."], "One tick back and on"]]],
   ["Camera", [[["1", "…", "0"], "Watch a player"], [["V"], "Behind them, or their eyes"], [["C"], "Next camera"], [["W", "A", "S", "D"], "Fly, with Q and E for down and up"], [["Shift", "Alt"], "Fly faster and slower"], [["Click"], "Catch the mouse while flying"]]],
-  ["Screen", [[["F"], "Full screen"], [["M"], "Bigger map"], [["N"], "Whose names show"], [["H"], "Hide everything but the picture"], [["Esc"], "Back to the match"], [["?"], "This card"]]],
+  ["Screen", [[["F"], "Full screen"], [["M"], "Sound on and off"], [["R"], "Bigger map"], [["N"], "Whose names show"], [["H"], "Hide everything but the picture"], [["Esc"], "Back to the match"], [["?"], "This card"]]],
 ];
 
 export function keyCard() {

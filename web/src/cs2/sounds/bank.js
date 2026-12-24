@@ -9,8 +9,9 @@ const DEEPEST = 3;
 const PLACES = 1000;
 
 export class SoundBank {
-  constructor({ base = "/assets" } = {}) {
-    Object.assign(this, { base, book: null, decoded: new Map(), lists: new WeakMap() });
+  /** `keep` is how many decoded files stay in memory; those not asked for the longest go first. */
+  constructor({ base = "/assets", keep = Infinity } = {}) {
+    Object.assign(this, { base, keep, book: null, decoded: new Map(), lists: new WeakMap() });
   }
 
   /** Reads what sounds there are. Fails with words to show when they were never exported. */
@@ -71,8 +72,16 @@ export class SoundBank {
   /** A file, decoded, or null if it cannot be had. */
   sound(file, sampleRate = 48000) {
     const key = `${file} ${sampleRate}`;
-    if (!this.decoded.has(key)) this.decoded.set(key, this.read(file, sampleRate).catch((problem) => (console.warn(`${file}: ${problem.message}`), null)));
-    return this.decoded.get(key);
+    const loading = this.decoded.get(key) ?? this.read(file, sampleRate).catch((problem) => (console.warn(`${file}: ${problem.message}`), null)).then((buffer) => (loading.buffer = buffer));
+    this.decoded.delete(key);
+    this.decoded.set(key, loading);
+    if (this.decoded.size > this.keep) this.decoded.delete(this.decoded.keys().next().value);
+    return loading;
+  }
+
+  /** The same, but only if it is there already. */
+  ready(file, sampleRate = 48000) {
+    return this.decoded.get(`${file} ${sampleRate}`)?.buffer ?? null;
   }
 
   async read(file, sampleRate) {

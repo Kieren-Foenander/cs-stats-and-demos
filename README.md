@@ -144,7 +144,8 @@ presented as reliable coaching.
 Steam do not need to be running.
 
 - **Replay**: any round of a match in 3D, through anyone's eyes, from behind them or
-  flying freely, with the radar, kill feed, money and equipment. Smokes have the shape
+  flying freely, with the radar, kill feed, money and equipment. You hear the
+  round too, with CS2's own sounds: from the eyes you look through, or from the camera. Smokes have the shape
   the Demo recorded; fires, explosions, muzzle flashes, bullet holes and blood play the
   game's own effects.
 - **Duels**: click any bullet you fired to zoom in on where it went and read why: your
@@ -181,7 +182,7 @@ Keys in a replay: Space plays and pauses, Left/Right skips five seconds, Up/Down
 to the previous or next kill, `,` and `.` step one tick, `[` and `]` change round, `1`
 to `0` pick a player, `V` looks from behind, `C` goes to the next camera. WASD, `Q` and `E` fly freely (Shift for
 faster, Alt for slower, the wheel sets the speed; click the picture to catch the mouse).
-`F` fills the screen, `M` enlarges the radar, `N` changes whose names show, `H` hides
+`F` fills the screen, `M` turns the sound off and on, `R` enlarges the radar, `N` changes whose names show, `H` hides
 everything but the picture and `?` lists the keys. Keys in a duel: Left/Right moves
 between bullets and `1` to `3` change camera. Escape goes back.
 

@@ -28,8 +28,8 @@ export function tool(name, label, onclick, extra = {}) {
 }
 
 /**
- * `act` holds what the buttons do. `sound` is put beside the round buttons as
- * it is; it stays out of sight for as long as it is empty.
+ * `act` holds what the buttons do. `sound` is put beside the kill buttons as
+ * it is.
  */
 export function makeBar({ match, me, act, sound }) {
   const rounds = h("div", { class: "round-strip", role: "group", "aria-label": "Rounds" });
@@ -44,7 +44,7 @@ export function makeBar({ match, me, act, sound }) {
   const speeds = h("div", { class: "segments", role: "group", "aria-label": "Speed" }, SPEEDS.map(([speed, text]) => h("button", { "data-speed": speed, "aria-label": `Speed ${text}`, onclick: () => act.setSpeed(speed) }, text)));
   const cameras = h("div", { class: "segments", role: "group", "aria-label": "Camera" }, CAMERAS.map(([mode, label, drawing]) => tool(drawing, label, () => act.setCamera(mode), { "data-mode": mode })));
   const names = tool("names", NAMES.true, act.nextNames);
-  const map = tool("map", "Bigger map (M)", act.toggleMap);
+  const map = tool("map", "Bigger map (R)", act.toggleMap);
   const full = tool("full", "Full screen (F)", act.toggleFull);
   const previousRound = tool("previousRound", "Previous round ([)", () => act.openRound(state.round.number - 1));
   const nextRound = tool("nextRound", "Next round (])", () => act.openRound(state.round.number + 1));
