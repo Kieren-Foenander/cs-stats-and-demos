@@ -91,7 +91,7 @@ struct Stand {
     run: bool = false
 }
 
-pub const NO_STRIDE: u32 = 0
+const NO_STRIDE: u64 = 0
 
 /// Room for strides, and for finding them. Half of it is hardly ever used.
 priv const MOST_STRIDES: u64 = 1 << 15
@@ -110,9 +110,9 @@ pub struct Strides {
     starts: Vec<u32>
     found: Vec<u32>
     filled: u64 = 0
-    /// The stride that came after another one the last time, for each entity.
-    /// Two that share a place only cost a second look.
-    after: [u16; 4096] = [0; 4096]
+    /// The last two strides that came at a place `guess_at` gives, the later one
+    /// in the lower half.
+    guesses: [u32; 4096] = [0; 4096]
     trail: Trail = Trail {}
 }
 
@@ -188,47 +188,50 @@ priv fn same_path(a: Path, b: Path) -> bool {
     true
 }
 
-/// Long strides are found by their first 32 bits, others by 12, and those that
-/// are even shorter by 3. Those also get a place by 12 bits, for every way they
-/// turned out to go on, so that nearly all are found by the first two looks.
+/// Long strides are found by their first 32 bits, others by 20 or 12, and those
+/// that are even shorter by 3.
 @inline(always)
 @overflow(wrap)
-fn place_of(from: u32, w: u64, bits: u64) -> u64 {
+priv fn place_of(from: u32, w: u64, bits: u64) -> u64 {
     let key: u64 = ((w & ((1u64 << bits) - 1)) | (from.to_u64() << 33)) + bits
     (key * 0x9e37_79b9_7f4a_7c15) >> (64 - FIND_BITS).to_u64()
 }
 
-/// Where the guess for the stride after `stride` is.
+/// Where the guess is for what an entity does after a stride, or at the start of
+/// an update when that is zero. Two that share a place only cost a longer look.
 @inline(always)
 @overflow(wrap)
-fn after_place(entity: u64, stride: u64) -> u64 { ((entity * 73) ^ (stride * 5)) & 4095 }
+fn guess_at(entity: u64, stride: u64) -> u64 { (((entity << 20) | stride) * 0x9e37_79b9_7f4a_7c15) >> 52 }
+
+/// The stride that starts at `from` and looks like `w`, or `NO_STRIDE`.
+@cold
+@overflow(wrap)
+fn seek(found: [u32], pool: [Stride], w: u64, from: u32) -> u64 {
+    for bits in [32u64, 20, 12, 3] {
+        let at: u64 = place_of(from, w, bits)
+        loop {
+            let i: u64 = found[at].to_u64()
+            if i == 0 { break }
+            if pool[i].from == from && w & pool[i].mask == pool[i].bits { return i }
+            at = (at + 1) & (found.len() - 1)
+        }
+    }
+    NO_STRIDE
+}
 
 /// The stride for the bits at `b`. `NO_STRIDE` if there cannot be one, which
 /// leaves the update to the plain code.
-@inline(never)
 @overflow(wrap)
-fn Strides.find(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> u32 {
-    let w: u64 = b.peek(d)
-    for bits in [32u64, 12, 3] {
-        let at: u64 = place_of(from, w, bits)
-        loop {
-            let i: u32 = t.found[at]
-            if i == 0 { break }
-            let s: Stride = t.pool[i.to_u64()]
-            if s.from == from && w & s.mask == s.bits {
-                if bits == 3 { t.put(place_of(from, w, 12), i) }
-                return i
-            }
-            at = (at + 1) & (t.found.len() - 1)
-        }
-    }
+fn Strides.find(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> u64 {
+    let known: u64 = seek(t.found.view_of(), t.pool.view_of(), b.peek(d), from)
+    if known != NO_STRIDE { return known }
     t.learn(k, d, b, from) ?? NO_STRIDE
 }
 
 /// Works out what the bits at `b` mean for a path that stands on `from`.
 @cold
 @overflow(wrap)
-priv fn Strides.learn(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> Option<u32> {
+priv fn Strides.learn(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> Option<u64> {
     if t.used >= MOST_STRIDES { return .None }
     let stand: Stand = t.stands[from.to_u64()]
     let at: Bits = b
@@ -318,10 +321,11 @@ priv fn Strides.learn(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> 
     made.len = len.to_u8()
     made.mask = ((1u64 << len) - 1) & ~idle
     made.bits = b.peek(d) & made.mask
-    let id: u32 = t.used.to_u32()
+    let id: u64 = t.used
     t.pool[t.used] = made
     t.used += 1
-    t.put(place_of(from, b.peek(d), if len >= 32 { 32 } else if len >= 12 { 12 } else { 3 }), id)
+    let sought_by: u64 = if len >= 32 { 32 } else if len >= 20 { 20 } else if len >= 12 { 12 } else { 3 }
+    t.put(place_of(from, b.peek(d), sought_by), id.to_u32())
     .Some(id)
 }
 

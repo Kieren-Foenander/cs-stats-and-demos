@@ -40,8 +40,8 @@ fn look(d: [u8], at: u64) -> u64 { std.bytes.load_u64_le(d, at >> 3) >> (at & 7)
 /// Reads updates up to the first one that is not ordinary.
 @overflow(wrap)
 fn quick(
-    mut c: Cursor, mut slots: [Slot], pool: [Stride], items: [Item], found: [u32], runs: [u16; 4096],
-    mut after: [u16; 4096], mut trail: Trail, mut lanes: Lanes, schema: Schema, d: [u8], vis_bits: bool,
+    mut c: Cursor, slots: [Slot], pool: [Stride], items: [Item], found: [u32], runs: [u16; 4096],
+    mut guesses: [u32; 4096], mut trail: Trail, mut lanes: Lanes, schema: Schema, d: [u8], vis_bits: bool,
 ) {
     let at: u64 = c.at
     let entity: u64 = c.entity
@@ -86,31 +86,27 @@ fn quick(
         let n: u64 = 0
         let fixed: u64 = 0
         let flags: u8 = 0
-        let i: u64 = slots[next].first.to_u64()
-        let guess: u64 = 0
         let from: u32 = start - 1
+        let guess: u64 = guess_at(next, 0)
         let lost: bool = false
         loop {
             let w: u64 = look(d, p)
-            if w & pool[i].mask != pool[i].bits {
+            let last: u32 = guesses[guess & 4095]
+            let i: u64 = (last & 0xffff).to_u64()
+            if pool[i].from != from || w & pool[i].mask != pool[i].bits {
                 if w & 3 == STOP {
                     p += 2
                     break
                 }
-                if guess == 0 {
-                    let last: u32 = i.to_u32()
-                    i = slots[next].second.to_u64()
-                    if w & pool[i].mask != pool[i].bits { i = seek(found, pool, w, from).to_u64() }
-                    slots[next].first = i.to_u32()
-                    slots[next].second = last
-                } else {
-                    i = seek(found, pool, w, from).to_u64()
-                    after[guess & 4095] = i.to_u16()
+                i = (last >> 16).to_u64()
+                if pool[i].from != from || w & pool[i].mask != pool[i].bits {
+                    i = seek(found, pool, w, from)
+                    if i == NO_STRIDE {
+                        lost = true
+                        break
+                    }
                 }
-                if i == 0 {
-                    lost = true
-                    break
-                }
+                guesses[guess & 4095] = (last << 16) | i.to_u32()
             }
             p += pool[i].len.to_u64()
             flags |= pool[i].flags
@@ -141,8 +137,7 @@ fn quick(
                 }
             }
             from = pool[i].to
-            guess = after_place(next, i) | 4096
-            i = after[guess & 4095].to_u64()
+            guess = guess_at(next, i)
             if n >= 64 || p > c.end {
                 lost = true
                 break
@@ -211,18 +206,6 @@ fn quick(
 @inline(always)
 @overflow(wrap)
 priv fn angle_of(w: u64) -> f32 { (w & 0xf_ffff).to_u32().to_f32() * 360.0 / 1048576.0 - 180.0 }
-
-/// The stride that starts at `from` and looks like `w`, if it is where it was
-/// put first. `Strides.find` also finds the others.
-@inline(always)
-@overflow(wrap)
-priv fn seek(found: [u32], pool: [Stride], w: u64, from: u32) -> u32 {
-    let i: u64 = found[place_of(from, w, 32)].to_u64()
-    if pool[i].from == from && w & pool[i].mask == pool[i].bits { return i.to_u32() }
-    let j: u64 = found[place_of(from, w, 12)].to_u64()
-    if pool[j].from == from && w & pool[j].mask == pool[j].bits { return j.to_u32() }
-    0
-}
 
 /// Notes where in its block of the map a body is.
 @inline(always)

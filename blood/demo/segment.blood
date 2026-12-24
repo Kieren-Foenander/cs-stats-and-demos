@@ -28,9 +28,6 @@ struct Slot {
     life: u32 = 0
     /// Its lane if it is a body, or its number among the controllers.
     place: u32 = 0
-    /// The strides its last updates started with.
-    first: u32 = 0
-    second: u32 = 0
     /// The stand its updates start from plus one. Zero for one that the quick loop
     /// has to leave alone.
     start: u32 = 0
@@ -152,8 +149,8 @@ fn Segment.read_entities(mut s: Segment, k: Known, own: Tables, mut t: Strides, 
         // A full packet only has new entities.
         if mode == LIVE {
             quick(
-                mut c, mut s.slots.slice_mut(0, s.slots.len()), t.pool.view_of(), t.items.view_of(), t.found.view_of(),
-                t.runs, mut t.after, mut t.trail, mut s.lanes, k.schema, d, e.vis_bits,
+                mut c, s.slots.view_of(), t.pool.view_of(), t.items.view_of(), t.found.view_of(),
+                t.runs, mut t.guesses, mut t.trail, mut s.lanes, k.schema, d, e.vis_bits,
             )
         }
         if c.left == 0 { break }
@@ -251,14 +248,15 @@ priv fn Segment.update(mut s: Segment, k: Known, mut t: Strides, d: [u8], mut b:
             at.at += 2
             break
         }
-        let i: u64 = t.find(k, d, at, from).to_u64()
-        if i == 0 || n >= 64 {
+        let i: u64 = t.find(k, d, at, from)
+        if i == NO_STRIDE || n >= 64 {
             s.update_plainly(k, d, mut b, entity, mode)?
             s.slots[entity].start = if s.is_restless(entity) { 0 } else { start + 1 }
             return
         }
         let m: Stride = t.pool[i]
-        if before == 0 { s.slots[entity].first = i.to_u32() } else { t.after[after_place(entity, before)] = i.to_u16() }
+        let guess: u64 = guess_at(entity, before)
+        t.guesses[guess] = (t.guesses[guess] << 16) | i.to_u32()
         at.at += m.len.to_u64()
         flags |= m.flags
         t.trail.first[n & 63] = m.first
