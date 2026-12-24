@@ -9,13 +9,8 @@ publish = false
 [workspace]
 
 [dependencies]
-ahash = "0.8"
 anyhow = "1"
-csgoproto = { path = "../vendor/demoparser/src/csgoproto" }
-gltf = { version = "1", default-features = false, features = ["utils", "names"] }
-memmap2 = "0.9"
-parser = { path = "../vendor/demoparser/src/parser" }
-serde = { version = "1", features = ["derive"] }
+omarcs = { path = "../crates/omarcs" }
 serde_json = "1"
 
 [profile.dev]

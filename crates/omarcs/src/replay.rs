@@ -189,7 +189,7 @@ pub struct Grenade {
     /// The 20 unit cells a smoke fills, see [`smoke::Cloud`].
     pub cloud: Option<smoke::Cloud>,
     #[serde(skip)]
-    pub(crate) entity: i32,
+    pub entity: i32,
 }
 
 #[derive(Clone, Debug, Serialize)]

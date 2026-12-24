@@ -17,13 +17,14 @@ use sha2::{Digest, Sha256};
 
 use crate::answers::{self, Answer};
 use crate::bunzip;
+use crate::columns::Columns;
 use crate::game::world::World;
 use crate::game::{self, install::Install};
 use crate::insights::{self, MatchInsights, odds::Odds, view};
 use crate::loaded::LoadedMatch;
 use crate::match_facts::MatchFacts;
 use crate::report::{self, ReportMeta};
-use crate::{metrics, parser_adapter};
+use crate::{load, metrics, parser_adapter};
 
 struct Open {
     checksum: String,
@@ -106,6 +107,18 @@ macro_rules! calls {
 calls! {
     /// Reads a Demo, packed or not, and says who played in it.
     read_demo => |file| read(file).map(Answer::Json);
+    /// Unpacks a Demo that came packed in one piece.
+    unpacked => |file| whole(file).map(Answer::Bytes);
+    /// The same as `read_demo` for a Demo that the Blood parser has read: its
+    /// checksum in 64 letters, then the file of facts.
+    read_facts => |given| {
+        OPEN.set(None);
+        let (checksum, file) = given.split_at_checked(64).context("no facts")?;
+        let facts = load::facts(&Columns::read(file)?)?;
+        let checksum = std::str::from_utf8(checksum)?.to_owned();
+        drop(given);
+        opened(checksum, facts).map(Answer::Json)
+    };
     /// Unpacks the bzip2 blocks that start in the first bytes of a piece; the
     /// first four say how many bytes that is.
     unpack => |given| {
@@ -197,10 +210,19 @@ fn read(file: Vec<u8>) -> Result<Value> {
     // The one before goes first: two Demos may not fit in a browser's memory.
     OPEN.set(None);
     let demo = whole(file)?;
-    let checksum = format!("{:x}", Sha256::digest(&demo));
+    // Chromium runs the first call of a function in slow code, so there are many.
+    let mut hasher = Sha256::new();
+    for piece in demo.chunks(1 << 16) {
+        hasher.update(piece);
+    }
+    let checksum = format!("{:x}", hasher.finalize());
     let parsed = parser_adapter::parse_bytes(&demo, true)?;
     drop(demo);
-    let facts = MatchFacts::from_output(parsed.output);
+    opened(checksum, MatchFacts::from_output(parsed.output))
+}
+
+/// Keeps a match open and says who played in it.
+fn opened(checksum: String, facts: MatchFacts) -> Result<Value> {
     let player = facts
         .players
         .first()

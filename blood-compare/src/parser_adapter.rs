@@ -1,1 +1,0 @@
-../../crates/omarcs/src/parser_adapter.rs

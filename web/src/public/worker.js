@@ -1,6 +1,7 @@
 // Runs the Rust part of omarCS off the page. One of these has the demos, one has
 // the pictures of the game, and each map gets one that ends when it is handed
 // over, because WebAssembly never gives memory back.
+import { DemoReader } from "../../../blood/browser/demo.js";
 import { start } from "./engine.js";
 import { Library } from "./library.js";
 
@@ -22,7 +23,10 @@ const compiled = WebAssembly.compileStreaming(fetch("/omarcs.wasm"));
 compiled.catch(() => {});
 let engine = null;
 const ready = () => (engine ??= compiled.then((module) => start(module, game)));
-const library = new Library(ready, compiled);
+/** The parser, which starts Workers of its own and is only needed where the demos are. */
+let parser = null;
+const startParser = () => (parser ??= DemoReader.start(fetch("/parser.wasm"), { script: "/parts.js" }));
+const library = new Library(ready, startParser, compiled);
 
 const json = (value) => ({ status: 200, type: "application/json", body: JSON.stringify(value) });
 const bytes = (body) => ({ status: 200, type: "application/octet-stream", body });
@@ -30,6 +34,8 @@ const bytes = (body) => ({ status: 200, type: "application/octet-stream", body }
 const roles = {
   /** Anything about the matches in this browser. */
   demos: async (address) => {
+    // It warms up while the visitor looks for a file.
+    startParser().catch(() => (parser = null));
     const answer = await library.answer(address);
     return answer instanceof Uint8Array ? bytes(answer) : json(answer);
   },

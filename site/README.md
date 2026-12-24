@@ -11,6 +11,7 @@ which finds the demo of a match share code and passes it on from Valve.
 | `src/match-finder.ts` | the Durable Object: asks Steam, remembers what it found, stops at a number a day |
 | `src/steam/` | the little of Steam's protocol that takes |
 | `../web/src/public/` | the website itself, `../crates/omarcs/src/browser.rs` is what it runs |
+| `../blood/` | the parser that goes through demos there, see [docs/blood.md](../docs/blood.md) |
 
 ## Building
 
@@ -18,6 +19,8 @@ From the top of the repository:
 
 ```bash
 cargo build --release -p omarcs --lib --target wasm32-wasip1
+blood/tools/blood.sh install                               # once, it stays in ~/.cache/omarcs-blood
+blood/tools/blood.sh wasm target/parser.wasm
 cd web
 bun tools/hosted.mjs pictures                              # small pictures out of your CS2
 bun tools/hosted.mjs sample <demo> <steam id> <played at>  # the match to try it with

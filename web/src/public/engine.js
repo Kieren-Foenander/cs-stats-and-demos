@@ -100,6 +100,18 @@ export async function start(source, game) {
       if (had < size) throw new Error("the file ended early");
       return take(exports.read_demo(at, size));
     },
+    /** Takes what the parser found in a demo: the demo's checksum, and a file of facts in pieces. */
+    facts(checksum, pieces) {
+      const size = pieces.reduce((sum, { length }) => sum + length, checksum.length);
+      const at = exports.room(size);
+      const room = new Uint8Array(exports.memory.buffer, at, size);
+      let had = new TextEncoder().encodeInto(checksum, room).written;
+      for (const piece of pieces) {
+        room.set(piece, had);
+        had += piece.length;
+      }
+      return take(exports.read_facts(at, size));
+    },
     memory: () => exports.memory.buffer.byteLength,
   };
 }

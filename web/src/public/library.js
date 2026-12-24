@@ -52,10 +52,32 @@ async function fromValve(code) {
   return { stream: body, size: Number(headers.get("content-length")), name: headers.get("x-name"), played: headers.get("x-played-at") };
 }
 
+/** All of a demo in one piece, which is what its checksum takes. */
+async function together({ pieces, size }) {
+  const all = new Uint8Array(size);
+  let had = 0;
+  for await (const piece of pieces) {
+    if (had + piece.length > size) throw new Error("the file changed while it was read");
+    all.set(piece, had);
+    had += piece.length;
+  }
+  if (had < size) throw new Error("the file ended early");
+  return all;
+}
+
+/** Whether a demo is not packed any more. */
+const isDemo = (bytes) => new TextDecoder().decode(bytes.subarray(0, 7)) === "PBDEMS2";
+
+const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
 export class Library {
-  /** `engine` gives the running engine, `module` is a promise of what more of them can be started from. */
-  constructor(engine, module) {
+  /**
+   * `engine` gives the running engine, `parser` the one that goes through demos, and
+   * `module` is a promise of what more engines can be started from.
+   */
+  constructor(engine, parser, module) {
     this.engine = engine;
+    this.parser = parser;
     this.module = module;
     /** Whether CS2 is there, which knows what was behind a wall. */
     this.walls = false;
@@ -72,17 +94,31 @@ export class Library {
     return turn;
   }
 
+  /** Has the parser go through a demo, as `unpack` gives it, and the engine open what it found. */
+  async read(demo) {
+    const engine = await this.engine();
+    const given = await together(demo);
+    const whole = isDemo(given) ? given : engine.call("unpacked", given);
+    let found;
+    try {
+      found = await (await this.parser()).read([whole]);
+    } catch (problem) {
+      // The engine can read demos as well. It takes ten times as long, and says what is wrong if it cannot either.
+      console.warn(`The parser gave up: ${problem.message}`);
+      return engine.read([whole], whole.length);
+    }
+    return engine.facts(hex(await crypto.subtle.digest("SHA-256", whole)), found.pieces);
+  }
+
   /** Reads a new demo, a file or the one of a match share code. Gives its id, map and who played in it. */
   add({ file, code, playedAt }, tell) {
     return this.inTurn(async () => {
       const { stream, size, name, played = playedAt } = code ? await fromValve(code) : { stream: file.stream(), size: file.size, name: file.name };
       tell({ size });
-      const engine = await this.engine();
       this.open = null;
       const [key, state] = [crypto.randomUUID(), {}];
       const pieces = demos.keep(key, piecesOf(stream, size, (part) => tell({ part })), state);
-      const demo = await unpack(pieces, size, await this.module);
-      const about = await engine.read(demo.pieces, demo.size);
+      const about = await this.read(await unpack(pieces, size, await this.module));
       const before = await matches.get(about.id);
       if (before?.file) await demos.delete(before.file);
       this.open = { id: about.id, player: null };
@@ -111,11 +147,9 @@ export class Library {
   async bring(match) {
     if (this.open?.id === match.id) return;
     if (!match.file) throw new Error("There was no room to keep this demo in the browser. Add it again to watch it.");
-    const engine = await this.engine();
     this.open = null;
     const file = await demos.get(match.file).catch(() => { throw new Error("The browser has cleaned up this demo. Add it again to watch it."); });
-    const demo = await unpack(piecesOf(file.stream(), file.size), file.size, await this.module);
-    await engine.read(demo.pieces, demo.size);
+    await this.read(await unpack(piecesOf(file.stream(), file.size), file.size, await this.module));
     this.open = { id: match.id, player: null };
   }
 

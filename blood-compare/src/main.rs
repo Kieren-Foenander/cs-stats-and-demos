@@ -4,35 +4,15 @@
 //!     facts-compare check RUST BLOOD   compares two such files, value by value
 //!     facts-compare load BLOOD         makes Rust's facts of such a file, and checks
 //!                                      that they are the same
-//!
-//! The Rust modules of omarCS are used as they are, through links in this folder.
 
-#![allow(dead_code)]
-
-mod ballistics;
-mod columns;
-mod duels;
 mod dump;
-mod geometry;
-mod hitbox;
-mod load;
-mod match_facts;
-mod parser_adapter;
-mod replay;
-mod ticks;
-
-/// Map geometry looks here for a tool that this program never needs.
-mod autofetch {
-    pub fn vrf_root() -> std::path::PathBuf {
-        std::path::PathBuf::from("/nonexistent")
-    }
-}
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
+use omarcs::{columns, load, match_facts, parser_adapter, replay};
 
 use columns::{Column, Columns, width};
 use match_facts::MatchFacts;

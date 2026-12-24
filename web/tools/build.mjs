@@ -1,7 +1,8 @@
 // Builds the website: `bun tools/build.mjs` for the desktop app, and
 // `bun tools/build.mjs public` for the one anybody can open. The public one also
 // needs the engine (cargo build --release --lib --target wasm32-wasip1, or
-// OMARCS_WASM) and what tools/hosted.mjs made.
+// OMARCS_WASM), the parser (blood/tools/blood.sh wasm target/parser.wasm, or
+// OMARCS_PARSER) and what tools/hosted.mjs made.
 import { cp, mkdir, rm } from "node:fs/promises";
 
 const forAll = process.argv[2] === "public";
@@ -23,9 +24,10 @@ const sheets = await Promise.all(STYLES.map((name) => Bun.file(`${root}src/style
 await Bun.write(`${dist}/style.css`, sheets.join("\n"));
 await cp(`${root}src/fonts`, `${dist}/fonts`, { recursive: true });
 if (forAll) {
-  await bundle("public/main.js", "public/worker.js", "public/unpacker.js", "public/sw.js");
+  await bundle("public/main.js", "public/worker.js", "public/unpacker.js", "public/parts.js", "public/sw.js");
   await cp(`${root}src/public/index.html`, `${dist}/index.html`);
   await cp(process.env.OMARCS_WASM ?? `${root}../target/wasm32-wasip1/release/omarcs.wasm`, `${dist}/omarcs.wasm`);
+  await cp(process.env.OMARCS_PARSER ?? `${root}../target/parser.wasm`, `${dist}/parser.wasm`);
   await cp(`${root}hosted`, dist, { recursive: true });
 } else {
   await bundle("main.js");
