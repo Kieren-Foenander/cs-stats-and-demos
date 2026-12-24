@@ -209,7 +209,7 @@ priv fn grow<T: std.Copy + std.Default>(mut v: Vec<T>, size: u64) {
 /// Copies the sixteen lanes from `from` on. What is too much gets overwritten later.
 @inline(always)
 priv fn put<T: std.Copy>(mut to: Vec<T>, at: u64, lanes: [T; 128], from: u64) {
-    for i in 0..AT_ONCE { to[at + i] = lanes[from + i] }
+    let _ = std.slice.copy_from(mut to.slice_mut(at, at + AT_ONCE), lanes[from..from + AT_ONCE])
 }
 
 /// Copies what lane `j` of `from` holds into lane `i`.
@@ -477,7 +477,8 @@ fn Segment.write_tick(mut s: Segment) fails { Broken } {
         let from: u64 = 0
         while from < s.kept {
             let at: u64 = s.rows.len + from
-            for i in 0..AT_ONCE { s.rows.tick[at + i] = s.tick }
+            let ticks: [i32; 16] = [s.tick; 16]
+            let _ = std.slice.copy_from(mut s.rows.tick.slice_mut(at, at + AT_ONCE), ticks)
             put(mut s.rows.player, at, s.lanes.steam_id, from)
             put(mut s.rows.side, at, s.lanes.side, from)
             put(mut s.rows.x, at, s.lanes.at[0], from)
@@ -490,10 +491,12 @@ fn Segment.write_tick(mut s: Segment) fails { Broken } {
             put(mut s.rows.shots, at, s.lanes.shots, from)
             put(mut s.rows.weapon, at, s.lanes.weapon, from)
             put(mut s.rows.seen_count, at, s.lanes.seen_count, from)
+            let healths: [u8; 16] = [0; 16]
             for i in 0..AT_ONCE {
                 let h: i32 = s.lanes.health[from + i]
-                s.rows.health[at + i] = (if h < 0 { 0 } else if h > 255 { 255 } else { h }).to_u8()
+                healths[i] = (if h < 0 { 0 } else if h > 255 { 255 } else { h }).to_u8()
             }
+            let _ = std.slice.copy_from(mut s.rows.health.slice_mut(at, at + AT_ONCE), healths)
             from += AT_ONCE
         }
         s.rows.len += s.kept
