@@ -109,7 +109,8 @@ No, not in any fair comparison.
 - **Terminal, one thread:** it would take 37 ms, and it takes 301. Touching the bytes
   takes 16 to 18, and the least I can imagine for the rest is 60 to 100.
 - **Browser:** 51x and 52x stand in the table, for a first read of the two largest
-  Demos. That counts a checksum Blood does not make, and compares eight Workers with
+  Demos. That counts a checksum Blood does not make (and which Chromium makes seven
+  times slower than it has to, see below), and compares eight Workers with
   one. Without the checksum it is 13x to 29x, and 7x to 8x one Worker against one.
 - **Opening a match again:** the facts of the 229 MB Demo are a file of 72 MB, which
   Rust loads in 27 ms on one thread instead of parsing for 1847. That is 68x, but it
@@ -260,8 +261,11 @@ list of its pieces: 149 ms, later 130. Through a `Blob` made of them it took 393
 the second Demo failed with `NotReadableError`: the Workers still held the one before,
 and Chromium has only so much room for them.
 
-**Other browsers.** The shell of WebKitGTK 2.54 finds the same facts, the 229 MB Demo
-in 477 ms in one thread. Firefox and a real Safari have not been tried.
+**Other browsers.** Firefox 162 runs the same files without a change and finds the same
+facts in Demos of 20 to 378 MB. The 229 MB one takes 134 ms with 8 Workers, later 124,
+and 543 and 495 in one thread. Today's engine takes 4.3 and 4.0 seconds there. The
+shell of WebKitGTK 2.54 finds the same facts too, in 477 ms in one thread. A real
+Safari has not been tried.
 
 **Cloudflare.** Their Workers have 128 MB of memory for everything, and a limit on
 CPU time. A Demo and its facts do not fit, so it belongs in the visitor's browser,
@@ -271,11 +275,11 @@ with Containers for those who cannot. Nothing was deployed.
 
 The website works without Blood, and one thing there can be had at once:
 
-**Hash in pieces.** V8 runs a function in a quickly compiled version first, and only
-the next call gets the good one. The SHA-256 of a whole Demo is a single call, so all
-of it runs in the slow one: 3.4 seconds for 229 MB instead of 0.5. With this in
+**Hash in pieces.** Chromium runs a function in a quickly compiled version first, and
+only a later call gets the good one. The SHA-256 of a whole Demo is a single call, so
+all of it runs in the slow one: 3.4 seconds for 229 MB instead of 0.5. With this in
 `browser.rs`, today's first read takes 4.1 seconds instead of 7.0, and the ids stay
-the same:
+the same (Firefox does not have the problem):
 
 ```rust
 let mut hasher = Sha256::new();

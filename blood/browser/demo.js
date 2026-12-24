@@ -62,8 +62,8 @@ class Held {
 
 /** A worker, and what it has been asked. */
 class Helper {
-  constructor() {
-    this.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  constructor(script) {
+    this.worker = new Worker(script, { type: "module" });
     this.asked = new Map();
     this.worker.onmessage = ({ data: { id, answer, problem } }) => {
       const { resolve, reject } = this.asked.get(id);
@@ -116,12 +116,13 @@ class Alone {
 export class DemoReader {
   /**
    * `source` is the program or a response with it. Without workers everything
-   * happens here, so not on a page. Unless `warm` says no, it then warms up.
+   * happens here, so not on a page. `script` is where `worker.js` went, if a bundler
+   * has moved it. Unless `warm` says no, it then warms up.
    */
-  static async start(source, { workers = Math.min(navigator.hardwareConcurrency ?? 4, 8), warm = true } = {}) {
+  static async start(source, { workers = Math.min(navigator.hardwareConcurrency ?? 4, 8), script = new URL("./worker.js", import.meta.url), warm = true } = {}) {
     const response = await source;
     const module = response instanceof WebAssembly.Module ? response : await WebAssembly.compileStreaming(response);
-    const helpers = Array.from({ length: workers }, () => new Helper());
+    const helpers = Array.from({ length: workers }, () => new Helper(script));
     const [lead] = await Promise.all([Program.start(module), ...helpers.map((helper) => helper.ask("start", module))]);
     const reader = new DemoReader(module, lead, helpers);
     if (warm) reader.warm();
