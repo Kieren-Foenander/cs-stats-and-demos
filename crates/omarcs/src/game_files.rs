@@ -206,6 +206,29 @@ pub fn texture(file: &[u8], largest: usize) -> Result<Vec<u8>> {
     Ok(reply)
 }
 
+/// The PNG inside a compiled menu picture. The game keeps those as they were
+/// drawn, so a browser can show them without anything being decoded here.
+pub fn photo(file: &[u8]) -> Result<&[u8]> {
+    const START: &[u8] = b"\x89PNG\r\n\x1a\n";
+    let from = word(file, 0)? as usize;
+    let data = file.get(from..).context("the picture is empty")?;
+    if !data.starts_with(START) {
+        bail!("not a picture a browser can show");
+    }
+    // Parts follow each other as length, name, content and checksum.
+    let mut at = START.len();
+    loop {
+        let length = u32::from_be_bytes(slice(data, at, 4)?.try_into()?) as usize;
+        let last = slice(data, at + 4, 4)? == b"IEND";
+        at = at
+            .checked_add(length + 12)
+            .context("the picture is damaged")?;
+        if last {
+            return slice(data, 0, at);
+        }
+    }
+}
+
 /// The picture inside a compiled SVG.
 pub fn drawing(file: &[u8]) -> Result<&[u8]> {
     let blocks = word(file, 12)? as usize;
@@ -459,6 +482,19 @@ mod tests {
         assert_eq!(drawing(&file).unwrap(), b"<svg><g/></svg>");
         assert!(drawing(&file[..30]).is_err());
         assert!(drawing(&[]).is_err());
+    }
+
+    #[test]
+    fn photos_end_where_their_png_does() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\x02IHDRab1234\0\0\0\0IEND5678";
+        let mut file = vec![16, 0, 0, 0];
+        file.resize(16, 0);
+        file.extend(png);
+        file.extend(b"something else");
+        assert_eq!(photo(&file).unwrap(), png);
+        assert!(photo(&file[..40]).is_err());
+        assert!(photo(&sample()).is_err());
+        assert!(photo(&[]).is_err());
     }
 
     #[test]
