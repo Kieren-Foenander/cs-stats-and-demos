@@ -164,7 +164,7 @@ fn Segment.read_entities(mut s: Segment, k: Known, own: Tables, mut t: Strides, 
         if mode == LIVE && !k.plainly {
             quick(
                 mut c, s.slots.view_of(), t.pool.view_of(), t.items.view_of(), t.found.view_of(),
-                t.runs, mut t.guesses, mut t.near, mut t.trail, mut s.lanes, k.schema, d, e.vis_bits,
+                t.runs, t.nth, mut t.guesses, mut t.near, mut t.trail, mut s.lanes, k.schema, d, e.vis_bits,
             )
         }
         if c.left == 0 { break }
@@ -278,9 +278,10 @@ priv fn Segment.update(mut s: Segment, k: Known, mut t: Strides, d: [u8], mut b:
         n += 1
         fixed = m.rest.to_u64()
         if m.end == DONE { break }
-        if m.end == IN_LIST {
-            fixed += t.run(d, mut at) * 8
+        if m.end >= IN_BYTES {
+            let more: u64 = t.run(d, mut at)
             if at.at > at.end { fail Broken.CutShort }
+            if m.end == IN_BYTES { fixed += more * 8 } else { t.trail.run[(n - 1) & 63] = more.to_u32() + 1 }
         }
         before = i
         from = m.to
@@ -299,6 +300,8 @@ priv fn Segment.update(mut s: Segment, k: Known, mut t: Strides, d: [u8], mut b:
                 s.take(k, slot, entity, mode, item, d, mut at)?
             } else if item.lengths != 0 {
                 at.at += (item.lengths >> ((at.peek(d) & 7) << 3)) & 255
+            } else if item.way == BY_VARINTS {
+                at.at = past(d, at.at, t.trail.run[j & 63], t.nth)
             } else {
                 k.schema.skip(item.entry.to_u64(), item.step, d, mut at)?
             }

@@ -9,9 +9,10 @@ namespace omarcs.demo
 // leads and which values it names. The plain code in `paths.blood` works out each
 // stride once. From then on it is found by its bits.
 //
-// Most values are single bytes in two lists nobody needs, the poses of bodies and
+// Most values are small numbers in lists nobody needs, the poses of bodies and
 // chickens. On a path in such a list only the number of elements matters, and a
-// table tells it for twelve bits at a time.
+// table tells it for twelve bits at a time. Since November 2026 the elements are
+// single bytes. Before that, those above 127 took two.
 
 /// Strides are no longer than this, so that one look shows all their bits.
 priv const LONGEST: u64 = 56
@@ -49,10 +50,12 @@ const HARD: u8 = 8
 // How a stride ends.
 /// More operations follow.
 const GOES_ON: u8 = 0
-/// The path is in a list nobody needs.
-const IN_LIST: u8 = 1
 /// That was the last value.
-const DONE: u8 = 2
+const DONE: u8 = 1
+/// The path is in a list of bytes nobody needs.
+const IN_BYTES: u8 = 2
+/// It is in a list of varints nobody needs. The last item stands for all of them.
+const IN_VARINTS: u8 = 3
 
 /// A value that takes more than adding a number to get past.
 @derive(Copy)
@@ -75,6 +78,8 @@ struct Item {
 const BY_LENGTHS: u8 = 0
 /// Nobody needs it, and it is a varint.
 const BY_VARINT: u8 = 1
+/// Nobody needs them, and they are varints. `Trail.run` says how many.
+const BY_VARINTS: u8 = 8
 /// Where a body is inside its block of the map: this is x, then come y and z.
 const TO_PLACE: u8 = 2
 const TO_EYES: u8 = 5
@@ -103,6 +108,9 @@ pub struct Strides {
     /// By twelve bits: how many operations only move on in a list, above the
     /// four bits that tell their length.
     runs: [u16; 4096]
+    /// How many bits some varints take: by which of seven bytes are the last of
+    /// one, above how many varints more than one it is about.
+    nth: [u8; 1024]
     pool: Vec<Stride>
     used: u64 = 1
     items: Vec<Item> = []
@@ -125,13 +133,41 @@ pub struct Strides {
 pub fn Strides.new(k: Known) -> Strides {
     let t: Strides = Strides {
         runs: [0; 4096],
+        nth: [0; 1024],
         pool: Vec.filled(MOST_STRIDES, Stride {}),
         stood: Vec.filled(1u64 << STAND_BITS.to_u64(), 0u32),
         starts: Vec.filled(k.schema.classes.len(), 0u32),
         found: Vec.filled(1u64 << FIND_BITS.to_u64(), 0u32),
     }
     for look in 0..4096u64 { t.runs[look] = run_of(k.codes, look) }
+    for last in 0..128u64 {
+        let count: u64 = 0
+        for i in 0..7u64 {
+            if (last >> i) & 1 == 0 { continue }
+            t.nth[(last << 3) | count] = (i * 8 + 8).to_u8()
+            count += 1
+        }
+    }
     t
+}
+
+/// Moves past `count` varints of any length, but at least one.
+@inline(always)
+@overflow(wrap)
+fn past(d: [u8], at: u64, count: u32, nth: [u8; 1024]) -> u64 {
+    let p: u64 = at
+    let left: u64 = count.to_u64()
+    loop {
+        // One look shows seven bytes. The last of a varint lacks the highest bit.
+        let last: u64 = (~look(d, p) & 0x80_8080_8080_8080) >> 7
+        let here: u64 = last.popcount()
+        if here >= left {
+            // Puts the seven bits next to each other.
+            return p + nth[((((last * 0x408_1020_4081) >> 42) & 127) << 3) | ((left - 1) & 7)].to_u64()
+        }
+        left -= here
+        p += 56
+    }
 }
 
 /// How many operations at the start of these twelve bits only move on in a list.
@@ -310,7 +346,7 @@ priv fn Strides.learn(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> 
         let step: u32 = k.schema.steps[entry]
         let act: u32 = (step >> 16) & 255
         let is_fixed: bool = step & (STEP_VARINT | STEP_SLOW) == 0
-        let is_run: bool = listed && step >> 16 == 0 && step_kind(step) == BYTE
+        let is_run: bool = listed && step >> 16 == 0 && (step_kind(step) == BYTE || step & STEP_VARINT != 0)
         if loose {
             twin.apply(code & 255, d, mut twin_at) catch { _ => { return .None } }
             let end: u64 = next.last
@@ -325,8 +361,15 @@ priv fn Strides.learn(mut t: Strides, k: Known, d: [u8], b: Bits, from: u32) -> 
         p = next
         made.flags |= NAMES
         if is_run {
-            skip += step & 255
-            made.end = IN_LIST
+            if step & STEP_VARINT == 0 {
+                skip += step & 255
+                made.end = IN_BYTES
+            } else {
+                t.items.push(Item { lengths: 0, skip, step: step & 0xffff, entry: entry.to_u32(), index: 0, outer: 0, way: BY_VARINTS })
+                made.count += 1
+                skip = 0
+                made.end = IN_VARINTS
+            }
             made.to = t.stand(Stand { fields: stand.fields, path: at_front(p), run: true })
             break
         }

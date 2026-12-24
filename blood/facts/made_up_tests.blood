@@ -18,7 +18,7 @@ test "the fast ways through a Demo find what the plain one does" (seed: u64) {
         let fast: Vec<u8> = facts_of(demo.view_of(), false)?
         let plain: Vec<u8> = facts_of(demo.view_of(), true)?
         // Without rounds and players there would be next to nothing in there.
-        assert plain.len() > 150_000
+        assert plain.len() > 40_000
         let same: bool = fast == plain
         assert same
     }

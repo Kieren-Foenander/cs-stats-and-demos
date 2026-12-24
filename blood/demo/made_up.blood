@@ -145,8 +145,9 @@ priv struct Maker {
     out: Vec<u8> = []
     /// Updates have fields of their own once in so many times.
     wild: u64
-    /// As in older Demos, see `EntityData`.
-    vis_bits: bool
+    /// As before November 2026: the numbers in lists take as many bytes as they
+    /// need, and some updates say that an entity is out of sight.
+    older: bool
     /// By class: all its fields, with a few elements of every list.
     paths: Vec<Vec<Path>> = []
     /// By class, `HABITS` for each: fields that change together.
@@ -160,8 +161,8 @@ priv struct Maker {
 }
 
 /// Makes a Demo up. `apart` is how many ticks lie between its packets.
-pub fn make_up(seed: u64, ticks: u64, apart: u64, wild: u64, vis_bits: bool) -> Vec<u8> fails { Broken } {
-    let tables: Vec<u8> = send_tables()
+pub fn make_up(seed: u64, ticks: u64, apart: u64, wild: u64, older: bool) -> Vec<u8> fails { Broken } {
+    let tables: Vec<u8> = send_tables(older)
     let classes: Vec<u8> = []
     for i in 0..MADE_UP.len() {
         let class: Vec<u8> = []
@@ -171,7 +172,7 @@ pub fn make_up(seed: u64, ticks: u64, apart: u64, wild: u64, vis_bits: bool) -> 
         push_field(mut classes, 1, class.view_of())
     }
     let schema: Schema = Schema.build(tables.view_of(), classes.view_of(), true)?
-    let m: Maker = Maker { d: Dice { state: seed }, schema: move schema, codes: path_codes(), wild, vis_bits, ticks }
+    let m: Maker = Maker { d: Dice { state: seed }, schema: move schema, codes: path_codes(), wild, older, ticks }
     for class in 0..MADE_UP.len() {
         let all: Vec<Path> = []
         m.schema.list(m.schema.classes[class].fields, Path { at: [0; 8] }, mut all)
@@ -217,7 +218,7 @@ pub fn make_up(seed: u64, ticks: u64, apart: u64, wild: u64, vis_bits: bool) -> 
 }
 
 /// The send tables: all names, all fields, and which structure has which.
-priv fn send_tables() -> Vec<u8> {
+priv fn send_tables(older: bool) -> Vec<u8> {
     let names: Names = Names {}
     let fields: Vec<u8> = []
     let structures: Vec<u8> = []
@@ -231,7 +232,8 @@ priv fn send_tables() -> Vec<u8> {
         if TOLD[i].high != 0.0 { push_float(mut field, 5, TOLD[i].high) }
         if TOLD[i].flags != 0 { push_number(mut field, 6, TOLD[i].flags.to_u64()) }
         if TOLD[i].holds.len() > 0 { push_number(mut field, 7, names.add(TOLD[i].holds).to_u64()) }
-        if TOLD[i].encoder.len() > 0 { push_number(mut field, 10, names.add(TOLD[i].encoder).to_u64()) }
+        let raw: bool = std.bytes.eq(TOLD[i].encoder, "fixed8")
+        if TOLD[i].encoder.len() > 0 && !(older && raw) { push_number(mut field, 10, names.add(TOLD[i].encoder).to_u64()) }
         push_field(mut fields, 3, field.view_of())
         push_number(mut own, 3, i)
         if i + 1 == TOLD.len() || !std.bytes.eq(TOLD[i + 1].of, TOLD[i].of) {
@@ -257,9 +259,10 @@ priv fn send_tables() -> Vec<u8> {
 /// Lists all values from here on down.
 @overflow(wrap)
 priv fn Schema.list(s: Schema, fields: Below, path: Path, mut out: Vec<Path>) {
-    // Long lists of bytes are what most of a Demo is.
-    let bytes: bool = fields.mask == 0 && step_kind(s.steps[fields.first.to_u64()]) == BYTE
-    let count: u64 = if fields.mask != 0 { fields.count.to_u64() } else if bytes { 150 } else { 5 }
+    // Long lists of small numbers are what most of a Demo is.
+    let first: u32 = s.steps[fields.first.to_u64()]
+    let long: bool = fields.mask == 0 && (step_kind(first) == BYTE || step_kind(first) == UNSIGNED && first >> 16 == 0)
+    let count: u64 = if fields.mask != 0 { fields.count.to_u64() } else if long { 150 } else { 5 }
     for i in 0..count {
         let p: Path = path
         p.at[p.last] = i.to_i32()
@@ -405,13 +408,13 @@ priv fn Maker.entities(mut m: Maker, tick: u64) -> Vec<u8> fails { Broken } {
                 continue
             }
             w.write(0, 2)
-            if m.vis_bits {
+            if m.older {
                 let out_of_sight: bool = m.d.once_in(10)
                 w.write(if out_of_sight { 1 } else { 0 }, 2)
                 if out_of_sight { continue }
             }
-            let paths: Vec<Path> = if m.d.once_in(30) {
-                // This happens, too.
+            // Nothing at all happens, too. It counts for controllers: see `Segment.is_restless`.
+            let paths: Vec<Path> = if m.d.once_in(if class == CONTROLLERS { 5 } else { 30 }) {
                 []
             } else if calm {
                 m.habits[class * HABITS].clone()
@@ -425,7 +428,7 @@ priv fn Maker.entities(mut m: Maker, tick: u64) -> Vec<u8> fails { Broken } {
             m.write(mut w, entity, class, paths)?
         }
     }
-    entities_message(count, (move w).done(), m.vis_bits)
+    entities_message(count, (move w).done(), m.older)
 }
 
 priv fn entities_message(count: u64, entities: Vec<u8>, vis_bits: bool) -> Vec<u8> {
@@ -468,7 +471,7 @@ priv fn Maker.full_packet(mut m: Maker, tick: u64) fails { Broken } {
         }
     }
     let p: Pen = Pen {}
-    p.message(NET_ENTITIES, entities_message(count, (move w).done(), m.vis_bits).view_of())
+    p.message(NET_ENTITIES, entities_message(count, (move w).done(), m.older).view_of())
     let packet: Vec<u8> = []
     push_field(mut packet, 3, (move p).done().view_of())
     let whole: Vec<u8> = []

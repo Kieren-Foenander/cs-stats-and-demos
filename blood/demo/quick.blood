@@ -28,6 +28,8 @@ struct Trail {
     count: [u32; 64] = [0; 64]
     /// Bits of all other values before them.
     before: [u32; 64] = [0; 64]
+    /// How many varints the last one stands for, if it is `BY_VARINTS`.
+    run: [u32; 64] = [0; 64]
 }
 
 /// The code of the operation that ends the paths, in two bits.
@@ -40,7 +42,7 @@ fn look(d: [u8], at: u64) -> u64 { std.bytes.load_u64_le(d, at >> 3) >> (at & 7)
 /// Reads updates up to the first one that is not ordinary.
 @overflow(wrap)
 fn quick(
-    mut c: Cursor, slots: [Slot], pool: [Stride], items: [Item], found: [u32], runs: [u16; 4096],
+    mut c: Cursor, slots: [Slot], pool: [Stride], items: [Item], found: [u32], runs: [u16; 4096], nth: [u8; 1024],
     mut guesses: [u32; 4096], mut near: [u32; 8192], mut trail: Trail, mut lanes: Lanes, schema: Schema, d: [u8], vis_bits: bool,
 ) {
     let at: u64 = c.at
@@ -126,16 +128,18 @@ fn quick(
                 fixed += rest
             }
             if pool[i].end == DONE { break }
-            if pool[i].end == IN_LIST {
+            if pool[i].end >= IN_BYTES {
                 let w: u64 = look(d, p)
                 let e: u64 = runs[w & 4095].to_u64()
+                let more: u64 = 0
                 while e != 0 {
                     p += e & 15
-                    fixed += (e >> 4) << 3
+                    more += e >> 4
                     if p > c.end { break }
                     w = look(d, p)
                     e = runs[w & 4095].to_u64()
                 }
+                if pool[i].end == IN_BYTES { fixed += more << 3 } else { trail.run[(n - 1) & 63] = more.to_u32() + 1 }
                 if w & 3 == STOP {
                     p += 2
                     break
@@ -168,6 +172,8 @@ fn quick(
                         ends = (~look(d, p) & 0x8080) | 0x80_0000
                     }
                     p += ends.trailing_zeros() + 1
+                } else if way == BY_VARINTS {
+                    p = past(d, p, trail.run[j & 63], nth)
                 } else if way < TO_EYES {
                     lanes.place(slots[next].place, (way - TO_PLACE).to_u64(), std.f32.from_bits(w.to_u32()))
                     p += 32
