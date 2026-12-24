@@ -44,6 +44,7 @@ python3 -m http.server --directory /tmp/page 8000 --bind 127.0.0.1
 Open <http://127.0.0.1:8000> and drop a `.dem` file. `?workers=1` picks how many
 Workers read it, up to 8 if nothing is said. The page needs no special headers.
 Before the first file it warms up with a made-up Demo; `?cold` leaves that out.
+`?held` takes the file into memory first, like a Demo that had to be unpacked.
 
 To use the reader elsewhere:
 
@@ -58,7 +59,8 @@ reader.stop();
 ```
 
 `pieces` behind each other are a file of facts. `load.rs` in `blood-compare` makes
-the Match Facts of the Rust code out of them.
+the Match Facts of the Rust code out of them. For a Demo that is in memory, give
+`read` a list of its bytes, not a `Blob` made of them.
 
 ## Test
 
@@ -84,7 +86,7 @@ makes broken copies of a Demo, for which the parsers have to agree as well.
 
 ```bash
 tools/measure.py --runs 9 --warm DEMO -- /tmp/omarcs facts DEMO
-node tools/wasm.mjs /tmp/omarcs.wasm DEMO
+node tools/wasm.mjs /tmp/omarcs.wasm DEMO [FACTS]
 node tools/chromium.mjs --runs 3 --again 5 --query workers=8 /tmp/page DEMO
 ```
 

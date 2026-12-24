@@ -4,6 +4,9 @@
 //     const { pieces } = await reader.read(file);
 //
 // `pieces` behind each other are a file of facts, see blood-compare/src/columns.rs.
+// A demo that had to be unpacked goes in the same way, as a list of its bytes. Do
+// not make a `Blob` of them: that copies them twice, and Chromium runs out of room
+// for the next one.
 //
 // A demo has a full packet every minute, from where it can be read without what
 // came before. They are found with a few looks into the file. Then each worker
@@ -19,10 +22,15 @@ const MAGIC = "PBDEMS2\0";
 const HEAD = 1 << 18;
 const TAIL = 1 << 12;
 const PIECE = 1 << 23;
+/** The program looks a little further than a part goes. */
+const BEHIND = 80;
 /** A frame that says the demo is over. */
 const STOP = new Uint8Array(3);
 
-const bytesOf = async (file, from, to) => new Uint8Array(await file.slice(from, Math.min(to, file.size)).arrayBuffer());
+async function bytesOf(file, from, to) {
+  const end = Math.min(to, file.size);
+  return file instanceof Held ? together(file.between(from, end)) : new Uint8Array(await file.slice(from, end).arrayBuffer());
+}
 
 function together(pieces) {
   const all = new Uint8Array(pieces.reduce((size, piece) => size + piece.length, 0));
@@ -32,6 +40,24 @@ function together(pieces) {
     at += piece.length;
   }
   return all;
+}
+
+/** A demo in memory, which stands in for a file. */
+class Held {
+  constructor(pieces) {
+    this.pieces = pieces;
+    this.size = pieces.reduce((size, { length }) => size + length, 0);
+  }
+
+  /** What lies between two places, still in pieces and not copied. */
+  between(from, to) {
+    let end = 0;
+    return this.pieces.flatMap((piece) => {
+      const start = end;
+      end += piece.length;
+      return start < to && end > from ? [piece.subarray(Math.max(0, from - start), to - start)] : [];
+    });
+  }
 }
 
 /** A worker, and what it has been asked. */
@@ -52,11 +78,23 @@ class Helper {
   }
 
   ask(act, ...given) {
+    return this.send(act, given, []);
+  }
+
+  /** The same, but `moved` are buffers in it that are gone here then. */
+  send(act, given, moved) {
     return new Promise((resolve, reject) => {
       const id = (this.last = (this.last ?? 0) + 1);
       this.asked.set(id, { resolve, reject });
-      this.worker.postMessage({ id, act, given });
+      this.worker.postMessage({ id, act, given }, moved);
     });
+  }
+
+  /** Reads a part of a demo. A worker can open a file itself, but not look into this memory. */
+  read(demo, part) {
+    if (!(demo instanceof Held)) return this.ask("read", demo, part);
+    const bytes = demo.between(part.from, part.behind).map((piece) => piece.slice());
+    return this.send("read", [bytes, part], bytes.map(({ buffer }) => buffer));
   }
 }
 
@@ -68,6 +106,10 @@ class Alone {
 
   async ask(act, ...given) {
     return this.work[act](...given);
+  }
+
+  read(demo, part) {
+    return this.ask("read", demo instanceof Held ? demo.between(part.from, part.behind) : demo, part);
   }
 }
 
@@ -113,8 +155,12 @@ export class DemoReader {
     for (const { worker } of this.helpers) worker?.terminate();
   }
 
-  /** Reads a demo, a `File` or `Blob`. One after the other, if there are several. */
-  read(file) {
+  /**
+   * Reads a demo: a `File`, a `Blob`, or a list of `Uint8Array`s that are the demo
+   * one behind the other. One demo after the other, if there are several.
+   */
+  read(demo) {
+    const file = Array.isArray(demo) ? new Held(demo) : demo;
     const result = (this.line ?? Promise.resolve()).then(() => this.facts(file)).catch(async (problem) => {
       // A damaged demo can stop the program in the middle of something.
       await this.renew();
@@ -225,7 +271,10 @@ export class DemoReader {
   /** Reads all parts: up to the first full packet, and from each one to the next. Nothing if that is not where they are. */
   async parts(file, small, full, end, sure) {
     const { lead } = this;
-    const parts = [0, ...full].map((from, index) => ({ index, from, to: full[index] ?? end, sure }));
+    const parts = [0, ...full].map((from, index) => {
+      const to = full[index] ?? end;
+      return { index, from, to, behind: Math.min(to + BEHIND, file.size), last: file.size, sure };
+    });
     // The longest first, so that no worker is left with one at the end.
     const waiting = [...parts].sort((a, b) => b.to - b.from - (a.to - a.from));
     const read = [];
@@ -236,7 +285,7 @@ export class DemoReader {
     await Promise.all([
       ...this.helpers.map(async (helper) => {
         for (let part; (part = waiting.shift()); ) {
-          const found = await helper.ask("read", file, part).catch(giveUp);
+          const found = await helper.read(file, part).catch(giveUp);
           if (found) read[part.index] = this.alone ? found : { ...found, lists: lead.take(found.lists) };
           else waiting.length = 0;
         }

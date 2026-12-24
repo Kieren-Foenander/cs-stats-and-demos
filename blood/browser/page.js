@@ -4,6 +4,7 @@ import { columns } from "./facts.js";
 
 const $ = (id) => document.getElementById(id);
 const asked = new URLSearchParams(location.search);
+const PIECE = 5_000_000;
 const say = (words) => { $("state").textContent = words; };
 
 /** Kills, deaths and headshots of everyone in rounds that count. */
@@ -26,11 +27,19 @@ function row(kind, cells) {
   return line;
 }
 
+/** Takes a file into memory, in pieces as unpacking would leave them. */
+async function held(file) {
+  const pieces = [];
+  for (let at = 0; at < file.size; at += PIECE) pieces.push(new Uint8Array(await file.slice(at, at + PIECE).arrayBuffer()));
+  return pieces;
+}
+
 async function show(reader, file) {
   say(`Reading ${file.name}…`);
   $("players").hidden = true;
+  const demo = asked.has("held") ? await held(file) : file;
   const started = performance.now();
-  const { pieces, parts } = await reader.read(file);
+  const { pieces, parts } = await reader.read(demo);
   const ms = performance.now() - started;
   // Only for measuring: to compare them with the facts of the Rust parser.
   window.pieces = pieces;
