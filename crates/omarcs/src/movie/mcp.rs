@@ -129,7 +129,7 @@ the keypad of the bomb say more. loud: how loud the game is, 1.5 for quiet steps
 look: {grade: game|warm|cold|noir, blur, bars (2.39 for cinema bars), crosshair, killFeed, losses}. \
 music of the movie: {track: \"kit/piece\" from list_music or the absolute path of an audio file, start, volume, sync}.";
 
-type Loaded = Arc<LoadedMatch>;
+pub type Loaded = Arc<LoadedMatch>;
 
 /// Work that takes longer than an agent waits for an answer, by number.
 type Later = HashMap<u64, mpsc::Receiver<Result<Value>>>;
@@ -199,13 +199,21 @@ fn say(message: &Value) -> Result<()> {
     Ok(out.flush()?)
 }
 
+#[cfg(target_family = "wasm")]
+thread_local! {
+    static SERVER: Server = Server::default();
+}
+
 /// Answers a message that the page passes on.
 #[cfg(target_family = "wasm")]
 pub fn answer(message: &Value) -> Value {
-    thread_local! {
-        static SERVER: Server = Server::default();
-    }
     SERVER.with(|server| server.answer(&message["id"], message))
+}
+
+/// A match to film, which is often the one an agent has just worked on.
+#[cfg(target_family = "wasm")]
+pub fn open(id: &str) -> Result<Loaded> {
+    SERVER.with(|server| server.load(id))
 }
 
 fn success(id: &Value, result: &Value) -> Value {

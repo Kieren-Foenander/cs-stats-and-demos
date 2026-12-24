@@ -4,7 +4,7 @@
 #[cfg(not(target_family = "wasm"))]
 pub use disk::{changed, exists, names, read, write};
 #[cfg(target_family = "wasm")]
-pub use table::{changed, exists, fill, names, news, read, write};
+pub use table::{changed, exists, fill, names, news, read, remove, write};
 
 #[cfg(not(target_family = "wasm"))]
 mod disk {
@@ -73,15 +73,35 @@ mod table {
         FILES.set(files);
     }
 
-    /// What was written since this was last asked, for the page to keep.
-    pub fn news() -> Table {
+    /// What was written since this was last asked, for the page to keep, and
+    /// nothing for what was removed.
+    pub fn news() -> BTreeMap<String, Option<(u64, String)>> {
         let names = NEWS.take();
         FILES.with_borrow(|files| {
             names
                 .into_iter()
-                .filter_map(|name| Some((name.clone(), files.get(&name)?.clone())))
+                .map(|name| {
+                    let file = files.get(&name).cloned();
+                    (name, file)
+                })
                 .collect()
         })
+    }
+
+    /// Takes a folder away with everything in it.
+    pub fn remove(folder: &Path) {
+        let start = format!("{}/", name(folder));
+        FILES.with_borrow_mut(|files| {
+            NEWS.with_borrow_mut(|news| {
+                files.retain(|path, _| {
+                    let gone = path.starts_with(&start);
+                    if gone {
+                        news.insert(path.clone());
+                    }
+                    !gone
+                });
+            });
+        });
     }
 
     pub fn read(path: &Path) -> Result<Vec<u8>> {

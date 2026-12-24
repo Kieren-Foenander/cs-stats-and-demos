@@ -192,11 +192,26 @@ calls! {
             id => web::one(id)?,
         }))
     };
-    /// `{id, status}`: how far a movie is.
+    /// `[id, status, kept]`: how far a movie is, and the names of the files of
+    /// it, such as its video, that the page has kept since.
     movie_status => |given| {
-        let (id, status) = serde_json::from_slice::<(String, library::Status)>(&given)?;
+        let (id, status, kept) = serde_json::from_slice::<(String, library::Status, Vec<String>)>(&given)?;
         library::set_status(&id, &status)?;
+        for name in kept {
+            files::write(&library::folder(&id)?.join(name), b"")?;
+        }
         Ok(Answer::Json(json!({ "files": files::news() })))
+    };
+    /// Takes a movie or a montage away.
+    movie_remove => |id| {
+        files::remove(&library::folder(std::str::from_utf8(&id)?)?);
+        Ok(Answer::Json(json!({ "files": files::news() })))
+    };
+    /// `[match, address]`: the same as `ask` for the matches of movies.
+    movie_ask => |given| {
+        let (id, address) = serde_json::from_slice::<(String, String)>(&given)?;
+        let (path, query) = address.split_once('?').unwrap_or((&address, ""));
+        answers::about(&*mcp::open(&id)?, &path.split('/').collect::<Vec<_>>(), query)
     };
     /// A movie or a montage by its id, ready to be filmed.
     film => |id| reels(std::str::from_utf8(&id)?).map(Answer::Json);
@@ -253,10 +268,14 @@ fn reels(id: &str) -> Result<Value> {
         }));
     }
     let script = library::open(id)?;
-    let cut = cut::plan(&script, &LoadedMatch::open(&script.match_id)?)?;
-    Ok(
-        json!({ "seconds": cut.reel.seconds, "music": null, "parts": null, "starts": [0.0], "reels": [cut.reel] }),
-    )
+    let reel = cut::plan(&script, &*mcp::open(&script.match_id)?)?.reel;
+    Ok(json!({
+        "seconds": reel.seconds,
+        "music": reel.music.as_ref().map(|music| &music.files),
+        "parts": null,
+        "starts": [0.0],
+        "reels": [reel],
+    }))
 }
 
 fn with(act: impl FnOnce(&mut Open) -> Result<Answer>) -> Result<Answer> {

@@ -39,3 +39,14 @@
 /* A match kept in this browser. */
 .manage { display: grid; gap: 1rem; padding-block: 2rem 4rem; }
 .manage .actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+
+/* Movies: the ways to make them, and the frame they are filmed in. */
+.studio-frame { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; border: 0; opacity: 0; pointer-events: none; }
+.first-band .lead { margin-top: 1rem; }
+.first-band .ways { margin-top: 2rem; }
+.way { min-width: 0; }
+.steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; min-width: 0; margin: 0; padding: 0 0 0 1.2rem; }
+.steps li > p { max-width: 52ch; margin: 0 0 .5rem; }
+.copy { display: flex; align-items: stretch; gap: 3px; min-width: 0; }
+.copy code { flex: 1; min-width: 0; padding: .6rem .9rem; background: #ffffff12; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.copy .button { flex: none; min-width: 5.5rem; }

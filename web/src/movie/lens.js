@@ -135,9 +135,20 @@ export class Lens {
     this.renderer.setRenderTarget(null);
   }
 
+  /** Puts the finished frame on the canvas, and gives that. */
+  show() {
+    this.renderer.setRenderTarget(null);
+    this.develop.render(this.renderer);
+    return this.renderer.domElement;
+  }
+
   /** The finished frame, bottom row first. */
-  read() {
-    return this.renderer.readRenderTargetPixelsAsync(this.out, 0, 0, this.width, this.height, new Uint8Array(this.width * this.height * 4));
+  async read() {
+    const place = [this.out, 0, 0, this.width, this.height, new Uint8Array(this.width * this.height * 4)];
+    // Waiting for the graphics card takes a timer, and those of a tab in the background hardly run.
+    if (document.hidden) this.renderer.readRenderTargetPixels(...place);
+    else await this.renderer.readRenderTargetPixelsAsync(...place);
+    return place.at(-1);
   }
 
   /** How light the finished frame is, from 0 to 1. */

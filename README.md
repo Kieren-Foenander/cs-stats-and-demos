@@ -339,6 +339,10 @@ Vendored in this repository:
 | [LaihoE/demoparser](https://github.com/LaihoE/demoparser) at `57f24c76776ac176e893833f3a5b4aad718a8196` | MIT | Demo parser (`vendor/demoparser`) |
 | [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat) | MIT | Surface shading, ported to WebGL (`web/src/cs2` and `web/tools/sight.mjs`) |
 
+The public website also brings [Mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0),
+unchanged, to write video files in the browser, with its AAC encoder built from
+[FFmpeg](https://ffmpeg.org) (LGPL-2.1-or-later).
+
 ## License
 
 omarCS is MIT licensed. See [LICENSE](LICENSE). The same license covers
@@ -362,6 +366,7 @@ On the website, choose **Make movie** on a highlight. Or on the command line:
 ```bash
 omarcs movie highlights --map cache        # what there is to film
 omarcs movie new MATCH [HIGHLIGHT…]        # writes a movie, a list of shots
+omarcs movie montage MATCH/HIGHLIGHT …      # writes a montage from any number of matches
 omarcs movie look MOVIE                    # one picture with stills of every shot
 omarcs movie render MOVIE [--draft]        # makes the video
 ```
@@ -385,9 +390,10 @@ Other agents take the same command in their settings:
 { "mcpServers": { "omarcs": { "command": "/path/to/omarcs", "args": ["mcp"] } } }
 ```
 
-Then ask for what you want: *"Make a frag movie of my ace on Cache, slow the last kill
-down and put it on this song: /home/me/Music/track.mp3"*. The agent can only read
-matches and write movies; it cannot delete anything or use your Steam sign-in.
+Then ask for what you want: *"Make a five minute montage of my best highlights"*, or
+*"Make a frag movie of my ace on Cache, slow the last kill down and put it on this song:
+/home/me/Music/track.mp3"*. The agent can only read matches and write movies; it cannot
+delete anything or use your Steam sign-in.
 
 Music kits belong to their artists. Music from the game in a movie you upload can be
 claimed or muted.

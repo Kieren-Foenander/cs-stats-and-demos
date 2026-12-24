@@ -1,17 +1,20 @@
-// Runs the Rust part of omarCS off the page. One of these has the demos, one has
-// the pictures of the game, and each map gets one that ends when it is handed
-// over, because WebAssembly never gives memory back.
+// Runs the Rust part of omarCS off the page. One of these has the demos, one
+// writes movies, some have the pictures of the game, and each map gets one that
+// ends when it is handed over, because WebAssembly never gives memory back.
 import { DemoReader } from "../../../blood/browser/demo.js";
 import { start } from "./engine.js";
 import { Library } from "./library.js";
+import { Writer } from "./writer.js";
 
 /** The files of the visitor's CS2, by their place in its folder. */
 let files = new Map();
+/** What was found in the demos that movies are made of. */
+const found = new Map();
 const reader = new FileReaderSync();
 
 /** What the engine calls while it works, so it cannot wait for a promise. */
 function game(path, at, to) {
-  const file = files.get(path);
+  const file = files.get(path) ?? found.get(path);
   if (!file) return null;
   const bytes = new Uint8Array(reader.readAsArrayBuffer(file.slice(at, at + to.length)));
   to.set(bytes);
@@ -27,6 +30,7 @@ const ready = () => (engine ??= compiled.then((module) => start(module, game)));
 let parser = null;
 const startParser = () => (parser ??= DemoReader.start(fetch("/parser.wasm"), { script: "/parts.js" }));
 const library = new Library(ready, startParser, compiled);
+const writer = new Writer(() => compiled.then((module) => start(module, game)), found);
 
 const json = (value) => ({ status: 200, type: "application/json", body: JSON.stringify(value) });
 const bytes = (body) => ({ status: 200, type: "application/octet-stream", body });
@@ -37,6 +41,12 @@ const roles = {
     // It warms up while the visitor looks for a file.
     startParser().catch(() => (parser = null));
     const answer = await library.answer(address);
+    return answer instanceof Uint8Array ? bytes(answer) : json(answer);
+  },
+  /** About a match that is being filmed. */
+  writer: async (address) => {
+    const [, id, rest] = address.match(/^\/api\/matches\/(\w+)\/(.+)$/);
+    const answer = await writer.call({ name: "movie_ask", given: [id, rest] });
     return answer instanceof Uint8Array ? bytes(answer) : json(answer);
   },
   /** A texture, or a small picture the website does not have. */
@@ -90,11 +100,12 @@ addEventListener("message", ({ data, ports: [port] }) => {
   if (data.files) {
     files = data.files;
     library.walls = true;
+    writer.changed();
   }
   if (data.address) reply(port, () => roles[data.role](data.address));
-  // Something for the library to do, with news of how far it is.
+  // Something for the library or the writer to do, with news of how far it is.
   if (data.act) {
-    library[data.act](data.given, (news) => port.postMessage({ news })).then(
+    (data.role === "writer" ? writer : library)[data.act](data.given, (news) => port.postMessage({ news }))?.then(
       (done) => port.postMessage({ done }), ({ message }) => port.postMessage({ problem: message }));
   }
 });

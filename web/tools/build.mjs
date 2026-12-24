@@ -24,11 +24,15 @@ const sheets = await Promise.all(STYLES.map((name) => Bun.file(`${root}src/style
 await Bun.write(`${dist}/style.css`, sheets.join("\n"));
 await cp(`${root}src/fonts`, `${dist}/fonts`, { recursive: true });
 if (forAll) {
-  await bundle("public/main.js", "public/worker.js", "public/unpacker.js", "public/parts.js", "public/sw.js");
-  await cp(`${root}src/public/index.html`, `${dist}/index.html`);
+  await bundle("public/main.js", "public/studio.js", "public/worker.js", "public/unpacker.js", "public/parts.js", "public/sw.js");
+  for (const page of ["index", "studio"]) await cp(`${root}src/public/${page}.html`, `${dist}/${page}.html`);
   await cp(process.env.OMARCS_WASM ?? `${root}../target/wasm32-wasip1/release/omarcs.wasm`, `${dist}/omarcs.wasm`);
   await cp(process.env.OMARCS_PARSER ?? `${root}../target/parser.wasm`, `${dist}/parser.wasm`);
   await cp(`${root}hosted`, dist, { recursive: true });
+  // What an agent is told about omarCS, for the server of the website to pass on (site/src/mcp.ts).
+  const { engine } = await import("./engine.mjs");
+  const told = (method) => engine.call("agent", { jsonrpc: "2.0", id: 1, method }).answer.result;
+  await Bun.write(`${dist}/agent.json`, JSON.stringify({ hello: told("initialize"), ...told("tools/list") }));
 } else {
   await bundle("main.js");
   await cp(`${root}src/index.html`, `${dist}/index.html`);

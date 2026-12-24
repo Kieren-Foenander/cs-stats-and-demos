@@ -1,17 +1,40 @@
-// Asks the server for movies and follows how far they are.
+// Movies for the pages: which there are, how far they are, and buttons that make
+// one. The desktop app's server makes them, or the public website by itself.
 import { momentName, movieButton } from "./films.js";
-import { api } from "./ui.js";
 
 const PAUSE = 1200;
 
-export async function post(path) {
-  const reply = await fetch(`/api/${path}`, { method: "POST", body: "" });
+/** Movies change while they are made, so nothing here is remembered as `api` does. */
+async function ask(path, options) {
+  const reply = await fetch(`/api/movies${path}`, options);
   const answer = await reply.json().catch(() => ({}));
   if (!reply.ok) throw new Error(answer.error ?? "omarCS did not answer");
   return answer;
 }
+const order = (path) => ask(path, { method: "POST", body: "" });
+/** With the addresses of its poster and its video. */
+const found = (movie) => ({
+  ...movie,
+  picture: movie.poster ? `/api/movies/${movie.id}/poster.jpg?${movie.made ?? 0}` : null,
+  file: movie.ready ? `/api/movies/${movie.id}/movie.mp4?${movie.made}` : null,
+});
 
-/** What a movieButton shows for a movie as the server describes it. */
+let maker = {
+  able: () => true,
+  list: async () => (await ask("")).movies.map(found),
+  one: async (id) => found(await ask(`/${id}`)),
+  film: async (id) => found(await order(`/${id}/render`)),
+  make: async (match, moment) => found(await order(`/make?match=${match.id}&highlight=${encodeURIComponent(moment.id)}`)),
+};
+/** Has someone else make movies: anything with the methods above, and `remove(id)` if it can. */
+export const madeBy = (other) => (maker = other);
+export const canMakeMovies = () => maker.able();
+export const movieOf = (id) => maker.one(id);
+export const filmMovie = (id) => maker.film(id);
+/** Takes a movie away, where that is possible. */
+export const remover = () => maker.remove ?? null;
+
+/** What a movieButton shows for a movie. */
 export function stateOf(movie) {
   const { state, step, progress, message } = movie.status;
   if (state === "making") return step.startsWith("Waiting") ? { state: "waiting" } : { state: "working", part: progress };
@@ -24,7 +47,7 @@ export async function follow(id, node, tell) {
   for (;;) {
     await new Promise((done) => setTimeout(done, PAUSE));
     if (!node.isConnected) return;
-    const movie = await api(`movies/${id}`).catch(() => null);
+    const movie = await maker.one(id).catch(() => null);
     if (!movie) continue;
     tell(movie);
     if (movie.status.state !== "making") return;
@@ -34,18 +57,13 @@ export async function follow(id, node, tell) {
 /** The movies there are; the pages ask for them once for all of their buttons. */
 let asked = null;
 export function movies(again = false) {
-  if (again || !asked || performance.now() - asked.at > 5000) asked = { at: performance.now(), list: api("movies").then(({ movies }) => movies).catch(() => []) };
+  if (again || !asked || performance.now() - asked.at > 5000) asked = { at: performance.now(), list: maker.list().catch(() => []) };
   return asked.list;
 }
 
-let able = true;
-/** Movies are made by the desktop app, so the public website goes without. */
-export const withoutMovies = () => (able = false);
-export const canMakeMovies = () => able;
-
 /** A button that makes a movie of a highlight, or plays the one there is. */
 export function movieFor(match, moment) {
-  if (!able) return null;
+  if (!maker.able()) return null;
   const button = movieButton({ onclick: make });
   const show = (movie) => {
     const { title = "", ...state } = stateOf(movie);
@@ -56,7 +74,7 @@ export function movieFor(match, moment) {
   async function make(movie) {
     button.update({ state: "waiting", onclick: null });
     try {
-      const made = movie?.id ? await post(`movies/${movie.id}/render`) : await post(`movies/make?match=${match.id}&highlight=${encodeURIComponent(moment.id)}`);
+      const made = movie?.id ? await maker.film(movie.id) : await maker.make(match, moment);
       show(made);
       follow(made.id, button, show);
     } catch (problem) {
@@ -65,7 +83,7 @@ export function movieFor(match, moment) {
     }
   }
   movies().then((all) => {
-    const movie = all.find(({ matchId, round, title }) => matchId === match.id && round === moment.round && title);
+    const movie = all.find(({ matchId, round, clips }) => matchId === match.id && round === moment.round && !clips);
     if (!movie) return;
     show(movie);
     if (movie.status.state === "making") follow(movie.id, button, show);

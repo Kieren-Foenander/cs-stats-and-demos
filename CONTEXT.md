@@ -53,7 +53,14 @@ A scored tick interval containing notable enemy kills by the Match Report's play
 
 **Movie**:
 A film of one or more Highlights of a match, drawn by omarCS itself from the Demo. It consists of a Script and the video made of it.
-_Avoid_: Clip, which the game records; edit, montage
+_Avoid_: Clip, which the game records; edit
+
+**Montage**:
+Many Highlights from any number of matches on Songs that never stop. Each of its Clips is a Movie of its own, with a Script that can be changed by itself.
+_Avoid_: Compilation, playlist
+
+**Clip**:
+One Movie inside a Montage, named after it with a number, such as `montage.3`.
 
 **Script**:
 What a Movie shows, as a list of Shots that people and agents can read and change.

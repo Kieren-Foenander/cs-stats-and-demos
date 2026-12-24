@@ -16,8 +16,11 @@ const UNDER = -17;
 /** And how loud the map is by itself. */
 const AIR = -37;
 
-/** All of a movie as one AudioBuffer; of a clip of a montage only what the game sounds like, for `montageSound`. */
-export async function soundtrack(stage, reel, rounds, clip = null) {
+/**
+ * All of a movie as one AudioBuffer; of a clip of a montage only what the game sounds like, for `montageSound`.
+ * `read` gives the bytes of a music file by its number.
+ */
+export async function soundtrack(stage, reel, rounds, clip, read) {
   const bank = await new SoundBank().open();
   const segments = reel.shots.map((shot) => {
     const round = rounds.get(shot.round);
@@ -36,15 +39,15 @@ export async function soundtrack(stage, reel, rounds, clip = null) {
   await dress(mix, reel, rounds, clip);
   if (clip) return mix;
   const duckAt = reel.shots.flatMap((shot) => [...shot.kills.map(([second]) => shot.start + second), ...(shot.caption?.text && shot.caption.style === "punch" ? [shot.start + shot.said + 0.06] : [])]);
-  return mixdown(mix, reel.music ? await music(reel.music.parts, reel.seconds, duckAt) : null);
+  return mixdown(mix, reel.music ? await music(read, reel.music.parts, reel.seconds, duckAt) : null);
 }
 
 /** The clips of a montage one after another, with their music over all of them. */
-export async function montageSound({ clips, parts, seconds }) {
+export async function montageSound({ clips, parts, seconds }, read) {
   const context = new OfflineAudioContext(2, Math.ceil(seconds * RATE), RATE);
   const noise = hiss(context, WHOOSH);
   for (const [index, { file, start, enter }] of clips.entries()) {
-    const source = new AudioBufferSourceNode(context, { buffer: await piece(file) });
+    const source = new AudioBufferSourceNode(context, { buffer: await decode(await read(file), RATE) });
     const level = new GainNode(context, { gain: 0 });
     const end = Math.min(clips[index + 1]?.start ?? seconds, start + source.buffer.duration);
     // Cut, but without a click.
@@ -60,13 +63,7 @@ export async function montageSound({ clips, parts, seconds }) {
   }
   const mix = await context.startRendering();
   // Songs this loud get louder still when they are packed for a video.
-  return mixdown(mix, parts ? await music(parts, seconds, clips.flatMap(({ hits }) => hits), true) : null, { ceiling: -2.5 });
-}
-
-async function piece(file) {
-  const reply = await fetch(`/api/studio/music/${file}`);
-  if (!reply.ok) throw new Error("The music of this movie could not be read.");
-  return decode(await reply.arrayBuffer(), RATE);
+  return mixdown(mix, parts ? await music(read, parts, seconds, clips.flatMap(({ hits }) => hits), true) : null, { ceiling: -2.5 });
 }
 
 /** Lays what the map sounds like by itself under everything, so that quiet is never dead. */
@@ -117,12 +114,12 @@ function heard(buffer, file, parts, seconds) {
  * second of `duckAt`. With `even`, songs are as loud as each other where they
  * are heard, however quiet the rest of them is.
  */
-async function music(parts, seconds, duckAt, even = false) {
+async function music(read, parts, seconds, duckAt, even = false) {
   const context = new OfflineAudioContext(2, Math.ceil(seconds * RATE), RATE);
   const files = new Map();
   for (const { file } of parts) {
     if (files.has(file)) continue;
-    const buffer = await piece(file);
+    const buffer = await decode(await read(file), RATE);
     const loud = loudness(even ? heard(buffer, file, parts, seconds) : [0, 1].map((side) => buffer.getChannelData(Math.min(side, buffer.numberOfChannels - 1))), RATE);
     files.set(file, { buffer, gain: 10 ** ((UNDER - loud) / 20) });
   }

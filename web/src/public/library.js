@@ -1,6 +1,6 @@
 // The visitor's matches: reads demos with the engine, keeps what comes of it and
 // answers for them the way the desktop app's server does.
-import { demos, kept, matches } from "./shelf.js";
+import { demos, facts, kept, matches, persist, scripts } from "./shelf.js";
 import { piecesOf, unpack } from "./unpack.js";
 
 /** Ticks in one file of the match that comes with the website, see tools/sample.mjs. */
@@ -65,6 +65,9 @@ async function together({ pieces, size }) {
   return all;
 }
 
+/** Goes up when the engine wants to know more of a demo than before, so that those from before are read again. */
+const FACTS = 1;
+
 /** Whether a demo is not packed any more. */
 const isDemo = (bytes) => new TextDecoder().decode(bytes.subarray(0, 7)) === "PBDEMS2";
 
@@ -94,7 +97,7 @@ export class Library {
     return turn;
   }
 
-  /** Has the parser go through a demo, as `unpack` gives it, and the engine open what it found. */
+  /** Has the parser go through a demo, as `unpack` gives it, and the engine open what it found. Gives who played, and what is kept of it. */
   async read(demo) {
     const engine = await this.engine();
     const given = await together(demo);
@@ -105,9 +108,11 @@ export class Library {
     } catch (problem) {
       // The engine can read demos as well. It takes ten times as long, and says what is wrong if it cannot either.
       console.warn(`The parser gave up: ${problem.message}`);
-      return engine.read([whole], whole.length);
+      return { about: await engine.read([whole], whole.length), facts: null };
     }
-    return engine.facts(hex(await crypto.subtle.digest("SHA-256", whole)), found.pieces);
+    const about = engine.facts(hex(await crypto.subtle.digest("SHA-256", whole)), found.pieces);
+    const size = await facts.keep(about.id, found.pieces);
+    return { about, facts: size && { size, version: FACTS } };
   }
 
   /** Reads a new demo, a file or the one of a match share code. Gives its id, map and who played in it. */
@@ -115,14 +120,15 @@ export class Library {
     return this.inTurn(async () => {
       const { stream, size, name, played = playedAt } = code ? await fromValve(code) : { stream: file.stream(), size: file.size, name: file.name };
       tell({ size });
+      persist();
       this.open = null;
       const [key, state] = [crypto.randomUUID(), {}];
       const pieces = demos.keep(key, piecesOf(stream, size, (part) => tell({ part })), state);
-      const about = await this.read(await unpack(pieces, size, await this.module));
+      const { about, facts: known } = await this.read(await unpack(pieces, size, await this.module));
       const before = await matches.get(about.id);
       if (before?.file) await demos.delete(before.file);
       this.open = { id: about.id, player: null };
-      this.found = { id: about.id, map: about.map, players: about.players, file: state.kept ? key : null, name, size, playedAt: played };
+      this.found = { id: about.id, map: about.map, players: about.players, file: state.kept ? key : null, facts: known, name, size, playedAt: played };
       return this.found;
     });
   }
@@ -146,16 +152,50 @@ export class Library {
   /** Has a match open in the engine. */
   async bring(match) {
     if (this.open?.id === match.id) return;
+    const known = match.facts?.version === FACTS && (await facts.get(match.id).catch(() => null));
+    if (known) {
+      this.open = null;
+      (await this.engine()).facts(match.report.checksum, [new Uint8Array(await known.arrayBuffer())]);
+      this.open = { id: match.id, player: null };
+      return;
+    }
     if (!match.file) throw new Error("There was no room to keep this demo in the browser. Add it again to watch it.");
     this.open = null;
     const file = await demos.get(match.file).catch(() => { throw new Error("The browser has cleaned up this demo. Add it again to watch it."); });
-    await this.read(await unpack(piecesOf(file.stream(), file.size), file.size, await this.module));
+    const read = await this.read(await unpack(piecesOf(file.stream(), file.size), file.size, await this.module));
     this.open = { id: match.id, player: null };
+    match.facts = read.facts;
+    if (read.facts && (await matches.get(match.id))) await matches.set(match);
+  }
+
+  /** Reads matches again that movies cannot be made of yet. Gives whether there were any. */
+  prepare() {
+    return this.inTurn(async () => {
+      const old = (await matches.all()).filter((match) => match.file && match.facts?.version !== FACTS);
+      for (const match of old) {
+        this.open = null;
+        await this.bring(match).catch(({ message }) => console.warn(message));
+      }
+      return old.length > 0;
+    });
+  }
+
+  /** The movies there are, or all about one. Scripts are only read here; `Writer` changes them. */
+  async movies(id) {
+    const engine = await this.engine();
+    engine.call("movies_open", { files: await scripts.all(), matches: [] });
+    return engine.call("movies", id);
+  }
+
+  /** Lets the page know when some time has passed: its own clock hardly runs while it is in the background. */
+  wait(milliseconds) {
+    return new Promise((done) => setTimeout(done, milliseconds));
   }
 
   async remove({ id }) {
     const match = await matches.get(id);
     if (match?.file) await demos.delete(match.file);
+    await facts.delete(id);
     await matches.delete(id);
     this.together = null;
   }
