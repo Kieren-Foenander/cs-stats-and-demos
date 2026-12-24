@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::answers::{self, Answer};
-use crate::game::install::Install;
 use crate::game::world::World;
+use crate::game::{self, install::Install};
 use crate::insights::{self, MatchInsights, odds::Odds, view};
 use crate::loaded::LoadedMatch;
 use crate::match_facts::MatchFacts;
@@ -225,15 +225,24 @@ fn read(file: Vec<u8>) -> Result<Value> {
     Ok(about)
 }
 
-/// Valve packs Demos with bzip2.
+/// Valve packs Demos with bzip2, FACEIT with gzip or Zstandard.
 fn unpack(file: Vec<u8>) -> Result<Vec<u8>> {
-    if !file.starts_with(b"BZh") {
-        return Ok(file);
-    }
-    let mut demo = Vec::with_capacity(file.len() * 2);
-    bzip2::read::MultiBzDecoder::new(file.as_slice())
-        .read_to_end(&mut demo)
-        .context("this packed Demo is damaged")?;
+    let mut demo = Vec::new();
+    let read = match file[..] {
+        [b'B', b'Z', b'h', ..] => {
+            demo.reserve(file.len() * 2);
+            bzip2::read::MultiBzDecoder::new(file.as_slice()).read_to_end(&mut demo)
+        }
+        [0x1f, 0x8b, ..] => {
+            demo.reserve(file.len() * 2);
+            flate2::read::MultiGzDecoder::new(file.as_slice()).read_to_end(&mut demo)
+        }
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => {
+            return game::unzstd(&file, file.len() * 2);
+        }
+        _ => return Ok(file),
+    };
+    read.context("this packed Demo is damaged")?;
     Ok(demo)
 }
 
@@ -241,6 +250,10 @@ fn see(open: &mut Open, wish: Wish) -> Result<Value> {
     let Open { checksum, loaded } = open;
     let facts = &loaded.facts;
     loaded.player = metrics::resolve_player(facts, &wish.steam_id)?;
+    // Without CS2 nobody knows what was behind a wall.
+    if loaded.mesh.is_none() {
+        loaded.mesh = GAME.with(|game| game.walls(&facts.map)).ok();
+    }
     let mesh = loaded.mesh.as_ref();
     let insights = insights::calculate(facts, loaded.player, mesh);
     let meta = ReportMeta {

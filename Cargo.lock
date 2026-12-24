@@ -687,6 +687,7 @@ dependencies = [
  "chrono",
  "clap",
  "csgoproto",
+ "flate2",
  "fs2",
  "gltf",
  "memmap2",

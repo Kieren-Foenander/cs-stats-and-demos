@@ -77,6 +77,15 @@ impl Mesh {
         }
     }
 
+    /// Walls with what they are made of: the material of each run of them, by
+    /// where it starts.
+    pub fn of_surfaces(faces: Vec<[[f32; 3]; 3]>, surfaces: Vec<(u32, String)>) -> Self {
+        Self {
+            surfaces,
+            ..Self::from_triangles(faces)
+        }
+    }
+
     #[cfg(test)]
     pub fn axis_aligned_box(extents: [f32; 3], translation: [f32; 3]) -> Self {
         let half = [extents[0] * 0.5, extents[1] * 0.5, extents[2] * 0.5];
@@ -323,12 +332,23 @@ fn load_glb(path: &std::path::Path) -> Option<Mesh> {
     if triangles.is_empty() {
         return None;
     }
-    let mut mesh = Mesh::from_triangles(triangles);
-    mesh.surfaces = surfaces;
-    Some(mesh)
+    Some(Mesh::of_surfaces(triangles, surfaces))
+}
+
+/// The game's name for what shapes are made of, if they are in anyone's way:
+/// `stops` says what they are there to stop.
+pub fn blocks<'a>(stops: &str, surface: &'a str) -> Option<&'a str> {
+    let plain = surface.is_empty() || surface.eq_ignore_ascii_case("default");
+    let known = ["window", "group"].contains(&stops);
+    (occludes(stops) && occludes(surface)).then_some(if known && !plain {
+        surface
+    } else {
+        "default"
+    })
 }
 
 /// Shapes are called after what they stop and what they are made of.
+#[cfg(not(target_family = "wasm"))]
 fn surface_name(mesh_name: &str) -> &str {
     let name = mesh_name.strip_prefix("physics_").unwrap_or(mesh_name);
     ["window_", "group_"]
@@ -337,6 +357,7 @@ fn surface_name(mesh_name: &str) -> &str {
         .unwrap_or("default")
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn collect_node(
     node: gltf::Node<'_>,
     blob: &[u8],
@@ -358,6 +379,7 @@ fn collect_node(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn collect_primitive(
     primitive: gltf::Primitive<'_>,
     blob: &[u8],
@@ -701,6 +723,48 @@ mod tests {
         let mesh = Mesh::from_triangles(Vec::<[[f32; 3]; 3]>::new());
         let rows = [row(0.0, [10.0, 0.0, 0.0])];
         assert_eq!(visible_rows(&rows, &mesh), vec![true]);
+    }
+
+    /// Walls read out of the game must be the ones the exporter gives.
+    #[test]
+    #[ignore = "needs CS2 and exported geometry"]
+    fn walls_are_the_same_either_way() {
+        use rayon::prelude::*;
+
+        let maps = cs2_maps_root().expect("CS2");
+        let game = maps
+            .parent()
+            .and_then(|path| path.parent())
+            .expect("its folder");
+        let install = crate::game::install::Install::new(game.to_owned());
+        let maps = [
+            "de_cache",
+            "de_dust2",
+            "de_inferno",
+            "de_nuke",
+            "de_ancient",
+            "de_mirage",
+            "de_anubis",
+        ];
+        maps.par_iter().for_each(|map| {
+            let (old, new) = (load_map_mesh(map).unwrap(), install.walls(map).unwrap());
+            let count = |mesh: &Mesh| (mesh.triangles.len(), mesh.surfaces.len());
+            println!("{map}: {:?} and {:?}", count(&old), count(&new));
+            assert_eq!(count(&old), count(&new));
+            for ((old, name), (new, known)) in old.surfaces.iter().zip(&new.surfaces) {
+                // The exporter does not know them all.
+                assert_eq!(old, new);
+                assert!(
+                    name.eq_ignore_ascii_case(known) || name.starts_with("vrf_unknown_key"),
+                    "{name} is not {known}"
+                );
+            }
+            let same = old.triangles.iter().zip(&new.triangles);
+            assert!(
+                same.clone()
+                    .all(|(old, new)| (old.a, old.b, old.c) == (new.a, new.b, new.c))
+            );
+        });
     }
 
     #[test]

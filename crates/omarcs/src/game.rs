@@ -14,7 +14,10 @@ mod model;
 mod pictures;
 mod resource;
 mod sound;
+mod walls;
 pub mod world;
+
+pub use kv3::zstd as unzstd;
 
 #[cfg(test)]
 mod tests {

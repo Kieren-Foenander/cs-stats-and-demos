@@ -3,6 +3,7 @@
 import { glyph } from "../glyphs.js";
 import { historyPage } from "../pages/history.js";
 import { api, h, mapName, plural } from "../ui.js";
+import { lineup } from "./manage.js";
 import { addDemo, canPick, connected, gameFromEntry, gameFromFiles, known, lastPlayer, onGame, pickGame, reconnect, seeAs } from "./site.js";
 
 const DEMO = /\.dem(\.bz2|\.zst|\.gz)?$/i;
@@ -93,16 +94,10 @@ function makeAdder(sample) {
     }
   }
 
-  /** Both teams, best player first. */
-  function ask(found) {
-    const sides = new Map();
-    for (const player of found.players) sides.set(player.won, [...(sides.get(player.won) ?? []), player]);
-    show(
-      h("h2", {}, "Which one is you?"),
-      h("p", { class: "soft" }, `${mapName(found.map)}, ${plural(found.players.length, "player")}. You can pick anyone, the match is then seen from their side.`),
-      h("div", { class: "who" }, [...sides.values()].map((team) => h("div", {}, team.toSorted((a, b) => b.rating - a.rating).map((player) =>
-        h("button", { class: "who-player", onclick: () => choose(found, player.steamId).catch(({ message }) => idle(message)) }, h("b", {}, player.name), h("span", {}, `${player.kills} / ${player.deaths}`), h("span", { class: "soft" }, player.rating.toFixed(2))))))));
-  }
+  const ask = (found) => show(
+    h("h2", {}, "Which one is you?"),
+    h("p", { class: "soft" }, `${mapName(found.map)}, ${plural(found.players.length, "player")}. You can pick anyone, the match is then seen from their side.`),
+    lineup(found.players, (player) => choose(found, player).catch(({ message }) => idle(message))));
 
   async function choose(found, player) {
     show(h("h2", {}, "Reading your demo"), h("p", { class: "soft" }, "Working out every fight."));

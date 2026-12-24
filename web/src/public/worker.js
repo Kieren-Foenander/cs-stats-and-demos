@@ -81,7 +81,10 @@ async function reply(port, asked) {
 }
 
 addEventListener("message", ({ data, ports: [port] }) => {
-  if (data.files) files = data.files;
+  if (data.files) {
+    files = data.files;
+    library.walls = true;
+  }
   if (data.address) reply(port, () => roles[data.role](data.address));
   // Something for the library to do, with news of how far it is.
   if (data.act) {

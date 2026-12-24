@@ -4,7 +4,7 @@ import { crosshair } from "../crosshair.js";
 import { glyph } from "../glyphs.js";
 import { icon, iconNamed } from "../items.js";
 import { tool } from "../replay/bar.js";
-import { api, curtain, h, mapName, metres, prepare } from "../ui.js";
+import { api, art, curtain, h, mapName, metres, prepare } from "../ui.js";
 import { loadLooks } from "../round.js";
 import { Ticks } from "../stage.js";
 import { Viewer } from "../viewer.js";
@@ -231,8 +231,17 @@ export async function duelPage(id, index) {
   }
 
   async function start() {
-    await prepare(data.map, cover, () => gone);
+    const scene = await prepare(data.map, cover, () => gone);
     if (gone) return;
+    if (scene === "flat") {
+      // The bullets can be looked at without the map around them.
+      stage.append(art(data.map, { eager: true }));
+      page.append(h("a", { class: "flat-note", href: "#/" }, "Connect CS2 to see this duel in 3D"));
+      page.classList.add("flat");
+      cover.remove();
+      if (shots.length) select(visible()[0] ?? shots[0], false);
+      return;
+    }
     // Without a CS2 install to read, the game's defaults do.
     const [own, looks] = await Promise.all([api("settings").catch(() => ({})), loadLooks(id, duel.round).catch(() => ({}))]);
     if (gone) return;

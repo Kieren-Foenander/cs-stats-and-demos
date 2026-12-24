@@ -12,7 +12,8 @@ use serde_json::Value;
 use super::archive::Archive;
 use super::files::Files;
 use super::world::{self, World};
-use super::{disk, figure, pictures, sound};
+use super::{disk, figure, pictures, sound, walls};
+use crate::geometry::Mesh;
 
 pub struct Install {
     /// The folder that `csgo` and `core` are in.
@@ -81,6 +82,12 @@ impl Install {
     pub fn world(&self, map: &str) -> Result<(World, Option<World>)> {
         ensure!(map_name(map), "{map} is not a map name");
         world::read(self, map)
+    }
+
+    /// What stops bullets and eyes on a map.
+    pub fn walls(&self, map: &str) -> Result<Mesh> {
+        ensure!(map_name(map), "{map} is not a map name");
+        walls::read(&Files::new(self.archives(map)?), map)
     }
 
     /// A texture as the game stores it, no wider or taller than `largest`.

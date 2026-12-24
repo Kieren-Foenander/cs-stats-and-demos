@@ -95,6 +95,7 @@ function use(found) {
   waiting = null;
   game ??= worker();
   game.postMessage({ files });
+  library.postMessage({ files });
   doneWithMap();
   forget();
   events.dispatchEvent(new Event("game"));
@@ -137,6 +138,7 @@ export async function seeAs(id, player) {
   forget();
   return seen;
 }
+export const playersOf = (id) => act("whose", { id });
 export async function removeMatch(id) {
   await act("remove", { id });
   forget();

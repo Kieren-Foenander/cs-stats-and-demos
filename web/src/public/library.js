@@ -46,6 +46,8 @@ class Sample {
 export class Library {
   constructor(engine) {
     this.engine = engine;
+    /** Whether CS2 is there, which knows what was behind a wall. */
+    this.walls = false;
     /** The id and player of the demo the engine has open. */
     this.open = null;
     this.line = Promise.resolve();
@@ -108,6 +110,12 @@ export class Library {
     this.together = null;
   }
 
+  /** Who played in a match that is kept here, and as whom it is seen. Nothing for the one that comes with the website. */
+  async whose({ id }) {
+    const { players, player } = (await matches.get(id)) ?? {};
+    return players ? { players, player } : null;
+  }
+
   /** What all matches say about the player together. */
   async insights() {
     this.together ??= (async () => {
@@ -135,19 +143,26 @@ export class Library {
     }
     if (what === "insights" && !id) return (await this.insights()).all;
     if (what === "insights" && id === "progress") return (await this.insights()).all.progress;
-    const sample = id && (await this.sample(id));
+    // The match that comes with the website gives way to the visitor's own copy of it.
+    const match = await matches.get(id);
+    const sample = !match && (await this.sample(id));
     if (what === "insights") return sample ? sample.json("insights") : ((await this.insights()).ones[id] ?? { missing: "gone" });
     if (what !== "matches") throw new Error(`there is no ${path} here`);
     if (sample) return sample.about(rest.join("/"), query);
-    const match = await matches.get(id);
     if (!match) throw new Error("This match is not in this browser.");
     if (!rest.length) return match.report;
     return this.inTurn(async () => {
       await this.bring(match);
       const engine = await this.engine();
-      if (this.open.player !== match.player) {
-        engine.call("see_as", { steamId: match.player, playedAt: match.playedAt, name: match.name });
-        this.open.player = match.player;
+      // Matches from before CS2 was connected get to know its walls the first time they are watched.
+      const blind = this.walls && !match.insights.geometry && this.open.walls === undefined;
+      if (this.open.player !== match.player || blind) {
+        const seen = engine.call("see_as", { steamId: match.player, playedAt: match.playedAt, name: match.name });
+        this.open = { id: match.id, player: match.player, walls: this.walls ? seen.insights.geometry : undefined };
+        if (seen.insights.geometry && !match.insights.geometry) {
+          await matches.set({ ...match, ...seen });
+          this.together = null;
+        }
       }
       return engine.call("ask", `${rest.join("/")}${query && `?${query}`}`);
     });

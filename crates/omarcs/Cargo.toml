@@ -23,6 +23,7 @@ base64 = "0.23"
 bzip2 = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 csgoproto = { path = "../../vendor/demoparser/src/csgoproto" }
+flate2 = "1"
 gltf = { version = "1", default-features = false, features = ["utils", "names"] }
 memmap2 = "0.9"
 parser = { path = "../../vendor/demoparser/src/parser" }
