@@ -51,5 +51,21 @@ _Avoid_: summary.json payload, UI state
 **Highlight**:
 A scored tick interval containing notable enemy kills by the Match Report's player, with labels and supporting kill ticks. AWP flick labels identify candidates, not a visual quality verdict.
 
+**Movie**:
+A film of one or more Highlights of a match, drawn by omarCS itself from the Demo. It consists of a Script and the video made of it.
+_Avoid_: Clip, which the game records; edit, montage
+
+**Script**:
+What a Movie shows, as a list of Shots that people and agents can read and change.
+_Avoid_: Project, timeline
+
+**Shot**:
+One uninterrupted piece of a Movie: ticks of a Round, a camera and a speed. In a match, a fired bullet is also a shot; say bullet there.
+_Avoid_: Scene, segment
+
+**Reel**:
+A Script with everything decided, down to the tick and the camera of every frame.
+_Avoid_: Render plan
+
 **Rendering Batch**:
 An explicitly started sequence of local Highlight video jobs. Rendering uses offline Steam and CS2 demo playback inside disposable filesystem, process, network and IPC namespaces; original settings are never restored from backups; analysis, refresh timers and startup never create a Rendering Batch.

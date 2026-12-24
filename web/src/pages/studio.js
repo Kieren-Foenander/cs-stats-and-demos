@@ -3,12 +3,15 @@
 import { clock } from "../clock.js";
 import { FilmStage, knock } from "../movie/film.js";
 import { Lens } from "../movie/lens.js";
+import { soundtrack, wav } from "../movie/sound.js";
 import { Titles } from "../movie/titles.js";
 import { loadMatch, loadRound } from "../round.js";
 import { api, h, prepare } from "../ui.js";
 
 /** Pictures that make up a frame: seen with someone's eyes, and through a lens that also blurs what is far away. */
-const LAYERS = { video: [16, 40], draft: [6, 10], stills: [8, 28] };
+const LAYERS = { video: [12, 32], draft: [6, 10], stills: [8, 28] };
+/** Pictures of a frame that share the shadows of people. */
+const SHADOWS = 6;
 /** How long a flash or a fade takes, in seconds. */
 const FLASH = 0.22;
 const FADE = 0.7;
@@ -59,6 +62,8 @@ async function film(page) {
   await titles.ready();
   const camera = new Camera(stage, new Lens(stage.renderer, reel.size, reel.look), titles, reel, LAYERS[job]);
   if (job === "stills") return sheet(camera, rounds, only, each);
+  await send("step", "Mixing the sound");
+  await send("sound", wav(await soundtrack(stage, reel, rounds)));
   await video(camera, rounds);
 }
 
@@ -97,10 +102,12 @@ class Camera {
       const now = Math.min(shot.seconds - 1e-4, second + ((layer + 0.5) / count) * open);
       // Steps over the lens in another order than through time, or things in motion would smear one way.
       stage.set(shot, now, { lens: onLens((layer * 7) % count, count), next });
+      stage.game.repeats = layer % SHADOWS > 0;
       stage.draw(0);
       lens.expose(1 / count, behind ? stage.hero() : null, stage.camera);
       await stage.game.sharpening;
     }
+    stage.game.repeats = false;
     const words = titles.paint(written ? shot : { ...shot, caption: null }, second, { stage, hero: stage.across(), blind: shot.seat === null ? 0 : stage.round.blind(shot.seat, stage.tick) * 0.92 });
     const last = index === reel.shots.length - 1;
     const flash = shot.enter === "flash" ? Math.max(0, 1 - second / FLASH) ** 2 * 0.8 : 0;

@@ -269,21 +269,25 @@ fn span(set: &Set, round: usize) -> Result<(i32, i32)> {
     ))
 }
 
+fn hundredths(value: f32) -> f64 {
+    (f64::from(value) * 100.0).round() / 100.0
+}
+
 /// The movie as a list, for people and agents to read.
 pub fn describe(cut: &Cut) -> Value {
     json!({
-        "seconds": (cut.reel.seconds * 10.0).round() / 10.0,
+        "seconds": hundredths(cut.reel.seconds),
         "shots": cut.reel.shots.iter().zip(&cut.script.shots).enumerate().map(|(index, (piece, shot))| json!({
             "shot": index + 1,
-            "starts": (piece.start * 100.0).round() / 100.0,
-            "lasts": (piece.seconds * 100.0).round() / 100.0,
+            "starts": hundredths(piece.start),
+            "lasts": hundredths(piece.seconds),
             "camera": match shot.camera {
                 Camera::Eyes { .. } => "eyes", Camera::Follow { .. } => "follow", Camera::Tripod { .. } => "tripod",
                 Camera::Duel { .. } => "duel", Camera::Bullet { .. } => "bullet", Camera::Descend { .. } => "descend",
                 Camera::Path { .. } => "path",
             },
-            "subjectVisible": (piece.seen * 100.0).round() / 100.0,
-            "killsAt": piece.kills.iter().map(|(second, _)| ((piece.start + second) * 100.0).round() / 100.0).collect::<Vec<_>>(),
+            "subjectVisible": hundredths(piece.seen),
+            "killsAt": piece.kills.iter().map(|(second, _)| hundredths(piece.start + second)).collect::<Vec<_>>(),
             "note": shot.note,
         })).collect::<Vec<_>>(),
         "notes": cut.notes,

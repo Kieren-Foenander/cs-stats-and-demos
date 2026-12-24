@@ -38,6 +38,11 @@ export class FilmStage extends ReplayStage {
     this.moment = null;
   }
 
+  /** Nobody else will be looked through, which leaves more room for sharp textures. */
+  onlookers() {
+    return [];
+  }
+
   /** Nothing moves by itself here. */
   loop() {}
 

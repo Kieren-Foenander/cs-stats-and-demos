@@ -423,15 +423,18 @@ export class GameScene extends Place {
     return material;
   }
 
-  /** `centre` is where the people are; shadows only cover the area around it. */
+  /** With `repeats` set it is one more picture of a moment, and keeps the shadows and exposure of the last. `centre` is where the people are; shadows only cover the area around it. */
   render(scene, camera, overlay, centre) {
     // Once, instead of for each of the pictures it is drawn into.
     scene.matrixWorldAutoUpdate = false;
     scene.updateMatrixWorld();
     // The map's own shadows are baked.
-    this.group.visible = false;
-    this.shadow.render(this.renderer, scene, centre ?? camera.position);
-    this.group.visible = true;
+    if (!this.repeats) {
+      this.group.visible = false;
+      this.shadow.render(this.renderer, scene, centre ?? camera.position);
+      this.group.visible = true;
+    }
+    this.finish.repeats = this.repeats;
     toGame(camera.position, this.uniforms.uEye.value);
     this.hide(this.uniforms.uEye.value.toArray());
     this.uniforms.uTime.value = clock.now() / 1000;
@@ -650,7 +653,7 @@ class Finish {
     const glow = cards?.bloom.render(renderer) ?? null;
     this.material.uniforms.tGlow.value = glow;
     this.material.uniforms.uGlow.value = Number(Boolean(glow));
-    this.material.uniforms.tExposure.value = this.exposure.update(this.target.texture, this.settled);
+    if (!this.repeats) this.material.uniforms.tExposure.value = this.exposure.update(this.target.texture, this.settled);
     this.quad.render(this.renderer);
   }
 
