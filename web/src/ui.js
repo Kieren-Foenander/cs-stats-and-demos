@@ -79,20 +79,20 @@ export function gauge(rating, you = false) {
   return h("span", { class: `gauge ${you ? "you" : ""}` }, h("b", {}, rating.toFixed(2)), h("i", {}, h("i", { style: { width: `${Math.min(100, (rating / 2) * 100)}%` } })));
 }
 
-const tip = h("div", { class: "tip", hidden: true });
+let tip = null;
 /** Shows words beside a mark while the pointer or the keyboard is on it. */
 export function hint(node, words) {
   const show = (event) => {
+    tip ??= h("div", { class: "tip", role: "tooltip" });
     tip.textContent = typeof words === "function" ? words() : words;
     document.body.append(tip);
-    tip.hidden = false;
     const box = node.getBoundingClientRect();
     const { width, height } = tip.getBoundingClientRect();
     const x = event.clientX ?? box.x + box.width / 2;
     tip.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, x - width / 2))}px`;
     tip.style.top = `${box.top - height - 8 < 0 ? box.bottom + 8 : box.top - height - 8}px`;
   };
-  const hide = () => tip.remove();
+  const hide = () => tip?.remove();
   for (const [event, act] of [["pointerenter", show], ["focus", show], ["pointerleave", hide], ["blur", hide], ["click", hide]]) node.addEventListener(event, act);
   return node;
 }

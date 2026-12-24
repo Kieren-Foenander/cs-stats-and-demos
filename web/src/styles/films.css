@@ -1,6 +1,9 @@
 /* Highlights and movies, see films.js. */
 .reel { display: flex; gap: 1rem; margin-inline: calc(50% - 50vw); padding: .25rem var(--side) .75rem; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--side); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .reel > * { flex: 0 0 clamp(15rem, 22vw, 23rem); scroll-snap-align: start; }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; }
+.strip .moment-picture { aspect-ratio: auto; height: 16rem; }
+.strip .kill-line { max-width: 26rem; }
 .film-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 2rem 1rem; }
 
 .moment-picture, .video-picture { position: relative; isolation: isolate; display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--panel); border-radius: 3px; }
