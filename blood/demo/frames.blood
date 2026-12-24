@@ -1,0 +1,70 @@
+namespace omarcs.demo
+
+/// What went wrong when a Demo could not be read.
+@derive(Copy, Eq, Show)
+pub enum Broken {
+    /// The file does not start like a CS2 Demo.
+    NotADemo
+    /// The file or a message in it ends too early.
+    CutShort
+    /// A value that cannot be right.
+    Malformed
+}
+
+pub const DEM_STOP: u32 = 0
+pub const DEM_FILE_HEADER: u32 = 1
+pub const DEM_FILE_INFO: u32 = 2
+pub const DEM_SYNC_TICK: u32 = 3
+pub const DEM_SEND_TABLES: u32 = 4
+pub const DEM_CLASS_INFO: u32 = 5
+pub const DEM_STRING_TABLES: u32 = 6
+pub const DEM_PACKET: u32 = 7
+pub const DEM_SIGNON_PACKET: u32 = 8
+pub const DEM_FULL_PACKET: u32 = 13
+/// Set in a frame's command when its payload is Snappy-compressed.
+pub const COMPRESSED: u32 = 64
+
+/// Bytes before the first frame.
+pub const HEADER_LEN: u64 = 16
+
+/// One frame of a Demo.
+@derive(Copy)
+pub struct Frame {
+    pub tick: i32
+    pub cmd: u32
+    /// Where the frame starts.
+    pub start: u64
+    /// Where the payload starts, and its length.
+    pub at: u64
+    pub size: u64
+}
+
+pub fn Frame.kind(f: Frame) -> u32 { f.cmd & 63 }
+pub fn Frame.is_compressed(f: Frame) -> bool { f.cmd & COMPRESSED != 0 }
+pub fn Frame.end(f: Frame) -> u64 { f.at + f.size }
+
+/// Reads a varint of at most five bytes. Moves `at` past it.
+@inline(always)
+@overflow(wrap)
+pub fn varint(d: [u8], mut at: u64) -> u32 fails { Broken } {
+    let value: u32 = 0
+    let shift: u32 = 0
+    while shift < 35 {
+        if at >= d.len() { fail Broken.CutShort }
+        let b: u32 = d[at].to_u32()
+        at += 1
+        value |= (b & 127) << shift
+        if b < 128 { return value }
+        shift += 7
+    }
+    value
+}
+
+/// Reads the frame that starts at `at`.
+pub fn frame_at(d: [u8], at: u64) -> Frame fails { Broken } {
+    let p: u64 = at
+    let cmd: u32 = varint(d, mut p)?
+    let tick: u32 = varint(d, mut p)?
+    let size: u32 = varint(d, mut p)?
+    Frame { tick: tick.to_i32(), cmd, start: at, at: p, size: size.to_u64() }
+}

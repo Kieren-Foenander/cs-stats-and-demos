@@ -1,0 +1,171 @@
+namespace omarcs
+
+/// Counts what the entity stream of a Demo is made of.
+priv struct Tally {
+    ops: Vec<u64>
+    kinds: Vec<u64>
+    acted: Vec<u64>
+    updates_by_class: Vec<u64>
+    values_by_class: Vec<u64>
+    messages: u64 = 0
+    creates: u64 = 0
+    updates: u64 = 0
+    deletes: u64 = 0
+    unseen: u64 = 0
+    path_bits: u64 = 0
+    value_bits: u64 = 0
+    values: u64 = 0
+    /// Updates whose path bits this class had before.
+    repeats: u64 = 0
+    repeat_values: u64 = 0
+    head_bits: u64 = 0
+}
+
+@overflow(wrap)
+fn probe_entities(
+    d: [u8], e: omarcs.demo.EntityData, s: omarcs.demo.Schema, c: omarcs.demo.Codes,
+    mut class_of: Vec<u32>, mut seen: std.Map<u64, u32>, mut t: Tally,
+) fails { omarcs.demo.Broken } {
+    let b: omarcs.demo.Bits = e.bits
+    let id: u64 = 0xffff_ffff_ffff_ffff
+    let entries: Vec<u64> = []
+    t.messages += 1
+    for _ in 0..e.updates {
+        id += 1 + b.ubit_var(d).to_u64()
+        let cmd: u32 = b.bits(d, 2)
+        if cmd & 1 != 0 {
+            t.deletes += 1
+            continue
+        }
+        if cmd == 2 {
+            t.creates += 1
+            let class: u32 = b.bits(d, s.class_bits)
+            let _ = b.bits(d, 17)
+            let _ = b.varint(d)
+            if class_of.len() <= id { class_of.reserve(id + 1 - class_of.len()) }
+            while class_of.len() <= id { class_of.push(0) }
+            class_of[id] = class
+        } else if e.vis_bits {
+            if b.bits(d, 2) & 1 != 0 {
+                t.unseen += 1
+                continue
+            }
+        }
+        t.updates += 1
+        let class: u64 = class_of[id].to_u64()
+        let fields: omarcs.demo.Below = s.classes[class].fields
+        let p: omarcs.demo.Path = omarcs.demo.Path {}
+        entries.clear()
+        let start: u64 = b.at
+        let h: u64 = class * 0x9e37_79b9_7f4a_7c15
+        loop {
+            let code: u32 = c.at(b.peek(d))
+            let op: u32 = code & 255
+            t.ops[op.to_u64()] += 1
+            b.at += (code >> 8).to_u64()
+            if op == 39 { break }
+            p.apply(op, d, mut b)?
+            let at: u64 = s.entry_at(fields, p)?
+            entries.push(at)
+            h = (h ^ (at * 0x1_0000_01b3 + p.at[p.last].to_u64())) * 0xff51_afd7_ed55_8ccd
+            h ^= h >> 32
+        }
+        t.path_bits += b.at - start
+        t.updates_by_class[class] += 1
+        t.values_by_class[class] += entries.len()
+        t.values += entries.len()
+        if seen.contains(h) {
+            t.repeats += 1
+            t.repeat_values += entries.len()
+        } else {
+            let _ = seen.insert(h, 1)
+        }
+        start = b.at
+        for at in entries {
+            let step: u32 = s.steps[at]
+            t.kinds[omarcs.demo.step_kind(step).to_u64()] += 1
+            if step >> 16 != 0 { t.acted[omarcs.demo.step_kind(step).to_u64()] += 1 }
+            s.skip(at, step, d, mut b)?
+        }
+        t.value_bits += b.at - start
+        if b.at > b.end { fail omarcs.demo.Broken.CutShort }
+    }
+    // What is left is only the filling of the last byte.
+    if b.end - b.at >= 8 { fail omarcs.demo.Broken.Malformed }
+}
+
+fn probe_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    try {
+        let map: std.ReadMap = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.os.args()[1]))?
+        defer std.ReadMap.close(move map) ?? ()
+        let d: [u8] = map.view_of()
+        let tables: Vec<u8> = []
+        let list: Vec<u8> = []
+        let schema: omarcs.demo.Schema = omarcs.demo.Schema {}
+        let codes: omarcs.demo.Codes = omarcs.demo.Codes.new()
+        let class_of: Vec<u32> = []
+        let seen: std.Map<u64, u32> = std.Map.new()
+        let t: Tally = Tally {
+            ops: Vec.filled(64, 0u64), kinds: Vec.filled(64, 0u64), acted: Vec.filled(64, 0u64),
+            updates_by_class: Vec.filled(1024, 0u64), values_by_class: Vec.filled(1024, 0u64),
+        }
+        let out: std.bytes.Bytes = std.bytes.Bytes.zeroed(64_000_000)
+        let at: u64 = omarcs.demo.HEADER_LEN
+        while at < d.len() {
+            let f: omarcs.demo.Frame = omarcs.demo.frame_at(d, at)?
+            at = f.end()
+            if f.kind() == omarcs.demo.DEM_STOP || at > d.len() { break }
+            let n: u64 = f.size
+            if f.is_compressed() {
+                n = snappy.decompress_slice(d[f.at..at], mut out.slice_mut(0, 63_000_000))?
+            } else {
+                out.copy_from_slice(0, d, f.at, f.size)
+            }
+            if f.kind() == omarcs.demo.DEM_SEND_TABLES { tables.push_bytes(out.view_range(0, n)) }
+            if f.kind() == omarcs.demo.DEM_CLASS_INFO {
+                list.push_bytes(out.view_range(0, n))
+                let started: u64 = std.perf.now_ns()
+                schema = omarcs.demo.Schema.build(tables.view_of(), list.view_of(), omarcs.demo.REPLAYED, omarcs.demo.TRACKED)?
+                let took: u64 = std.perf.now_ns() - started
+                std.sys.Stdio.write_out("schema: ${took / 1000} us, ${schema.steps.len()} entries, ${schema.quantized.len()} scales, ${schema.classes.len()} classes, ${tables.len()} bytes\n")?
+            }
+            let outer: u64 = 0
+            let outer_size: u64 = n
+            if f.kind() == omarcs.demo.DEM_FULL_PACKET {
+                let (a, z) = field_bytes(out.view_range(0, n), 2)?
+                outer = a
+                outer_size = z
+                class_of.clear()
+            } else if f.kind() != omarcs.demo.DEM_PACKET && f.kind() != omarcs.demo.DEM_SIGNON_PACKET {
+                continue
+            }
+            let (from, size) = field_bytes(out.view_range(outer, outer + outer_size), 3)?
+            let p: [u8] = out.view_range(outer + from, 64_000_000)
+            let b: omarcs.demo.Bits = omarcs.demo.Bits { at: 0, end: size * 8 }
+            while b.left() > 8 {
+                let kind: u32 = b.ubit_var(p)
+                let size: u64 = b.varint(p).to_u64() * 8
+                if kind == 55 {
+                    let e: omarcs.demo.EntityData = omarcs.demo.EntityData.find(p, b.at, b.at + size)?
+                    probe_entities(p, e, schema, codes, mut class_of, mut seen, mut t)?
+                }
+                b.at += size
+            }
+        }
+        std.sys.Stdio.write_out("messages ${t.messages}, updates ${t.updates} of which new ${t.creates}, deletes ${t.deletes}, unseen ${t.unseen}\n")?
+        std.sys.Stdio.write_out("values ${t.values}, path bits ${t.path_bits}, value bits ${t.value_bits}\n")?
+        std.sys.Stdio.write_out("repeated path strings: ${t.repeats} updates with ${t.repeat_values} values; ${seen.len()} different\n")?
+        for i in 0..40u64 { if t.ops[i] > 0 { std.sys.Stdio.write_out("op $i: ${t.ops[i]}\n")? } }
+        for i in 0..40u64 { if t.kinds[i] > 0 { std.sys.Stdio.write_out("kind $i: ${t.kinds[i]}, needed ${t.acted[i]}\n")? } }
+        for i in 0..schema.classes.len() {
+            if t.values_by_class[i] * 200 > t.values {
+                let name: str = std.bytes.to_str(schema.names.at(schema.classes[i].name.to_u64())) ?? "?"
+                std.sys.Stdio.write_out("$name: ${t.updates_by_class[i]} updates, ${t.values_by_class[i]} values\n")?
+            }
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read the Demo"); 1 }
+        _ => { std.sys.Stdio.eprintln("the Demo is broken"); 1 }
+    }
+}

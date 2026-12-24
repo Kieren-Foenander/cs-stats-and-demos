@@ -1,0 +1,73 @@
+namespace omarcs.demo
+
+/// Reads values that do not start on byte boundaries. The buffer must hold
+/// `SLACK` more bytes than the data, so a load near the end stays inside it.
+@derive(Copy)
+pub struct Bits {
+    /// Position and end, both in bits.
+    pub at: u64
+    pub end: u64
+}
+
+pub const SLACK: u64 = 16
+
+/// The next 57 bits or more.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.peek(b: Bits, d: [u8]) -> u64 {
+    std.bytes.load_u64_le(d, b.at >> 3) >> (b.at & 7)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn Bits.left(b: Bits) -> u64 { if b.at < b.end { b.end - b.at } else { 0 } }
+
+/// A number in 6, 10, 14 or 34 bits.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.ubit_var(mut b: Bits, d: [u8]) -> u32 {
+    let w: u64 = b.peek(d)
+    let low: u64 = w & 15
+    let kind: u64 = (w >> 4) & 3
+    if kind == 0 {
+        b.at += 6
+        return low.to_u32()
+    }
+    if kind == 1 {
+        b.at += 10
+        return (low | (((w >> 6) & 15) << 4)).to_u32()
+    }
+    if kind == 2 {
+        b.at += 14
+        return (low | (((w >> 6) & 255) << 4)).to_u32()
+    }
+    b.at += 34
+    (low | (((w >> 6) & 0xfff_ffff) << 4)).to_u32()
+}
+
+/// A varint of up to five bytes.
+@inline(always)
+@overflow(wrap)
+pub fn Bits.varint(mut b: Bits, d: [u8]) -> u32 {
+    let w: u64 = b.peek(d)
+    let value: u64 = w & 127
+    let len: u64 = 8
+    if w & 0x80 != 0 {
+        value |= (w >> 1) & (127 << 7)
+        len = 16
+        if w & 0x8000 != 0 {
+            value |= (w >> 2) & (127 << 14)
+            len = 24
+            if w & 0x80_0000 != 0 {
+                value |= (w >> 3) & (127 << 21)
+                len = 32
+                if w & 0x8000_0000 != 0 {
+                    value |= (w >> 4) & (127 << 28)
+                    len = 40
+                }
+            }
+        }
+    }
+    b.at += len
+    value.to_u32()
+}

@@ -1,0 +1,86 @@
+namespace omarcs.demo
+
+/// A set of names, numbered in the order they were added.
+///
+/// Names are looked up by their bytes, so nothing has to be copied out of a
+/// Demo to be compared.
+pub struct Names {
+    /// All names behind each other, with room for a whole load at the end.
+    text: Vec<u8> = []
+    ends: Vec<u32> = []
+    /// Number of the name plus one, zero for an empty slot. A power of two long.
+    slots: Vec<u32> = []
+}
+
+/// Stands for "no such name".
+pub const NO_NAME: u32 = 0xffff_ffff
+
+pub fn Names.len(n: Names) -> u64 { n.ends.len() }
+
+priv fn Names.start(n: Names, i: u64) -> u64 { if i == 0 { 0 } else { n.ends[i - 1].to_u64() } }
+
+/// The bytes of name `i`.
+pub fn Names.at(n: Names, i: u64) -> [u8] {
+    let from: u64 = n.start(i)
+    n.text.view_of()[from..n.ends[i].to_u64()]
+}
+
+/// Mixes the bytes of a name. Reads whole words only where the text has them.
+@overflow(wrap)
+priv fn hash(d: [u8]) -> u64 {
+    let h: u64 = d.len() * 0x9e37_79b9_7f4a_7c15
+    let at: u64 = 0
+    while at + 8 <= d.len() {
+        h = (h ^ std.bytes.load_u64_le(d, at)) * 0xff51_afd7_ed55_8ccd
+        h ^= h >> 32
+        at += 8
+    }
+    let tail: u64 = 0
+    let shift: u64 = 0
+    while at < d.len() {
+        tail |= d[at].to_u64() << shift
+        shift += 8
+        at += 1
+    }
+    h = (h ^ tail) * 0xff51_afd7_ed55_8ccd
+    h ^ (h >> 29)
+}
+
+/// The number of a name, or `NO_NAME`.
+@overflow(wrap)
+pub fn Names.find(n: Names, name: [u8]) -> u32 {
+    if n.slots.len() == 0 { return NO_NAME }
+    let mask: u64 = n.slots.len() - 1
+    let slot: u64 = hash(name) & mask
+    loop {
+        let found: u32 = n.slots[slot]
+        if found == 0 { return NO_NAME }
+        if std.bytes.eq(n.at((found - 1).to_u64()), name) { return found - 1 }
+        slot = (slot + 1) & mask
+    }
+}
+
+/// The number of a name, which is added when it is new.
+@overflow(wrap)
+pub fn Names.add(mut n: Names, name: [u8]) -> u32 {
+    let known: u32 = n.find(name)
+    if known != NO_NAME { return known }
+    n.text.push_bytes(name)
+    n.ends.push(n.text.len().to_u32())
+    if n.ends.len() * 2 > n.slots.len() {
+        let size: u64 = if n.slots.len() == 0 { 64 } else { n.slots.len() * 4 }
+        n.slots = Vec.filled(size, 0u32)
+        for i in 0..n.ends.len() { n.place(i) }
+    } else {
+        n.place(n.ends.len() - 1)
+    }
+    n.ends.len().to_u32() - 1
+}
+
+@overflow(wrap)
+priv fn Names.place(mut n: Names, i: u64) {
+    let mask: u64 = n.slots.len() - 1
+    let slot: u64 = hash(n.at(i)) & mask
+    while n.slots[slot] != 0 { slot = (slot + 1) & mask }
+    n.slots[slot] = i.to_u32() + 1
+}

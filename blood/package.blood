@@ -1,0 +1,6 @@
+Package {
+    name: "omarcs"
+    entry: "omarcs.main"
+    toolchain: "0.0.21"
+    deps: [Dep { name: "snappy", source: .Blood }]
+}

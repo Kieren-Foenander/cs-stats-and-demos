@@ -1,0 +1,23 @@
+namespace omarcs.demo
+
+priv fn check_quantized(q: Quantized, low: f32, high: f32, step: f32, bits: u32, flags: u32) -> bool {
+    q.low == low && q.high == high && q.step == step && q.bits == bits && q.flags == flags
+}
+
+// The expected numbers are those of the Rust parser's own test.
+test "quantized floats get the engine's bounds, step and flags" {
+    assert check_quantized(Quantized.new(15, 1, 0.0, 1024.0), 0.0, 1023.96875, 0.00003051850944757461547851562500, 15, 0)
+    assert check_quantized(Quantized.new(8, 5, -4.0, 12.0), -4.0, 11.9375, 0.00392156885936856269836425781250, 8, 0)
+    assert check_quantized(Quantized.new(8, 0, 0.0, 1.0), 0.0, 1.0, 0.00392156885936856269836425781250, 8, 0)
+    assert check_quantized(Quantized.new(10, 1, 0.0, 256.0), 0.0, 255.75, 0.00097751710563898086547851562500, 10, 0)
+    assert check_quantized(Quantized.new(18, 4, -4096.0, 4096.0), -4096.0, 4096.0, 0.00000381471181754022836685180664, 18, 4)
+    assert check_quantized(Quantized.new(10, 4, -64.0, 64.0), -64.0, 64.0, 0.00097751710563898086547851562500, 10, 4)
+    assert check_quantized(Quantized.new(20, 4, 0.0, 128.0), 0.0, 127.9998779296875, 0.00000095367522590095177292823792, 20, 0)
+    assert check_quantized(Quantized.new(10, 2, -25.0, 25.0), -24.951171875, 25.0, 0.00097751710563898086547851562500, 10, 0)
+    assert check_quantized(Quantized.new(10, 2, 0.0, 102.300003), 0.09990234673023223876953125, 102.3000030517578125, 0.00097751710563898086547851562500, 10, 2)
+    assert check_quantized(Quantized.new(16, 1, 0.0, 500.0), 0.0, 499.99237060546875, 0.00001525902189314365386962890625, 16, 0)
+    assert check_quantized(Quantized.new(11, 0, -1.0, 63.0), -1.0, 63.0, 0.00048851978499442338943481445312, 11, 0)
+    assert check_quantized(Quantized.new(7, 1, 0.0, 360.0), 0.0, 357.1875, 0.00787401571869850158691406250000, 7, 0)
+    assert check_quantized(Quantized.new(6, 2, 0.0, 64.0), 1.0, 64.0, 0.01587301678955554962158203125000, 6, 0)
+    assert check_quantized(Quantized.new(8, 2, 0.0, 60.0), 0.234375, 60.0, 0.00392156885936856269836425781250, 8, 2)
+}
