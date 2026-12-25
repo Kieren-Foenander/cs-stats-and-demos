@@ -32,6 +32,10 @@ varying vec4 vDetail12;
 varying vec2 vDetail3;
 varying vec4 vShade;
 varying vec4 vTint;
+#ifdef LIQUID
+varying float vAbove; /* inches from where the model stands, against gravity */
+varying float vUpright;
+#endif
 uniform vec4 uUvTurn[8];
 uniform vec4 uUvMove[8];
 uniform int uUvSet[8];
@@ -54,6 +58,15 @@ void main() {
   #endif
   vec4 world = modelMatrix * vec4(transformed, 1.0);
   vPosition = world.zxy / ${INCH};
+  #ifdef LIQUID
+    #ifdef USE_SKINNING
+      mat4 whole = modelMatrix * skin;
+    #else
+      mat4 whole = modelMatrix;
+    #endif
+    vAbove = (world.y - whole[3].y) / ${INCH};
+    vUpright = whole[1].y / length(whole[1].xyz);
+  #endif
   vNormalWs = (mat3(modelMatrix) * objectNormal).zxy;
   vTangentWs = vec4((mat3(modelMatrix) * objectTangent).zxy, frame.w);
   #ifndef WORLD
@@ -641,6 +654,52 @@ void main() {
   gl_FragColor = vec4(Fog(lit), 1.0 - dot(passed, vec3(1.0 / 3.0)));
 }`;
 
+/* A glass bottle, partly full. What is seen through it are the reflections of the surroundings, from behind. */
+const LIQUID = /* glsl */ `
+uniform sampler2D tColor, tNormal, tMask;
+uniform vec3 uLiquid, uLevels; /* its color, and how high it stands upright, lying and on its head */
+uniform vec4 uClear; /* brightness through glass and through what is in it, normal strength, roughness of the glass */
+varying float vAbove;
+varying float vUpright;
+vec3 Behind(vec3 way, float blur) {
+  vec3 local = IntoBox(vPosition - uCubeOrigin.xyz), ray = IntoBox(way);
+  vec3 far = max((uCubeLow - local) / ray, (uCubeHigh - local) / ray);
+  vec3 hit = normalize(local + ray * abs(min(min(far.x, far.y), far.z)));
+  float captured = GetLuma(textureLod(tReflection, ray, LAST_MIP).rgb);
+  float here = GetLuma(ProbeLight(ProbeCoordinates(), way));
+  return textureLod(tReflection, hit, blur * LAST_MIP).rgb * min(here / max(captured, 1e-4), 4.0);
+}
+void main() {
+  Surface s;
+  Frame(s);
+  vec4 color = texture(tColor, vUv12.xy);
+  vec4 bump = texture(tNormal, vUv12.xy);
+  float glass = texture(tMask, vUv12.xy).r;
+  vec3 normalTs = DecodeNormal(bump.rg);
+  normalTs.xy *= mix(1.0, uClear.z, glass);
+  Bump(s, normalize(normalTs));
+  s.albedo = color.rgb;
+  s.roughness = bump.b;
+  vec3 label = Light(s, false);
+  /* The glass itself only shines. */
+  s.albedo = vec3(0.0);
+  s.roughness = min(s.roughness, uClear.w);
+  vec3 shine = Light(s, false);
+  vec3 view = normalize(uEye - vPosition);
+  float level = vUpright > 0.0 ? mix(uLevels.y, uLevels.x, vUpright) : mix(uLevels.y, uLevels.z, -vUpright);
+  float full = smoothstep(0.06, -0.06, vAbove - level);
+  /* A round body of liquid turns what is behind it around, empty glass hardly does. */
+  vec3 bent = refract(-view, s.normal, mix(0.93, 0.72, full));
+  /* Light has further to go at the edges. */
+  float facing = saturate(dot(view, s.normal));
+  vec3 tint = pow(max(color.rgb, vec3(0.002)), vec3(mix(1.35, 0.75, facing)));
+  vec3 through = Behind(bent, mix(0.12, 0.3, full)) * tint * mix(uClear.x, uClear.y, full) * mix(vec3(1.0), uLiquid, full);
+  /* The surface of the liquid, against the glass. */
+  through *= 1.0 + 0.7 * full * smoothstep(0.16, 0.0, abs(vAbove - level + 0.1));
+  float fresnel = mix(0.04, 1.0, pow(1.0 - facing, 5.0));
+  gl_FragColor = vec4(Fog(mix(label, through * (1.0 - fresnel) + shine, glass)), 1.0);
+}`;
+
 /* Rippled water, tinted by its own color. How deep it is stays unknown here. */
 const WATER = /* glsl */ `
 uniform sampler2D tNormal;
@@ -828,6 +887,20 @@ export function surfaceMaterial(source, { shared, lighting, textures, skinned = 
     values("uRemap", new THREE.Vector2(...vector("g_flTranslucencyRemap", [0, 1]).slice(0, 2)));
     blending = THREE.CustomBlending;
     doubleSided = true;
+  } else if (shader === "csgo_simple_liquid") {
+    fragment = LIQUID;
+    defines.LIQUID = 1;
+    bind("tColor", source.textures.g_tColorA, { color: true });
+    bind("tNormal", source.textures.g_tNormalA, { fallback: shared.flat });
+    bind("tMask", source.textures.g_tLiquidMask);
+    values("uLiquid", new THREE.Vector3(...vector("g_vLiquidColor", [1, 1, 1]).slice(0, 3).map(toLinear)));
+    // Two straight lines, which meet when it is half full.
+    const height = number("g_flLiquidLevelHeight", 0.5) * 2;
+    values("uLevels", new THREE.Vector3(...["Upwards", "Sidewards", "Downwards"].map((way) => {
+      const [low, middle, high] = vector(`g_vLiquidLevel${way}MinMidMax`, [-1, 0, 1]);
+      return height < 1 ? low + (middle - low) * height : middle + (high - middle) * (height - 1);
+    })));
+    values("uClear", new THREE.Vector4(1, 1, number("g_flNormalStrength", 1), 0.12));
   } else if (shader === "csgo_water_fancy") {
     fragment = WATER;
     bind("tNormal", source.textures.g_tWavesNormalHeight, { fallback: shared.flat });

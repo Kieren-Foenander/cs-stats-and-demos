@@ -125,7 +125,7 @@ export class Looks {
       params: { ...vmat.IntParams, ...vmat.FloatParams, ...vmat.VectorParams }, textures: vmat.TextureParams ?? {},
     };
     const source = paint ? await this.finishes.paint(plain, paint, size) : plain;
-    const material = this.furnish(source, { largest: size });
+    const material = this.furnish(source, { largest: size }, paint ? undefined : plain.params.g_vColorTint);
     material.userData.finish = source.key;
     if (!casts) material.uniforms.uCastOn = { value: 0 };
     await material.userData.ready;
@@ -133,9 +133,9 @@ export class Looks {
   }
 
   /** A material by its description, which has its textures for as long as it lasts. */
-  furnish(source, usual) {
+  furnish(source, usual, tint) {
     const { get, back } = this.textures.lend();
-    const material = this.game.modelMaterial(source, { textures: { get: (name, options) => get(name, { ...usual, ...options }) } });
+    const material = this.game.modelMaterial(source, { tint, textures: { get: (name, options) => get(name, { ...usual, ...options }) } });
     material.addEventListener("dispose", back);
     return material;
   }
