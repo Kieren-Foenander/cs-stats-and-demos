@@ -196,6 +196,8 @@ export class RoundEffects {
       fired.set(`${steamId} ${name}`, count + 1);
       // The second place on a silenced gun is the end of its silencer; on a pair of guns it is the other one.
       const barrel = { seat, model, muzzle: gun.muzzles[model === "elite" ? count % 2 : gun.muzzles.length - 1], eye, way };
+      // Whoever puts the gun away takes its flash along.
+      const away = detail.players[steamId]?.held?.find(([tick]) => tick >= from)?.[0] ?? Infinity;
       const flash = ({ name, points }, held) => {
         const follow = (system, _, now) => {
           const { at, turned } = now.muzzle(barrel, held);
@@ -203,7 +205,7 @@ export class RoundEffects {
           put(system, 0, at.map((value, k) => value + turned.forward[k] * ahead), turned);
         };
         return {
-          name, from, length: 2, at: eye, reach: 120, held, wanted: ({ viewpoint }) => held === (viewpoint === seat), step: follow,
+          name, from, length: Math.min(2, (away - from) / RATE), at: eye, reach: 120, held, wanted: ({ viewpoint }) => held === (viewpoint === seat), step: follow,
           start: (system) => Object.entries(points).forEach(([index, at]) => Number(index) && put(system, Number(index), at)),
         };
       };

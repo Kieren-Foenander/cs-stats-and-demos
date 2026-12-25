@@ -5,7 +5,7 @@ import { films } from "./shelf.js";
 import { connected, pause, readMovies, route, write } from "./site.js";
 
 /** Goes up when the same script would look different, so that clips are filmed again. */
-const LOOK = 1;
+const LOOK = 2;
 /** Agents give up on a call that takes too long, so waiting is done in turns, in seconds. */
 const PATIENCE = 40;
 const NO_GAME = "CS2 is not connected, which has the maps, players and music. Ask the user to choose their CS2 folder on the front page of omarCS in their browser.";
@@ -197,13 +197,21 @@ async function status({ id, wait = 0 }) {
   const { ready, status: { state, step, progress, message, seconds, draft } } = await maker.one(id);
   return facts({
     id, status: { state, step, progress, message, seconds, draft },
-    ...(ready && { video: `${location.origin}/#/movies/${id}`, note: "The video is on that page, in the browser of the user. They can watch and save it there." }),
+    // Until a new one is done there may still be an older one, which is not what the agent waits for.
+    ...(ready && state !== "making" && { video: `${location.origin}/#/movies/${id}`, note: "The video is on that page, in the browser of the user. They can watch and save it there." }),
     ...(state === "making" && document.hidden && { hint: "The tab of omarCS is in the background, where browsers slow it down. It films faster while it is visible." }),
   });
 }
 
 /** Tools that have to do with pictures; the engine knows the others. */
 const own = {
+  async list_movies() {
+    const { movies } = await readMovies();
+    return facts(movies.map((movie) => {
+      const { finished, stop, ...now } = making.get(movie.id) ?? {};
+      return now.state ? { ...movie, status: { ...movie.status, ...now } } : movie;
+    }));
+  },
   look_at_movie: look,
   movie_status: status,
   async render_movie({ id, draft = false }) {
