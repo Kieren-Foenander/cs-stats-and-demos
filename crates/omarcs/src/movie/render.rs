@@ -695,6 +695,7 @@ pub fn start(id: &str, draft: bool) -> Result<()> {
             step: "Starting".into(),
             draft,
             process: Some(child.id()),
+            message: String::new(),
             ..library::status(id)
         },
     )?;

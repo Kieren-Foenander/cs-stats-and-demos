@@ -182,8 +182,17 @@ pub fn status(id: &str) -> Status {
 /// Whether a program is still there and still this one.
 #[cfg(not(target_family = "wasm"))]
 pub fn running(process: u32) -> bool {
-    std::fs::read(format!("/proc/{process}/cmdline"))
-        .is_ok_and(|line| line.windows(6).any(|word| word == b"omarcs"))
+    let line = || std::fs::read(format!("/proc/{process}/cmdline")).unwrap_or_default();
+    let mut known = line();
+    // One that has only just been started has no name yet, nor has one that is over.
+    for _ in 0..5 {
+        if !known.is_empty() || !std::path::Path::new(&format!("/proc/{process}")).exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        known = line();
+    }
+    known.windows(6).any(|word| word == b"omarcs")
 }
 
 /// Nothing films on when the page is gone; it says so itself.
