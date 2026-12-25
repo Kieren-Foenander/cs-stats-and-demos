@@ -9,7 +9,7 @@ export function navigation(places) {
   api("settings").then((settings) => mark.replaceChildren(crosshair(settings, 700)), () => {});
   const links = places.map(([href, label]) => h("a", { href }, label));
   const bar = h("header", { class: "nav" },
-    h("a", { class: "brand", href: "#/", "aria-label": "omarCS, all matches" }, mark, "omarCS"),
+    h("a", { class: "brand", href: "#/", "aria-label": "CS Stats & Demos, all matches" }, mark, "CS Stats & Demos"),
     h("nav", { "aria-label": "Pages" }, links));
   const stick = () => bar.classList.toggle("stuck", scrollY > 24);
   addEventListener("scroll", stick, { passive: true });

@@ -24,7 +24,7 @@ const LATE = { heard: false, why: "late" } satisfies Heard
 const KNOWN = "known"
 
 /**
- * Joins one visitor's agent to the tab where they have omarCS open. Nothing of what goes through is kept, and between
+ * Joins one visitor's agent to the tab where they have CS Stats & Demos open. Nothing of what goes through is kept, and between
  * calls the object sleeps while the line stays open, which costs next to nothing.
  */
 export class AgentLine extends Cloudflare.DurableObject<

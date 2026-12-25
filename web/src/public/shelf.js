@@ -16,7 +16,7 @@ function open() {
     const request = indexedDB.open(NAME, VERSION);
     request.onupgradeneeded = () => STORES.filter((store) => !request.result.objectStoreNames.contains(store)).forEach((store) => request.result.createObjectStore(store));
     request.onsuccess = () => {
-      // A newer omarCS in another tab should not have to wait for this one.
+      // A newer CS Stats & Demos in another tab should not have to wait for this one.
       request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };

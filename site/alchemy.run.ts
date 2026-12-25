@@ -9,7 +9,7 @@ import Site, { SITE_VISITORS } from "./src/worker.ts"
  * Object that talks to Steam. `alchemy deploy --stage <name>` makes it so, `alchemy dev` runs it here.
  */
 export default Alchemy.Stack(
-  "omarCS",
+  "cs-stats-and-demos",
   {
     providers: Cloudflare.providers(),
     // ALCHEMY_LOCAL_STATE=1 keeps what is deployed in .alchemy instead of the Cloudflare account.

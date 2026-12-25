@@ -14,7 +14,7 @@ const ROUNDS = 3;
 /** Seconds of film a clip takes. */
 const CLIP = 16;
 const LONGEST = 5;
-const ASK = "Make a montage of my best CS2 highlights with omarCS.";
+const ASK = "Make a montage of my best CS2 highlights with CS Stats & Demos.";
 /** What the page says while the agent uses a tool. */
 const DOING = {
   list_matches: "looked at your matches", find_highlights: "looked for highlights", get_round: "read a round", make_movie: "wrote a movie", make_montage: "wrote a montage", edit_movie: "changed a movie", edit_montage: "changed a montage",
@@ -56,7 +56,7 @@ function agentCard(count) {
     box.replaceChildren(h("h2", {}, "Your agent can come in"), heard,
       h("ol", { class: "steps" },
         h("li", {}, h("p", {}, "Add this address to your agent as an MCP server or a custom connector. Anyone who has it can use this tab, so keep it to yourself."), copyable(address, "The address for your agent")),
-        h("li", {}, h("p", {}, "In Claude Code, that is one command."), copyable(`claude mcp add --transport http omarcs ${address}`, "The command for Claude Code")),
+        h("li", {}, h("p", {}, "In Claude Code, that is one command."), copyable(`claude mcp add --transport http cs-stats-and-demos ${address}`, "The command for Claude Code")),
         h("li", {}, h("p", {}, "Then ask for whatever you like."), copyable(ASK, "Something to ask for"))),
       h("div", { class: "actions" }, button("New address", () => turnOn()), button("Disconnect", () => turnOff())));
   }
@@ -86,7 +86,7 @@ function montageCard(rounds) {
 
 export async function ownMoviesPage() {
   if (HANDHELD) {
-    return h("main", {}, h("section", { class: "wrap band first-band" }, h("h1", {}, "Movies need your computer"), h("p", { class: "lead" }, "omarCS films your best rounds in the maps of your own CS2. Open this page where the game is installed.")));
+    return h("main", {}, h("section", { class: "wrap band first-band" }, h("h1", {}, "Movies need your computer"), h("p", { class: "lead" }, "CS Stats & Demos films your best rounds in the maps of your own CS2. Open this page where the game is installed.")));
   }
   const { matches } = await api("matches");
   const rounds = matches.reduce((sum, { highlights = [] }) => sum + highlights.filter(({ kills }) => kills >= KILLS).length, 0);

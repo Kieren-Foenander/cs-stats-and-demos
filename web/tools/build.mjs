@@ -29,7 +29,7 @@ if (forAll) {
   await cp(process.env.OMARCS_WASM ?? `${root}../target/wasm32-wasip1/release/omarcs.wasm`, `${dist}/omarcs.wasm`);
   await cp(process.env.OMARCS_PARSER ?? `${root}../target/parser.wasm`, `${dist}/parser.wasm`);
   await cp(`${root}hosted`, dist, { recursive: true });
-  // What an agent is told about omarCS, for the server of the website to pass on (site/src/mcp.ts).
+  // What an agent is told about CS Stats & Demos, for the server of the website to pass on (site/src/mcp.ts).
   const { engine } = await import("./engine.mjs");
   const told = (method) => engine.call("agent", { jsonrpc: "2.0", id: 1, method }).answer.result;
   await Bun.write(`${dist}/agent.json`, JSON.stringify({ hello: told("initialize"), ...told("tools/list") }));

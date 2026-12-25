@@ -1,6 +1,6 @@
 # Performance contract
 
-omarCS optimizes elapsed time from discovering a new Demo to publishing its Match Report. Parser throughput, geometry time, peak memory, unchanged-refresh time, and binary/bootstrap size are measured separately so one improvement cannot hide a regression elsewhere.
+CS Stats & Demos optimizes elapsed time from discovering a new Demo to publishing its Match Report. Parser throughput, geometry time, peak memory, unchanged-refresh time, and binary/bootstrap size are measured separately so one improvement cannot hide a regression elsewhere.
 
 ## Parser reference
 
@@ -10,7 +10,7 @@ omarCS optimizes elapsed time from discovering a new Demo to publishing its Matc
 - Fixture parser checksum: `dd96a2cc68cd6886`
 - Local reference, requested properties plus all events: 0.126 seconds median, multithreaded release build
 - Local `source2-demo` 0.5.8 comparison: 0.368 seconds median with its `unsafe` feature, entity state, all events, and per-tick player scans
-- Vendored omarCS-focused parse: approximately 0.108 seconds median for 579,700 tick rows and 3,279 requested events when only special parser columns were collected
+- Vendored parse for only what is used here: approximately 0.108 seconds median for 579,700 tick rows and 3,279 requested events when only special parser columns were collected
 - The same parse with friendly player properties resolved (health, team, spotted-by, weapon, duck, shots): approximately 0.14 seconds, then compacted to 565,963 tick observations
 - Match Facts now accumulate those compact observations during the second pass instead of building the generic dataframe and copying it afterwards. `omarcs probe` still materialises the dataframe so the fixture checksum can be compared independently
 
@@ -27,7 +27,7 @@ looks wrong.
 A rewrite in Blood was measured on 2026-12-23 (Blood 0.0.19 against Rust, both
 through LLVM) with the 114,241 compressed frames of the same Demo. Snappy took
 about 45 ms in both, and a bit-reader like the entity decoder's about 680 ms in
-both, with equal checksums. The language is not what limits omarCS.
+both, with equal checksums. The language is not what limits CS Stats & Demos.
 
 A whole parser in Blood that goes about it differently finds the same Match Facts 6
 to 10 times as fast, also in a browser: see [blood.md](blood.md).

@@ -1,4 +1,4 @@
-// Runs the Rust part of omarCS off the page. One of these has the demos, one
+// Runs the Rust part of CS Stats & Demos off the page. One of these has the demos, one
 // writes movies, some have the pictures of the game, and each map gets one that
 // ends when it is handed over, because WebAssembly never gives memory back.
 import { DemoReader } from "../../../blood/browser/demo.js";

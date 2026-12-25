@@ -218,7 +218,7 @@ export function practiceConfig(map, lines, describe) {
     return `alias omarcs_${index + 1} "${setpos(line.best)}; use ${WEAPONS[line.best.kind]}; echo ${index + 1} of ${lines.length} - ${plain(describe(line))}; alias omarcs_next omarcs_${next}"`;
   });
   return [
-    `// Your own repeated throws on ${plain(map)}, written by omarCS.`,
+    `// Your own repeated throws on ${plain(map)}, written by CS Stats & Demos.`,
     "// Start a practice match on this map, then type: exec " + configName(map),
     "// Press N for the next throw. Change the key on the last line if you use it.",
     "sv_cheats 1", "mp_warmup_end", "mp_freezetime 0", "mp_roundtime_defuse 60", "mp_buy_anywhere 1", "mp_buytime 9999", "mp_maxmoney 60000", "mp_startmoney 60000",

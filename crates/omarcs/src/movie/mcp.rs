@@ -35,12 +35,12 @@ const LONGEST_WAIT: u64 = 50;
 /// Where everything happens, which is not the same place for everybody.
 #[cfg(not(target_family = "wasm"))]
 const PLACE: &str = "\
-omarCS keeps the user's CS2 matches and films movies of them from the Demo files, on this computer. \
+CS Stats & Demos keeps the user's CS2 matches and films movies of them from the Demo files, on this computer. \
 The user is the hero of their matches.";
 #[cfg(target_family = "wasm")]
 const PLACE: &str = "\
-omarCS reads the user's CS2 Demo files and films movies of them, all of it in the tab of their browser where \
-omarCS is open. The user is the hero of their matches. Only matches they added on the page are there: if there are \
+CS Stats & Demos reads the user's CS2 Demo files and films movies of them, all of it in the tab of their browser where \
+CS Stats & Demos is open. The user is the hero of their matches. Only matches they added on the page are there: if there are \
 too few, ask them to add more Demos. The tab has to stay open, and it films fastest while it can be seen, so tell \
 the user before you start. On a fast graphics card a minute of video takes about ten minutes, and as a draft two or \
 three, so suggest a montage of one or two minutes unless the user wants more. Finished videos are on the Movies page there, ready to be saved. Where the text below \
@@ -239,7 +239,7 @@ impl Server {
                     &json!({
                         "protocolVersion": version,
                         "capabilities": { "tools": {} },
-                        "serverInfo": { "name": "omarcs", "title": "omarCS", "version": env!("CARGO_PKG_VERSION") },
+                        "serverInfo": { "name": "cs-stats-and-demos", "title": "CS Stats & Demos", "version": env!("CARGO_PKG_VERSION") },
                         "instructions": format!("{PLACE}\n\n{GUIDE}"),
                     }),
                 )

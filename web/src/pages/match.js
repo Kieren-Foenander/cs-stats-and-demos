@@ -13,7 +13,7 @@ const readInsights = (id) => fetch(`/api/insights/${id}`).then((reply) => reply.
 export async function matchPage(id) {
   const [report, first] = await Promise.all([api(`matches/${id}`), readInsights(id)]);
   const { stats } = report;
-  document.title = `${mapName(report.map)} ${stats.roundsFor}:${stats.roundsAgainst} · omarCS`;
+  document.title = `${mapName(report.map)} ${stats.roundsFor}:${stats.roundsAgainst} · CS Stats & Demos`;
   const about = h("div", {});
   const duels = h("div", {}, h("p", { class: "soft" }, "Reading the demo…"));
   const halves = h("div", { class: "halves" });

@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect"
 import type { Heard } from "./agent-line.ts"
 
 /**
- * The Model Context Protocol as far as this website needs it: every message is one POST with one answer. What omarCS
+ * The Model Context Protocol as far as this website needs it: every message is one POST with one answer. What CS Stats & Demos
  * can do is told here, so that an agent finds its tools even while nobody has the page open. Using them is up to the page.
  */
 
@@ -41,8 +41,8 @@ export interface Page<R> {
 const problem = (text: string): Schema.Json => ({ content: [{ type: "text", text }], isError: true })
 
 const UNHEARD = {
-  nobody: (address: string) => `omarCS is not open. It works in a tab of the user's browser: ask them to open ${address} and leave it open, then try again.`,
-  late: () => "The tab with omarCS did not answer. It may be asleep: ask the user to bring it to the front, then try again.",
+  nobody: (address: string) => `CS Stats & Demos is not open. It works in a tab of the user's browser: ask them to open ${address} and leave it open, then try again.`,
+  late: () => "The tab with CS Stats & Demos did not answer. It may be asleep: ask the user to bring it to the front, then try again.",
 }
 
 /** The answer to one message, or nothing if it was only news. */

@@ -16,7 +16,7 @@ const reading = ({ ready, total, missing }) => `Reading your demos: ${ready} of 
 /** The tab and filters live in the address, so going back keeps them. */
 export async function coachPage(tab = "", query = "") {
   const [, title, draw] = TABS.find(([name]) => name === (tab ?? "")) ?? TABS[0];
-  document.title = `${title} · omarCS`;
+  document.title = `${title} · CS Stats & Demos`;
   const asked = new URLSearchParams(query ?? "");
   const filters = { map: asked.get("map"), side: asked.get("side"), last: Number(asked.get("last")) || null };
   const address = (change = {}, to = tab ?? "") => {

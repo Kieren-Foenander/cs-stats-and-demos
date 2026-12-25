@@ -20,7 +20,7 @@ const CROPS = [22, 32, 42, 50];
 const link = (match) => `#/match/${match.id}`;
 
 export async function historyPage() {
-  document.title = "omarCS";
+  document.title = "CS Stats & Demos";
   const { matches } = await api("matches");
   if (!matches.length) return nothing();
   return h("main", { class: "home" }, lastMatch(matches), moments(matches), rating(matches), everything(matches));
@@ -28,7 +28,7 @@ export async function historyPage() {
 
 function nothing() {
   return h("main", {}, h("section", { class: "hero tall" }, art("de_mirage", { view: 1, eager: true }),
-    h("div", { class: "wrap" }, h("h1", {}, "No matches yet"), h("p", { class: "lead" }, "Sign in to Steam once and omarCS gets your matches of the last few weeks."), h("div", { class: "actions" }, h("a", { class: "button strong", href: "#/steam" }, "Get matches from Steam")))));
+    h("div", { class: "wrap" }, h("h1", {}, "No matches yet"), h("p", { class: "lead" }, "Sign in to Steam once and CS Stats & Demos gets your matches of the last few weeks."), h("div", { class: "actions" }, h("a", { class: "button strong", href: "#/steam" }, "Get matches from Steam")))));
 }
 
 function lastMatch(matches) {

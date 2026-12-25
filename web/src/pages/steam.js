@@ -16,7 +16,7 @@ async function ask(path = "", method = "GET") {
 }
 
 export async function steamPage() {
-  document.title = "Steam · omarCS";
+  document.title = "Steam · CS Stats & Demos";
   let status = await ask();
   let trouble = "";
   let shown = "";
@@ -49,7 +49,7 @@ export async function steamPage() {
       trouble = "";
     } catch (failure) {
       if (turn !== asked) return;
-      trouble = failure instanceof TypeError ? "omarCS is not running any more. Start it again with `omarcs serve`." : failure.message;
+      trouble = failure instanceof TypeError ? "CS Stats & Demos is not running any more. Start it again with `omarcs serve`." : failure.message;
     }
     if (gone) return;
     render();
@@ -77,12 +77,12 @@ function signIn({ login, ended }, act) {
   if (!login || login.stage === "failed") {
     return [
       h("h1", {}, "Get your matches from Steam"),
-      h("p", { class: "lead" }, "Sign in once and omarCS finds your Premier, Competitive and Wingman matches from the last few weeks and downloads the demos."),
+      h("p", { class: "lead" }, "Sign in once and CS Stats & Demos finds your Premier, Competitive and Wingman matches from the last few weeks and downloads the demos."),
       login && problem(login.message),
       !login && ended && problem("Steam has ended your sign-in. Sign in again to keep getting matches."),
       h("div", { class: "actions" },
         h("button", { class: "button main large", onclick: () => act("login") }, glyph("phone"), login ? "Get a new code" : "Sign in with your phone"),
-        h("span", { class: "aside" }, "You approve it in the Steam app, so omarCS never sees your password.")),
+        h("span", { class: "aside" }, "You approve it in the Steam app, so CS Stats & Demos never sees your password.")),
     ];
   }
   const cancel = h("button", { class: "button", onclick: () => act("cancel") }, "Cancel");
@@ -130,7 +130,7 @@ function account(status, act) {
     status.error ? problem(left > 0 ? `Stopped before everything was done: ${status.error}. Press the button to carry on.` : status.error)
       : status.problem && !status.busy && problem(status.problem),
     status.login?.stage === "failed" && problem(`You are signed in, but the last step did not work yet: ${status.login.message}`),
-    status.otherAccount && problem("This is not the Steam account you last used on this computer. omarCS looks for that one in the demos, so it may not find you in these matches."),
+    status.otherAccount && problem("This is not the Steam account you last used on this computer. CS Stats & Demos looks for that one in the demos, so it may not find you in these matches."),
     h("div", { class: "actions" },
       !status.busy && h("button", { class: "button main large", onclick: () => act("fetch") }, glyph("down"), "Get new matches"),
       h("span", { class: "aside" }, `Signed in${status.account ? ` as ${status.account}` : ""}${status.until ? ` until ${date(status.until)}` : ""}. `,

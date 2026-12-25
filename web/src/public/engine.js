@@ -1,4 +1,4 @@
-// The part of omarCS that reads demos, running inside the visitor's browser.
+// The part of CS Stats & Demos that reads demos, running inside the visitor's browser.
 // See crates/omarcs/src/browser.rs for the other side of these calls.
 const [PROBLEM, JSON_REPLY] = [0, 1];
 const text = new TextDecoder();

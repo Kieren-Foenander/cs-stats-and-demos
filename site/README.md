@@ -64,3 +64,5 @@ takes it down again. It wants to know who may open the website, from `SITE_VISIT
 - ids of Cloudflare Access policies with commas between (`cf zero-trust access policies list`): only the people they let in,
   after signing in
 - `everyone`: anybody with the address
+
+`SITE_ADDRESS` puts it on an address of your own, such as `cs-stats-and-demos.example.com`, on a domain in the same account.

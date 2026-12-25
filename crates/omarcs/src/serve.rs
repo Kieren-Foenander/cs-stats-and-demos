@@ -123,7 +123,7 @@ pub fn run(options: Options) -> Result<u8> {
     if let Err(problem) = autofetch::install_vrf() {
         eprintln!("Warning: map exporter is unavailable: {problem:#}");
     }
-    println!("omarCS is at http://localhost:{}", options.port);
+    println!("CS Stats & Demos is at http://localhost:{}", options.port);
     listen(&listener, options.web_root, None);
     Ok(0)
 }

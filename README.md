@@ -1,4 +1,6 @@
-# @NAME@
+# CS Stats & Demos
+
+**<https://cs-stats-and-demos.kierenfoenander.dev>**
 
 Watch your Counter-Strike 2 demos in 3D, find out what costs you rounds, and film your best
 moments, or let your AI agent film them. It runs on your own computer, and there is a website
@@ -85,10 +87,10 @@ Steam account last used here, add `--player` with a SteamID64 or the exact name 
 
 Open <http://localhost:31983/#/steam> and choose **Sign in with your phone**, or
 run `omarcs steam login`. Scan the code with the Steam app on your phone and
-approve it there. omarCS never sees your password. Then choose **Get new
+approve it there. Your password is never asked for here. Then choose **Get new
 matches**, or run `omarcs steam fetch`.
 
-omarCS then reads your own match history (Premier, Competitive, Wingman and
+It then reads your own match history (Premier, Competitive, Wingman and
 Scrimmage) at <https://steamcommunity.com/my/gcpd/730>, which lists the Demos of
 the last few weeks. Steam and CS2 do not need to be running. The first time gets
 everything Steam still has, about 250 MB per match once unpacked. Downloads stop
@@ -108,7 +110,7 @@ file and the match list. To end it on Steam's side as well, remove omarCS from t
 authorized devices in the Steam app. `omarcs steam status` tells whether you are
 signed in and how the last check went.
 
-If Steam changes its page, omarCS says so and keeps a copy of the page in
+If Steam changes its page, you are told so and keeps a copy of the page in
 `~/.local/state/omarcs/steam/unreadable-page.html` for finding out what changed.
 
 `omarcs refresh --steam` and `omarcs setup-auto` look for new matches through the Steam app
@@ -116,7 +118,7 @@ instead, see the [omarCS](https://github.com/Kieren-Foenander/omarCS#automatic-m
 
 ## Frag movies
 
-omarCS can film your highlights as a montage: every kill through your eyes and on the
+It can film your highlights as a montage: every kill through your eyes and on the
 beat, quick shots from outside in between, and music from start to end. If you had to
 wait for the last one, it cuts between you and whoever is coming while the time runs
 out, painted on the walls of the map around you. It is filmed from the Demo with the
@@ -142,13 +144,13 @@ look through your matches for highlights, write a movie, look at stills of it, c
 shots and cameras, and film it. For Claude Code:
 
 ```bash
-claude mcp add --scope user omarcs -- /path/to/omarcs mcp
+claude mcp add --scope user cs-stats-and-demos -- /path/to/omarcs mcp
 ```
 
 Other agents take the same command in their settings:
 
 ```json
-{ "mcpServers": { "omarcs": { "command": "/path/to/omarcs", "args": ["mcp"] } } }
+{ "mcpServers": { "cs-stats-and-demos": { "command": "/path/to/omarcs", "args": ["mcp"] } } }
 ```
 
 Then ask for what you want: *"Make a five minute montage of my best highlights"*, or

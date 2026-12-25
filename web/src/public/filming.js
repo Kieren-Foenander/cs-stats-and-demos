@@ -8,7 +8,7 @@ import { connected, pause, readMovies, route, write } from "./site.js";
 const LOOK = 2;
 /** Agents give up on a call that takes too long, so waiting is done in turns, in seconds. */
 const PATIENCE = 40;
-const NO_GAME = "CS2 is not connected, which has the maps, players and music. Ask the user to choose their CS2 folder on the front page of omarCS in their browser.";
+const NO_GAME = "CS2 is not connected, which has the maps, players and music. Ask the user to choose their CS2 folder on the front page of CS Stats & Demos in their browser.";
 const STILLS = "Each picture is marked with the number of its shot and its time in the movie. The last picture of a shot with a kill is just after the kill.";
 
 /** How far each movie is that is being made or waits for its turn, by id. */
@@ -199,7 +199,7 @@ async function status({ id, wait = 0 }) {
     id, status: { state, step, progress, message, seconds, draft },
     // Until a new one is done there may still be an older one, which is not what the agent waits for.
     ...(ready && state !== "making" && { video: `${location.origin}/#/movies/${id}`, note: "The video is on that page, in the browser of the user. They can watch and save it there." }),
-    ...(state === "making" && document.hidden && { hint: "The tab of omarCS is in the background, where browsers slow it down. It films faster while it is visible." }),
+    ...(state === "making" && document.hidden && { hint: "The tab of CS Stats & Demos is in the background, where browsers slow it down. It films faster while it is visible." }),
   });
 }
 

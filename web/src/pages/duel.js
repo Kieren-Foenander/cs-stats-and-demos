@@ -29,7 +29,7 @@ export async function duelPage(id, index) {
   if (!response.ok) throw new Error((await response.json()).error);
   const ticks = new Ticks(await response.arrayBuffer(), data.players.length, from);
   const enemy = names.get(duel.enemy) ?? "Unknown";
-  document.title = `${headline(duel, enemy)} · omarCS`;
+  document.title = `${headline(duel, enemy)} · CS Stats & Demos`;
 
   // `focus` is the bullet being looked at; without one the duel is replaying.
   const state = { tick: from, playing: false, speed: 0.5, focus: null, board: sides.true.length > 0, mode: "mine" };

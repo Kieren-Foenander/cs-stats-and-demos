@@ -12,7 +12,7 @@ const dated = (seconds) => when(new Date(seconds * 1000).toISOString());
 
 /** `top` comes before everything else, and `note` says where the videos are. */
 export async function moviesPage({ top = null, note = "Finished videos are in Videos/omarCS as well." } = {}) {
-  document.title = "Movies · omarCS";
+  document.title = "Movies · CS Stats & Demos";
   const [{ matches }, all] = await Promise.all([api("matches"), movies(true)]);
   const found = matches.flatMap((match) => (match.highlights ?? []).filter(({ score }) => score >= WORTH).map((moment) => ({ match, moment })));
   const best = found.sort((a, b) => b.moment.score - a.moment.score || b.match.playedAt.localeCompare(a.match.playedAt));
@@ -20,7 +20,7 @@ export async function moviesPage({ top = null, note = "Finished videos are in Vi
     top,
     all.length
       ? h("section", { class: "wrap band first-band" }, h("div", { class: "section-head" }, h("h1", {}, "Your movies"), h("p", { class: "note" }, note)), grid(all.map(card)))
-      : !top && emptyState({ title: "No movies yet", map: matches[0]?.map ?? "de_dust2", view: 3, text: "Pick one of your best moments below and omarCS films it in the game's own maps." }),
+      : !top && emptyState({ title: "No movies yet", map: matches[0]?.map ?? "de_dust2", view: 3, text: "Pick one of your best moments below and CS Stats & Demos films it in the game's own maps." }),
     best.length > 0 && h("section", { class: "wrap band" },
       h("div", { class: "section-head" }, h("h2", {}, "Moments worth a movie"), h("p", { class: "note" }, "Best first. The picture opens the replay.")),
       grid(best.slice(0, 24).map(({ match, moment }) => momentCard(match, moment, { movie: movieFor(match, moment) })))));
@@ -66,7 +66,7 @@ function render(movie, done, label = null) {
 export async function moviePage(id) {
   const movie = await movieOf(id).catch(() => null);
   if (!movie) {
-    document.title = "Movie · omarCS";
+    document.title = "Movie · CS Stats & Demos";
     return h("main", {}, emptyState({ title: "This movie does not exist", map: "de_dust2", view: 1, action: h("a", { class: "button strong", href: "#/movies" }, "All movies") }));
   }
   const page = h("main", { class: "movie" });
@@ -77,7 +77,7 @@ export async function moviePage(id) {
 
 function content(movie, again) {
   const { id, title, subtitle, map, status, ready, script, clips } = movie;
-  document.title = `${subtitle || title} · omarCS`;
+  document.title = `${subtitle || title} · CS Stats & Demos`;
   const making = status.state === "making";
   const screen = ready
     ? h("video", { class: "movie-screen", src: movie.file, poster: movie.picture, controls: true, preload: "metadata", playsinline: true })
@@ -93,9 +93,9 @@ function content(movie, again) {
         !clips && h("a", { class: "button", href: `#/match/${movie.matchId}/round/${movie.round}/${script.shots[0].from}` }, "Open the replay"),
         remover() && removal(id))),
     clips ? h("section", { class: "wrap band" },
-      h("div", { class: "section-head" }, h("h2", {}, plural(clips.length, "clip")), h("p", { class: "note" }, "To change them or their order, ask an agent that is connected to omarCS.")),
+      h("div", { class: "section-head" }, h("h2", {}, plural(clips.length, "clip")), h("p", { class: "note" }, "To change them or their order, ask an agent that is connected to CS Stats & Demos.")),
       h("ol", { class: "movie-shots" }, clips.map((clip) => h("li", {}, h("a", { href: `#/match/${clip.matchId}/round/${clip.round}` }, h("b", {}, clip.subtitle)), h("span", { class: "soft" }, plural(clip.shots, "shot")))))) : h("section", { class: "wrap band" },
-      h("div", { class: "section-head" }, h("h2", {}, plural(script.shots.length, "shot")), h("p", { class: "note" }, "To change them, ask an agent that is connected to omarCS.")),
+      h("div", { class: "section-head" }, h("h2", {}, plural(script.shots.length, "shot")), h("p", { class: "note" }, "To change them, ask an agent that is connected to CS Stats & Demos.")),
       h("ol", { class: "movie-shots" }, script.shots.map((shot) => h("li", {}, h("b", {}, shot.note || CAMERAS[shot.camera.kind]), h("span", { class: "soft" }, [CAMERAS[shot.camera.kind], shot.speed !== 1 || shot.ramps?.length ? "slow motion" : null].filter(Boolean).join(", ")))))),
   ];
 }

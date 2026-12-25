@@ -1,4 +1,4 @@
-//! What omarCS knows about a Demo. The desktop program uses all of it; the
+//! What CS Stats & Demos knows about a Demo. The desktop program uses all of it; the
 //! website on the internet runs the shared part in the visitor's browser.
 
 pub mod answers;

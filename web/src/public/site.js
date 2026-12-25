@@ -45,7 +45,7 @@ export const straight = (ask) => (path) => /^\/api\/texture\/|\.glb$/.test(path)
 }) : null;
 
 export async function open() {
-  if (!("serviceWorker" in navigator)) throw new Error("This browser cannot run omarCS here. A private window may be why.");
+  if (!("serviceWorker" in navigator)) throw new Error("This browser cannot run CS Stats & Demos here. A private window may be why.");
   library = worker();
   downloadWith(straight(route));
   navigator.serviceWorker.addEventListener("message", ({ data: { address }, ports: [port] }) => route(address, port));
@@ -171,7 +171,7 @@ export const onTaken = (tell) => events.addEventListener("taken", tell);
 
 /** One of the calls about movies in browser.rs. */
 export async function write(name, given) {
-  if (!(await claim())) throw new Error("omarCS is open in another tab, which makes the movies. Go on there, or close it.");
+  if (!(await claim())) throw new Error("CS Stats & Demos is open in another tab, which makes the movies. Go on there, or close it.");
   if (!writer) {
     writer = worker();
     if (files) writer.postMessage({ files });

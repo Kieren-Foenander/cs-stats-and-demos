@@ -48,6 +48,9 @@ export const SITE_VISITORS = Config.String("SITE_VISITORS").pipe(Config.withDefa
 
 export const EVERYONE = "everyone"
 
+/** The address people open, on a domain that is on Cloudflare in the same account. Without one it gets a workers.dev address. */
+export const SITE_ADDRESS = Config.String("SITE_ADDRESS").pipe(Config.withDefault(""))
+
 const PROBLEMS: Record<Extract<Found, { found: false }>["why"], { readonly status: number; readonly error: string }> = {
   "bad-code": { status: 400, error: "That share code does not belong to a match." },
   gone: { status: 404, error: "Valve no longer has this demo. They delete them after a few weeks." },
@@ -65,16 +68,18 @@ export default Cloudflare.Worker(
   "Site",
   Effect.gen(function* () {
     const visitors = yield* SITE_VISITORS
+    const address = yield* SITE_ADDRESS
     // `alchemy dev` runs on this computer, which Access cannot stand in front of.
     const local = yield* Config.Boolean("ALCHEMY_DEV").pipe(Config.withDefault(false))
     const open = local || visitors === EVERYONE || visitors === ""
 
     return {
       main: import.meta.url,
+      ...(address !== "" && !local && { domain: address, workersDev: false }),
       assets: { directory: FILES, headers: HEADERS, runWorkerFirst: ["/demo/*", "/mcp/*", "/agent/*"] },
       compatibility: { date: "2026-11-01", flags: ["global_fetch_strictly_public"] },
       observability: { enabled: true },
-      access: open ? undefined : { name: "omarCS", policies: visitors.split(",").map((policy) => policy.trim()), sessionDuration: "720h", previews: true },
+      access: open ? undefined : { name: "CS Stats & Demos", policies: visitors.split(",").map((policy) => policy.trim()), sessionDuration: "720h", previews: true },
     }
   }),
   Effect.gen(function* () {
@@ -109,7 +114,7 @@ export default Cloudflare.Worker(
       })
     })
 
-    /** What omarCS can do, which is a file of the website. */
+    /** What CS Stats & Demos can do, which is a file of the website. */
     const hello = Effect.tryPromise(() => env.ASSETS.fetch("https://site/agent.json").then((reply: Response) => reply.text())).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Hello))),
       Effect.orDie,

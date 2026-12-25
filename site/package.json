@@ -1,5 +1,5 @@
 {
-  "name": "omarcs-site",
+  "name": "cs-stats-and-demos-site",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",

@@ -3,8 +3,8 @@
 `blood/` holds a second Demo parser, written in [Blood](https://blood-lang.org), a
 young language that builds for the terminal and for browsers. It finds the same
 Match Facts as the Rust parser, 6 to 10 times as fast, and it reads a Demo in a
-browser tab without a server. omarCS does not use it yet: the Rust parser stays the
-real one until the owner says otherwise. How to build, try and test it is in
+browser tab without a server. The public website uses it; the program
+itself still uses the Rust parser. How to build, try and test it is in
 [blood/README.md](../blood/README.md).
 
 All numbers come from one machine: i7-12700 (8 fast cores with two threads each, 4
@@ -206,7 +206,7 @@ the parts and giving back the memory take 12 ms, most of it on one thread.
 The 229 MB Demo has:
 
 - 138,012 packets, 226.7 MB packed with Snappy, 233.6 MB unpacked, 36 full packets.
-- 140.5 MB of user commands, 60 %. Nothing in omarCS reads them, but they come first
+- 140.5 MB of user commands, 60 %. Nothing in CS Stats & Demos reads them, but they come first
   in nearly every packet, so Snappy has to get through them.
 - 83.5 MB of entity updates: 3.6 million of them with 24.8 million values. 16.7
   million of those are single bytes in lists nobody reads, the poses of players and

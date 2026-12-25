@@ -8,7 +8,7 @@ const PAUSE = 1200;
 async function ask(path, options) {
   const reply = await fetch(`/api/movies${path}`, options);
   const answer = await reply.json().catch(() => ({}));
-  if (!reply.ok) throw new Error(answer.error ?? "omarCS did not answer");
+  if (!reply.ok) throw new Error(answer.error ?? "CS Stats & Demos did not answer");
   return answer;
 }
 const order = (path) => ask(path, { method: "POST", body: "" });

@@ -15,7 +15,7 @@ const megabytes = (size) => `${Math.round(size / 1e6)} MB`;
 const told = ({ name, message }) => (name === "AbortError" ? "" : message);
 
 export async function homePage() {
-  document.title = "omarCS: watch your CS2 demos in the browser";
+  document.title = "CS Stats & Demos: watch your CS2 demos in the browser";
   const [{ matches }, samples, shares] = await Promise.all([api("matches"), fetch("/sample/index.json").then((reply) => (reply.ok ? reply.json() : []), () => []), canShare()]);
   const adder = makeAdder(samples[0], shares);
   const cs2 = gameCard();

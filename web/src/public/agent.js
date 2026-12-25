@@ -10,7 +10,7 @@ const AGAIN = [1, 60];
 /** Seconds after which the line is tested, and how long it may take to answer. */
 const TEST = 40;
 const REPLY = 10;
-/** The website closes the line with this when omarCS was opened in another tab. */
+/** The website closes the line with this when CS Stats & Demos was opened in another tab. */
 const ELSEWHERE = 4000;
 
 const base64url = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");

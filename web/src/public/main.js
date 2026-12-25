@@ -32,5 +32,5 @@ try {
   serve(callTool);
   run(routes, { places: [["#/", "Matches", /^(#\/?$|$|#\/match)/], ["#/coach", "Coach", /^#\/coach/], ["#/movies", "Movies", /^#\/movies/]], pictures: [duelPage, replayPage] });
 } catch (problem) {
-  document.querySelector("#app").replaceChildren(h("main", { class: "wrap plain-page" }, h("h1", {}, "omarCS could not start"), h("p", { class: "problem" }, problem.message)));
+  document.querySelector("#app").replaceChildren(h("main", { class: "wrap plain-page" }, h("h1", {}, "CS Stats & Demos could not start"), h("p", { class: "problem" }, problem.message)));
 }

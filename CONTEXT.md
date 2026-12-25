@@ -1,11 +1,11 @@
-# omarCS Match Analysis
+# CS Stats & Demos
 
-omarCS turns a local Counter-Strike 2 demo into a personal match report for the Omarchy shell.
+CS Stats & Demos turns Counter-Strike 2 demos into match reports, 3D replays and movies. The omarCS plugin for the Omarchy shell uses its program.
 
 ## Language
 
 **Demo**:
-A Counter-Strike 2 replay file containing the event and entity history from which omarCS derives a match report.
+A Counter-Strike 2 replay file containing the event and entity history from which CS Stats & Demos derives a match report.
 _Avoid_: Replay, recording
 
 **Match Facts**:
@@ -52,7 +52,7 @@ _Avoid_: summary.json payload, UI state
 A scored tick interval containing notable enemy kills by the Match Report's player, with labels and supporting kill ticks. AWP flick labels identify candidates, not a visual quality verdict.
 
 **Movie**:
-A film of one or more Highlights of a match, drawn by omarCS itself from the Demo. It consists of a Script and the video made of it.
+A film of one or more Highlights of a match, drawn by CS Stats & Demos itself from the Demo. It consists of a Script and the video made of it.
 _Avoid_: Clip, which the game records; edit
 
 **Montage**:

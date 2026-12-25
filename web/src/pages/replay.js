@@ -41,7 +41,7 @@ export async function replayPage(id, number, startTick, startPlayer) {
   let own = {};
   let gone = false;
   let last = 0;
-  document.title = `${mapName(match.map)} replay · omarCS`;
+  document.title = `${mapName(match.map)} replay · CS Stats & Demos`;
 
   // The picture, and what belongs to the eye it is seen with.
   const cover = curtain(match.map);
