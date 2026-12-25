@@ -42,7 +42,8 @@ const PLACE: &str = "\
 omarCS reads the user's CS2 Demo files and films movies of them, all of it in the tab of their browser where \
 omarCS is open. The user is the hero of their matches. Only matches they added on the page are there: if there are \
 too few, ask them to add more Demos. The tab has to stay open, and it films fastest while it can be seen, so tell \
-the user before you start. Finished videos are on the Movies page there, ready to be saved. Where the text below \
+the user before you start. On a fast graphics card a minute of video takes about ten minutes, and as a draft two or \
+three, so suggest a montage of one or two minutes unless the user wants more. Finished videos are on the Movies page there, ready to be saved. Where the text below \
 says a file or a path of the user, that is not possible here: use music from list_music.";
 
 const GUIDE: &str = "To make a frag movie:

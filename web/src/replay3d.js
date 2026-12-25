@@ -188,7 +188,7 @@ export class ReplayStage extends Stage {
     }
     if (this.air) this.game.smokes?.update(this.tick, this.air);
     const scoped = viewpoint !== null && this.fovOf(viewpoint) < 50;
-    const hands = viewpoint === null || scoped ? null : this.drawHands(viewpoint, this.round.fired(viewpoint, this.tick));
+    const hands = viewpoint === null || scoped ? null : this.drawHands(viewpoint, this.round.kicked(viewpoint, this.tick));
     this.effects?.update(this.tick, { camera: this.camera, viewpoint, actors: this.actors, hands });
     this.game.render(this.scene, this.camera, hands, centre);
   }

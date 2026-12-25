@@ -98,6 +98,11 @@ export async function loadRound(id, match, number) {
 
 export const loadMatch = (id) => api(`matches/${id}/replay`);
 
+/** When what `valueAt` gives began. */
+export function sinceWhen(track, tick) {
+  return track?.findLast(([at]) => at <= tick)?.[0] ?? -Infinity;
+}
+
 /** What a Stage needs to show people as they looked in a round. */
 export async function loadLooks(id, number) {
   const [{ players }, detail] = await Promise.all([loadMatch(id), api(`matches/${id}/replay/${number}`)]);
@@ -168,7 +173,7 @@ export class Round {
   /** What someone is busy with at a tick, and for how long. */
   doing(seat, tick) {
     this.busy ??= this.chores();
-    const since = this.fired(seat, tick);
+    const since = this.kicked(seat, tick);
     const chore = this.busy[seat].findLast(([from, to]) => tick >= from && tick < to);
     if (chore) return { kind: chore[2], age: tick - chore[0], since };
     const reloads = this.items.get(this.track(seat, "held", tick))?.reloading;
@@ -225,9 +230,15 @@ export class Round {
     return alive < 0 ? chosen : alive;
   }
 
-  /** Ticks since someone last fired, for the kick of the gun. */
+  /** Ticks since someone last fired. */
   fired(seat, tick) {
     return tick - (this.shots.get(seat)?.findLast(([at]) => at <= tick)?.[0] ?? -Infinity);
+  }
+
+  /** The same for the kick of the gun in their hands: one taken out after the shot did not fire it. */
+  kicked(seat, tick) {
+    const fired = this.fired(seat, tick);
+    return tick - fired > sinceWhen(this.detail.players[this.steamId(seat)]?.held, tick) ? fired : Infinity;
   }
 
   track(seat, name, tick) {
