@@ -222,6 +222,12 @@ export class Actor {
     return (this.sides[side] ??= this.dress(side));
   }
 
+  /** A bone of theirs as it was last posed, or null while they are nowhere to be seen. */
+  bone(name) {
+    const body = Object.values(this.sides).find(({ root }) => root?.parent);
+    return body?.root.getObjectByName(name) ?? null;
+  }
+
   /** Lets go of bodies on other sides than these. */
   keep(sides) {
     for (const [side, puppet] of Object.entries(this.sides)) {

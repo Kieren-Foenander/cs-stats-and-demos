@@ -36,7 +36,7 @@ There are three ways to use it:
 Everything is drawn from CS2's own files: maps with the lighting baked into them,
 agents, gloves, knives, weapon finishes with their stickers and charms, and each
 player's own viewmodel and crosshair. Not shown are flying debris, shell casings,
-defuse kits, the different knife swings, and inspecting. Shotguns show one pellet.
+the defuse kit on a belt, the different knife swings, and inspecting. Shotguns show one pellet.
 
 ## On your computer
 

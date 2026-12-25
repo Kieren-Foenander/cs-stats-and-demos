@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { INCH } from "./surface.js";
 
 /** Small parts are modelled the way three.js stands, bones the way the game does. */
-const UPRIGHT = new THREE.Quaternion(0.5, 0.5, 0.5, 0.5);
+export const UPRIGHT = new THREE.Quaternion(0.5, 0.5, 0.5, 0.5);
 const DIGITS = 6;
 /** Milliseconds it takes to cut a sticker's shape out of a gun. */
 const PATCHING = 2;

@@ -57,7 +57,7 @@ class Prop {
 }
 
 /** The game's pitch, yaw and roll as a turn in the scene. */
-const turned = ([pitch, yaw, roll]) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...[pitch, yaw, roll].map(THREE.MathUtils.degToRad), "YXZ"));
+export const turned = ([pitch, yaw, roll]) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...[pitch, yaw, roll].map(THREE.MathUtils.degToRad), "YXZ"));
 
 /** Everything lying or flying about in one round. */
 export class Props {

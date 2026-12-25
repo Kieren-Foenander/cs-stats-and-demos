@@ -2,7 +2,8 @@
 import * as THREE from "three";
 import { add } from "./body.js";
 import { gunModel } from "./cs2/looks.js";
-import { Props } from "./cs2/props.js";
+import { Multimeter } from "./cs2/multimeter.js";
+import { Props, turned } from "./cs2/props.js";
 import { RoundEffects } from "./effects.js";
 import { SHADE } from "./cs2/scene.js";
 import { FOV, Stage, eyeOf, place, radians } from "./stage.js";
@@ -58,19 +59,22 @@ export class ReplayStage extends Stage {
   async prepare() {
     const { looks } = this.world;
     this.props ??= new Props(looks, this.scene, place);
+    this.meter ??= new Multimeter(looks, this.scene);
     const loose = this.props.set({
       grenades: this.round.detail.grenades,
       items: this.round.loose().map(({ name, item, ...rest }) => ({ ...rest, gun: looks.gun(gunModel(name), item) })).filter(({ gun }) => gun),
     });
     const others = this.actors.filter(({ player }) => !this.watched.includes(player)).flatMap(({ player }) => this.armsOf(player).map(([arms, guns]) => arms.carry(guns)));
-    await Promise.all([super.prepare(), loose, ...others]);
+    // Nice to have; people defuse without it as well.
+    const meter = this.meter.ready().catch((problem) => console.warn(problem.message));
+    await Promise.all([super.prepare(), loose, meter, ...others]);
     if (this.opened) await this.rehearse();
   }
 
   /** Everyone, their arms and guns, and what lies about, also those nobody sees yet. */
   rehearse() {
     const bodies = this.actors.flatMap(({ sides }) => Object.values(sides)), props = this.props.things.map(({ prop }) => ({ root: prop.body }));
-    return this.game.rehearse([...bodies, ...this.hands.owners.values(), ...props].map(({ root }) => root).filter(Boolean), this.world.looks.turns);
+    return this.game.rehearse([...bodies, ...this.hands.owners.values(), ...props, { root: this.meter.body }].map(({ root }) => root).filter(Boolean), this.world.looks.turns);
   }
 
   /** What any round can show is made ready while the map loads. */
@@ -141,6 +145,15 @@ export class ReplayStage extends Stage {
     return zoom && zoom !== 90 ? vertical(zoom) : FOV;
   }
 
+  /** The meter of whoever is defusing, with its cables in the bomb. */
+  wire() {
+    const bomb = this.round.bomb(this.tick);
+    const seat = bomb?.planted ? this.actors.findIndex((_, seat) => !this.round.dead(seat, this.tick) && this.round.doing(seat, this.tick).kind === "defuse") : -1;
+    const hand = seat < 0 ? null : this.actors[seat].bone("hand_L");
+    if (hand) this.meter.show(hand, new THREE.Matrix4().compose(place(bomb.at), turned(bomb.angles), new THREE.Vector3(1, 1, 1)), this.round.player(seat, this.tick)?.kit ?? false);
+    else this.meter?.hide();
+  }
+
   drawTags(viewpoint) {
     const own = viewpoint === null ? null : this.round.sides[viewpoint];
     for (let player = 0; player < this.ticks.players; player++) {
@@ -181,6 +194,7 @@ export class ReplayStage extends Stage {
     this.camera.updateMatrixWorld();
     const centre = this.centre(watched);
     this.pose(viewpoint, centre);
+    if (this.meter) this.wire();
     this.drawTags(viewpoint);
     if (this.props) {
       this.props.trails = viewpoint === null;
@@ -197,6 +211,7 @@ export class ReplayStage extends Stage {
     super.dispose();
     this.game.smokes?.clear();
     this.props?.clear();
+    this.meter?.dispose();
     this.effects?.dispose();
     this.fly.dispose();
   }

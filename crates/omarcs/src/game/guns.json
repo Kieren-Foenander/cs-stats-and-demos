@@ -72,7 +72,8 @@
   "parts": {
     "stattrak": "weapons/models/shared/stattrak/stattrak_module",
     "stattrak-knife": "weapons/models/shared/stattrak/stattrak_module_knife",
-    "nametag": "weapons/models/shared/nametag/nametag_module"
+    "nametag": "weapons/models/shared/nametag/nametag_module",
+    "multimeter": "weapons/models/c4/defuse_multimeter"
   },
   "kicks": {
     "cz75a": "cz75",
