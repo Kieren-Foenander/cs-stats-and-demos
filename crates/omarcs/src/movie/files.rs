@@ -88,13 +88,14 @@ mod table {
         })
     }
 
-    /// Takes a folder away with everything in it.
-    pub fn remove(folder: &Path) {
-        let start = format!("{}/", name(folder));
+    /// Takes a file away, or a folder with everything in it.
+    pub fn remove(path: &Path) {
+        let whole = name(path);
+        let start = format!("{whole}/");
         FILES.with_borrow_mut(|files| {
             NEWS.with_borrow_mut(|news| {
                 files.retain(|path, _| {
-                    let gone = path.starts_with(&start);
+                    let gone = *path == whole || path.starts_with(&start);
                     if gone {
                         news.insert(path.clone());
                     }

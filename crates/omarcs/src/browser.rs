@@ -207,6 +207,17 @@ calls! {
         files::remove(&library::folder(std::str::from_utf8(&id)?)?);
         Ok(Answer::Json(json!({ "files": files::news() })))
     };
+    /// `[id, about]`: a song the visitor added, and where its beats are.
+    song_keep => |given| {
+        let (id, about) = serde_json::from_slice::<(String, Value)>(&given)?;
+        library::keep_song(&id, &about)?;
+        Ok(Answer::Json(json!({ "files": files::news() })))
+    };
+    /// Takes a song of the visitor away.
+    song_remove => |id| {
+        library::remove_song(std::str::from_utf8(&id)?)?;
+        Ok(Answer::Json(json!({ "files": files::news() })))
+    };
     /// `[match, address]`: the same as `ask` for the matches of movies.
     movie_ask => |given| {
         let (id, address) = serde_json::from_slice::<(String, String)>(&given)?;

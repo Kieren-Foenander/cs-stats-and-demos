@@ -44,7 +44,10 @@ CS Stats & Demos is open. The user is the hero of their matches. Only matches th
 too few, ask them to add more Demos. The tab has to stay open, and it films fastest while it can be seen, so tell \
 the user before you start. On a fast graphics card a minute of video takes about ten minutes, and as a draft two or \
 three, so suggest a montage of one or two minutes unless the user wants more. Finished videos are on the Movies page there, ready to be saved. Where the text below \
-says a file or a path of the user, that is not possible here: use music from list_music.";
+says a file or a path of the user, that is not possible here: use music from list_music. The user can add songs of their \
+own on the Movies page: before you write a montage, ask once whether they want to, and mention that NoCopyrightSounds \
+(ncs.io) has songs that are free for videos if they are credited. If they added some, list_music has them under `yours`; \
+use those. If they have none or do not mind, choose from the game's music yourself.";
 
 const GUIDE: &str = "To make a frag movie:
 1. find_highlights lists the best rounds. Take the `match` and `highlight` ids from there.
@@ -75,7 +78,9 @@ wallbang. Three great kills beat a messy four. Never the same match twice in a r
 Clutches with a clock on the walls are the slow burn between fast ones; never two of those after another.
 - Music never stops and never gets quiet by accident. Songs follow each other best at the same tempo; list_music has \
 the beats a minute and the drops. A new song begins together with a clip, and `lands` puts its drop on a kill of it, \
-so the change feels like it was meant. Change songs before the one that plays sags, about every 40 to 75 seconds.
+so the change feels like it was meant. Let songs play: people hear every change, and too many of them sound like a radio \
+somebody keeps retuning. One song is right for up to three minutes, two for five. A breakdown in the middle is not a \
+reason to change, but a chance for a slower clip.
 - One quiet passage is worth a lot: put the single most beautiful shot there, alone, such as a no-scope or a flick, \
 right before the next drop.
 - One title, at the very start. No \"3K\" or \"4K\" on clips: one after another they only count. ACE stays, \"1 vs 3\" too.
@@ -603,6 +608,13 @@ fn list_matches(wish: &ListMatches) -> Result<Value> {
     Ok(json!({ "matches": found }))
 }
 
+#[cfg(not(target_family = "wasm"))]
+const NOTE: &str = "forMontages carry a film for long, the best first: `lands` is the drop, `until` where it gets quiet. \
+An audio file of the user works as well: give its absolute path as the track.";
+#[cfg(target_family = "wasm")]
+const NOTE: &str = "`yours` are songs the user added; if there are any, use them. forMontages are pieces of the game that \
+carry a film for long, the best first: `lands` is the drop, `until` where it gets quiet.";
+
 /// The long pieces of every kit; the short ones are too short for a movie.
 fn list_music(all: &Value) -> Value {
     let kits = all["kits"].as_array().into_iter().flatten();
@@ -614,10 +626,11 @@ fn list_music(all: &Value) -> Value {
         })
         .collect::<Vec<_>>();
     json!({
+        "yours": all["yours"],
         "recommended": all["recommended"],
         "forMontages": montage::suited(),
         "tracks": tracks,
-        "note": "forMontages follow each other well in this order: `lands` is the drop, `until` where it gets quiet. An audio file of the user works as well: give its absolute path as the track.",
+        "note": NOTE,
     })
 }
 

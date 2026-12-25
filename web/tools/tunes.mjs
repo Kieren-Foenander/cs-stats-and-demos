@@ -15,6 +15,9 @@ execFileSync("bun", ["tools/music.mjs"], { cwd: root, stdio: "inherit" });
 const { recommended } = await Bun.file(join(music, "music.json")).json();
 const wanted = [...recommended, ...FOR_MONTAGES.filter(({ track }) => !recommended.some((one) => one.track === track))];
 execFileSync("bun", ["tools/music.mjs", ...wanted.map(({ track }) => track.split("/")[0])], { cwd: root, stdio: "inherit" });
-const tunes = await Promise.all(wanted.map(async ({ track, mood }) => ({ track, mood, ...(await Bun.file(join(music, `${track}.json`)).json()) })));
+const tunes = await Promise.all(wanted.map(async ({ track, mood }) => {
+  const { heard, ...tune } = await Bun.file(join(music, `${track}.json`)).json();
+  return { track, mood, ...tune };
+}));
 await Bun.write(`${root}../crates/omarcs/src/movie/tunes.json`, `[\n${tunes.map((tune) => JSON.stringify(tune)).join(",\n")}\n]\n`);
 console.log(`${tunes.length} tunes`);

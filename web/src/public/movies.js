@@ -7,6 +7,7 @@ import { agent, onAgent, takeOver, turnOff, turnOn } from "./agent.js";
 import { maker } from "./filming.js";
 import { gameCard, HANDHELD, takeDrops } from "./home.js";
 import { connected, onGame, prepareMatches } from "./site.js";
+import { addSong, removeSong, songs } from "./songs.js";
 
 /** Kills in a round from which it goes into a montage, and rounds that make one worth it. */
 const KILLS = 2;
@@ -65,6 +66,42 @@ function agentCard(count) {
   return { node: box, show };
 }
 
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+/** Songs the visitor brings along. `changed` hears how many there are now. */
+async function songCard(changed) {
+  const box = h("div", { class: "way" });
+  const input = h("input", { type: "file", accept: "audio/*", multiple: true, hidden: true, onchange: () => input.files.length && add([...input.files]) });
+  const said = h("div", { "aria-live": "polite" });
+
+  async function show(problems = []) {
+    const all = await songs();
+    changed(all.length);
+    said.replaceChildren(...problems.map((problem) => h("p", { class: "problem" }, problem)));
+    box.replaceChildren(input, h("h2", {}, all.length ? "Your songs" : "Bring your own song"),
+      h("p", { class: "soft" }, all.length ? "New movies are cut to these. Your agent can use them too." : "New movies are cut to its beat, with the drop on a kill. Without one, they get music from the game."),
+      ...(all.length ? [h("ul", { class: "songs" }, all.map(({ id, name, seconds, bpm }) => h("li", {},
+        h("b", {}, name), h("span", { class: "soft" }, `${clock(seconds)}, ${Math.round(bpm)} BPM`), h("button", { class: "link", "aria-label": `Remove ${name}`, onclick: () => attempt(() => removeSong(id)) }, "Remove"))))] : []),
+      h("p", { class: "note" }, "Songs stay in this browser. To post a movie you need the right to use its music. ", h("a", { href: "https://ncs.io/free-music", target: "_blank", rel: "noopener" }, "NoCopyrightSounds"), " has free ones you only have to credit."),
+      said, h("div", { class: "actions" }, button(all.length ? "Add another" : "Choose a song", () => input.click())));
+  }
+
+  const attempt = (act) => act().then(() => show(), ({ message }) => show([message]));
+
+  async function add(files) {
+    input.value = "";
+    const problems = [];
+    for (const file of files) {
+      said.replaceChildren(h("p", { class: "soft" }, `Listening to ${file.name}`));
+      await addSong(file).catch(({ message }) => problems.push(message));
+    }
+    await show(problems);
+  }
+
+  await show();
+  return box;
+}
+
 /** A montage without an agent, of the best there is. */
 function montageCard(rounds) {
   const minutes = Math.max(0.5, Math.min(LONGEST, Math.round((rounds * CLIP) / 30) / 2));
@@ -80,8 +117,12 @@ function montageCard(rounds) {
       go.textContent = "Make a montage";
     }
   }, "button strong");
-  return h("div", { class: "way" }, h("h2", {}, "Or make one right here"),
-    h("p", { class: "soft" }, `Your best rounds on music from the game, about ${minutes >= 1 ? plural(minutes, "minute") : "half a minute"} long. Filming takes a lot longer than that, and this tab has to stay open.`), said, h("div", { class: "actions" }, go));
+  const about = h("p", { class: "soft" });
+  return {
+    node: h("div", { class: "way" }, h("h2", {}, "Or make one right here"), about, said, h("div", { class: "actions" }, go)),
+    /** Tells what it plays, now that there are so many songs of the visitor. */
+    songs: (count) => (about.textContent = `Your best rounds on ${count > 1 ? "your songs" : count ? "your song" : "music from the game"}, about ${minutes >= 1 ? plural(minutes, "minute") : "half a minute"} long. Filming takes a lot longer than that, and this tab has to stay open.`),
+  };
 }
 
 export async function ownMoviesPage() {
@@ -91,12 +132,14 @@ export async function ownMoviesPage() {
   const { matches } = await api("matches");
   const rounds = matches.reduce((sum, { highlights = [] }) => sum + highlights.filter(({ kills }) => kills >= KILLS).length, 0);
   const mine = agentCard(matches.length);
+  const montage = connected() && rounds >= ROUNDS ? montageCard(rounds) : null;
+  const music = matches.length > 0 && (await songCard((count) => montage?.songs(count)));
   const cs2 = gameCard("Connect CS2 to film in its maps");
   const top = h("section", { class: "wrap band first-band" },
     h("h1", {}, "Turn your matches into movies"),
     h("p", { class: "lead" }, "Your best rounds, filmed in the game's own maps with moving cameras and cut to the beat."),
     h("section", { class: "ways" }, !connected() && cs2.node, matches.length === 0 && h("div", { class: "way" }, h("h2", {}, "Add your matches"), h("p", { class: "soft" }, "Movies are made of the demos you add on the front page."), h("div", { class: "actions" }, h("a", { class: "button strong", href: "#/" }, glyph("down"), "Add demos"))),
-      mine.node, connected() && rounds >= ROUNDS && montageCard(rounds)));
+      mine.node, montage?.node, music));
   const page = await moviesPage({ top, note: "They are kept in this browser. Save the ones you like." });
   page.mounted = () => {
     if (matches.length) prepareMatches();

@@ -33,19 +33,40 @@ const AHEAD: usize = 2;
 const CLOSE: f32 = 0.02;
 /// How long a clip lasts, more or less.
 const CLIP: f32 = 16.0;
-/// Pieces of the game that follow each other well, as most have 126 beats a
-/// minute: the drop, and the second until which it stays loud after it.
-const SET: [(&str, f32, f32); 9] = [
-    ("juelz_01/mainmenu", 15.27, 90.0),
-    ("knock2_01/mainmenu", 45.775, 96.0),
-    ("isoxo_01/mainmenu", 45.72, 84.0),
-    ("knock2_02/mainmenu", 78.101, 118.0),
-    ("knock2_02/mainmenu", 184.769, 228.0),
-    ("fool_01/mainmenu", 34.916, 220.0),
-    ("juelz_01/mainmenu", 137.174, 180.0),
-    ("knock2_01/mainmenu", 144.893, 192.0),
-    ("shockone_01/mainmenu", 154.0, 196.0),
+/// How long into a clip its first kill comes, at most times.
+const KILL: f32 = 3.0;
+/// Pieces of the game that carry a film for long: the drop, and the second
+/// until which it stays loud, but for a breath or two. The best come first.
+const SET: [(&str, f32, f32); 5] = [
+    ("fool_01/mainmenu", 34.916, 236.0),
+    ("juelz_01/mainmenu", 15.27, 178.0),
+    ("knock2_02/mainmenu", 78.101, 222.0),
+    ("isoxo_01/mainmenu", 45.72, 186.0),
+    ("skog_01/mainmenu", 17.483, 85.0),
 ];
+
+/// A song a montage can play for a while.
+struct Run {
+    track: String,
+    /// Seconds that can land on a kill, the best one first.
+    drops: Vec<f32>,
+    /// Where it is over, or too quiet.
+    until: f32,
+}
+
+impl Run {
+    /// How long it plays at most, from the drop that leaves most of it.
+    fn room(&self) -> f32 {
+        self.until - self.drops.iter().copied().reduce(f32::min).unwrap_or(0.0) + KILL
+    }
+
+    /// The best drop that leaves enough of it, or else the one that leaves most.
+    fn lands(&self, seconds: f32) -> Option<f32> {
+        let enough = |drop: &&f32| self.until - **drop + KILL >= seconds;
+        let first = || self.drops.iter().copied().reduce(f32::min);
+        self.drops.iter().find(enough).copied().or_else(first)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -248,35 +269,91 @@ pub fn choose(found: &[Value], seconds: f32) -> Vec<Pick> {
         .collect()
 }
 
-/// Music for clips of these lengths: a new song whenever the one that plays is
-/// about to get quiet, with its drop on the first kill of the clip.
-fn songs(clips: &[usize], lengths: &[f32], there: impl Fn(&str) -> bool) -> Vec<Song> {
-    /// How long into a clip its first kill comes, at most times.
-    const KILL: f32 = 3.0;
-    let set = SET
-        .iter()
-        .filter(|(track, ..)| there(track))
-        .collect::<Vec<_>>();
-    let mut songs = Vec::new();
-    let mut left = 0.0;
-    for (clip, length) in clips.iter().zip(lengths) {
-        // Half a clip of it being quiet is worse than a song that ends early.
-        if left < length / 2.0
-            && let Some((track, lands, until)) = set.get(songs.len() % set.len().max(1))
-        {
-            songs.push(Song {
+/// What a montage plays if nobody chose: the user's own songs, or else some of
+/// the game that are there.
+fn runs() -> Vec<Run> {
+    let own = library::own();
+    if own.is_empty() {
+        return SET
+            .iter()
+            .filter(|(track, ..)| library::tune(track).is_ok())
+            .map(|(track, lands, until)| Run {
                 track: (*track).into(),
-                clip: *clip,
-                lands: Some(*lands),
-                kill: 1,
-                start: None,
-                volume: 1.0,
-            });
-            left = until - lands + KILL;
-        }
-        left -= length;
+                drops: vec![*lands],
+                until: *until,
+            })
+            .collect();
     }
-    songs
+    own.into_iter()
+        .map(|(track, tune)| {
+            let mut drops = Vec::from_iter(tune.best);
+            drops.extend(tune.drops.iter().filter(|drop| Some(**drop) != tune.best));
+            let end = tune.beats.last().copied().unwrap_or(CLIP);
+            Run {
+                track,
+                drops,
+                until: tune.until.unwrap_or(end),
+            }
+        })
+        .collect()
+}
+
+/// Music for clips of these lengths: as few songs as last for all of them, each
+/// for its share of the film and with a drop on the first kill of its clip.
+fn songs(clips: &[usize], lengths: &[f32], runs: &[Run]) -> Vec<Song> {
+    let total = lengths.iter().sum::<f32>();
+    let mut chosen = Vec::new();
+    let mut room = 0.0;
+    for run in runs.iter().cycle().take(clips.len()) {
+        // Half a clip of it being quiet is better than one more song.
+        if room >= total - CLIP / 2.0 {
+            break;
+        }
+        // One that is over before its second clip is not worth the change.
+        room += run.room().max(CLIP);
+        chosen.push(run);
+    }
+    // Where each begins: at the clip nearest to where its share of the film does.
+    let starts = lengths
+        .iter()
+        .scan(0.0, |now, length| {
+            *now += length;
+            Some(*now - length)
+        })
+        .collect::<Vec<_>>();
+    let mut first = Vec::new();
+    let mut before = 0.0;
+    for (index, run) in chosen.iter().enumerate() {
+        let wanted = total * before / room;
+        let left = chosen.len() - index;
+        let least = first.last().map_or(0, |clip| clip + 1);
+        let near = (least..=clips.len() - left)
+            .min_by(|a, b| {
+                (starts[*a] - wanted)
+                    .abs()
+                    .total_cmp(&(starts[*b] - wanted).abs())
+            })
+            .unwrap_or(least);
+        first.push(near);
+        before += run.room().max(CLIP);
+    }
+    chosen
+        .iter()
+        .enumerate()
+        .map(|(index, run)| {
+            let from = starts[first[index]];
+            let to = first.get(index + 1).map_or(total, |next| starts[*next]);
+            let lands = run.lands(to - from);
+            Song {
+                track: run.track.clone(),
+                clip: clips[first[index]],
+                lands,
+                kill: 1,
+                start: lands.is_none().then_some(0.0),
+                volume: 1.0,
+            }
+        })
+        .collect()
 }
 
 /// Writes the script of a clip about a Highlight.
@@ -344,8 +421,7 @@ pub fn write(
     let montage = Montage {
         id: String::new(),
         title: title.unwrap_or_else(|| scripts[0].title.clone()),
-        music: music
-            .unwrap_or_else(|| songs(&clips, &lengths, |track| library::tune(track).is_ok())),
+        music: music.unwrap_or_else(|| songs(&clips, &lengths, &runs())),
         clips,
     };
     let montage = library::found(montage, &mut scripts)?;
@@ -783,21 +859,46 @@ mod tests {
         assert!(choose(&[], 60.0).is_empty());
     }
 
-    #[test]
-    fn a_new_song_takes_over_before_the_old_one_gets_quiet() {
-        let clips = (1..=18).collect::<Vec<_>>();
-        let chosen = songs(&clips, &[16.0; 18], |_| true);
-        assert_eq!(chosen[0].clip, 1);
-        assert!(chosen.len() >= 5);
-        for pair in chosen.windows(2) {
-            let plays = (pair[1].clip - pair[0].clip) as f32 * 16.0;
-            let (_, lands, until) = SET
-                .iter()
-                .find(|(track, lands, _)| *track == pair[0].track && Some(*lands) == pair[0].lands)
-                .unwrap();
-            assert!(plays <= until - lands + 3.0 + 8.0);
+    fn run(track: &str, drops: &[f32], until: f32) -> Run {
+        Run {
+            track: track.into(),
+            drops: drops.to_vec(),
+            until,
         }
-        assert!(songs(&clips, &[16.0; 18], |_| false).is_empty());
+    }
+
+    #[test]
+    fn music_changes_as_rarely_as_it_can() {
+        let set = SET.map(|(track, lands, until)| run(track, &[lands], until));
+        let clips = (1..=18).collect::<Vec<_>>();
+        let of = |count: usize| songs(&clips[..count], &vec![16.0; count], &set);
+        assert_eq!(of(8).len(), 1);
+        let five = of(18);
+        assert_eq!(five.len(), 2);
+        assert_eq!((five[0].clip, five[0].lands), (1, Some(34.916)));
+        // Neither of them has to go on after it got quiet.
+        for (index, song) in five.iter().enumerate() {
+            let next = five.get(index + 1).map_or(19, |next| next.clip);
+            assert!((next - song.clip) as f32 * 16.0 <= set[index].room() + 8.0);
+        }
+        assert!(songs(&clips, &[16.0; 18], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_song_starts_at_its_best_drop_that_leaves_enough_of_it() {
+        let own = [run("own/a", &[120.0, 30.0], 200.0)];
+        let lands = |count: usize| {
+            songs(&(1..=count).collect::<Vec<_>>(), &vec![16.0; count], &own)[0].lands
+        };
+        assert_eq!(lands(4), Some(120.0));
+        assert_eq!(lands(9), Some(30.0));
+        // One song for longer than it lasts begins again.
+        let again = songs(&(1..=20).collect::<Vec<_>>(), &[16.0; 20], &own);
+        assert_eq!(again.len(), 2);
+        assert_eq!(again[1].track, "own/a");
+        // Something without a drop, or without anything, still plays.
+        let odd = songs(&[1, 2], &[16.0; 2], &[run("own/b", &[], 1.0)]);
+        assert_eq!((odd[0].start, odd.len()), (Some(0.0), 2));
     }
 
     #[test]

@@ -17,6 +17,8 @@ const run = promisify(execFile);
 const home = homedir();
 const data = join(process.env.XDG_DATA_HOME ?? join(home, ".local/share"), "omarcs");
 const LIST = "music/music.json";
+/** Goes up when `analyse` hears better than before, so that music is listened to again. */
+const HEARD = 2;
 const HEAD = /^\[\d+\/\d+\] sounds\/music\/(\w+)\/(\w+)\.vsnd_c$/, LENGTH = /^Duration: \S+ \(([\d.]+)\)/m;
 
 /** Pieces that are music for longer than a moment. The rest are stings for a few seconds of a round. */
@@ -30,13 +32,13 @@ const RATE = 22050;
  */
 const RECOMMENDED = [
   { track: "fool_01/mainmenu", bpm: 110, mood: "bright synth riff over a hard backbeat; a long snare build at 146 into an enormous second drop at 157" },
-  { track: "shockone_01/mainmenu", bpm: 117, mood: "fast and aggressive, a build at 143 into its biggest drop at 154" },
-  { track: "twerl_01/mainmenu", bpm: 116, mood: "melodic and euphoric, full from the start" },
+  { track: "shockone_01/mainmenu", bpm: 175, mood: "fast and aggressive, a build at 143 into its biggest drop at 154" },
+  { track: "twerl_01/mainmenu", bpm: 87, mood: "melodic and euphoric, full from the start" },
   { track: "isoxo_01/mainmenu", bpm: 126, mood: "driving: one held breath, then the drop and no let-up" },
   { track: "skog_01/mainmenu", bpm: 110, mood: "heavy and dense, a short quiet start and then a wall of sound to the end" },
   { track: "selectiveresponse_01/mainmenu", bpm: 150, mood: "relentless: fades to nothing, then four hits a bar at full force" },
   { track: "seanmurray_01/mainmenu", bpm: 145, mood: "cinematic: machines and a growl that open into a full orchestra" },
-  { track: "noisia_01/mainmenu", bpm: 115, mood: "dark and sparse, with almost nothing small speakers can play in its first half minute" },
+  { track: "noisia_01/mainmenu", bpm: 86, mood: "dark and sparse, with almost nothing small speakers can play in its first half minute" },
 ];
 
 /** Every kit, `{ kit, name, pieces: { mainmenu: seconds, … } }`, by name. */
@@ -87,9 +89,11 @@ async function study({ kit, name }, output) {
   const folder = join(output, "music", kit), { files } = JSON.parse(await readFile(join(folder, "kit.json"), "utf8"));
   for (const [piece, file] of Object.entries(files)) {
     const target = join(folder, `${piece}.json`);
-    if (WORTH.test(piece) && !existsSync(target)) await listen(join(folder, file), target, name);
+    if (WORTH.test(piece) && !(await heard(target))) await listen(join(folder, file), target, name);
   }
 }
+
+const heard = async (target) => existsSync(target) && JSON.parse(await readFile(target, "utf8")).heard === HEARD;
 
 /** Writes what `analyse` hears in a file: `{ name, seconds, bpm, beats, drops, best }`. */
 async function listen(file, target, name) {
@@ -98,7 +102,7 @@ async function listen(file, target, name) {
   });
   const samples = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3))), short = (value) => Math.round(value * 1000) / 1000;
   const { bpm, beats, drops, best } = analyse(samples, RATE);
-  await put(target, JSON.stringify({ name, seconds: short(samples.length / RATE), bpm, beats: beats.map(short), drops: drops.map(short), best: best === null ? null : short(best) }));
+  await put(target, JSON.stringify({ heard: HEARD, name, seconds: short(samples.length / RATE), bpm, beats: beats.map(short), drops: drops.map(short), best: best === null ? null : short(best) }));
 }
 
 /** What a file says it is called, or else its own name. */

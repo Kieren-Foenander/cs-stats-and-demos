@@ -10,9 +10,9 @@ use super::montage::{Montage, clip_id};
 use super::script::{Music, Script};
 use super::set::safe_id;
 #[cfg(target_family = "wasm")]
-pub use hosted::{music, tune};
+pub use hosted::{keep_song, music, own, remove_song, tune};
 #[cfg(not(target_family = "wasm"))]
-pub use installed::{music, tune};
+pub use installed::{music, own, tune};
 
 #[cfg(not(target_family = "wasm"))]
 pub fn root() -> PathBuf {
@@ -247,6 +247,9 @@ pub struct Tune {
     /// The biggest of them.
     #[serde(default)]
     pub best: Option<f32>,
+    /// Where it gets quiet for good, if that is known.
+    #[serde(default)]
+    pub until: Option<f32>,
 }
 
 /// The second of a track that the last kill belongs on: its last drop, as the
@@ -258,6 +261,9 @@ pub fn drop(music: &Music) -> Option<f32> {
 
 /// The piece for a movie nobody chose music for.
 pub fn favourite() -> Option<String> {
+    if let Some((track, _)) = own().into_iter().next() {
+        return Some(track);
+    }
     let track = music().ok()?["recommended"][0]["track"]
         .as_str()?
         .to_owned();
@@ -332,6 +338,8 @@ mod installed {
         use sha2::{Digest, Sha256};
         let about = file.metadata()?;
         let mut hash = Sha256::new();
+        // Goes up with HEARD in web/tools/music.mjs.
+        hash.update([2]);
         hash.update(file.as_os_str().as_encoded_bytes());
         hash.update(about.len().to_le_bytes());
         if let Ok(since) = about.modified()?.duration_since(UNIX_EPOCH) {
@@ -345,6 +353,11 @@ mod installed {
             .collect())
     }
 
+    /// Files are named by their path here, so nobody has to add them first.
+    pub fn own() -> Vec<(String, Tune)> {
+        Vec::new()
+    }
+
     pub fn music() -> Result<Value> {
         let path = music_root().join("music.json");
         if !path.is_file() {
@@ -355,18 +368,25 @@ mod installed {
     }
 }
 
-/// The music in the CS2 of whoever is on the website. What is known of its
-/// beats comes with the website; the music itself stays where it is.
+/// The music in the CS2 of whoever is on the website, and songs they added.
+/// What is known of the beats of the game's comes with the website; the page
+/// listens to theirs. The music itself stays where it is.
 #[cfg(target_family = "wasm")]
 mod hosted {
     use std::path::PathBuf;
     use std::sync::LazyLock;
 
-    use anyhow::{Context, Result};
+    use anyhow::{Context, Result, bail};
     use serde::Deserialize;
     use serde_json::{Value, json};
 
     use super::Tune;
+    use crate::movie::{files, set::safe_id};
+
+    /// What the tracks of the visitor start with.
+    const OWN: &str = "own/";
+    /// Where it is written what was heard in them.
+    const SONGS: &str = "songs";
 
     #[derive(Deserialize)]
     struct Known {
@@ -383,7 +403,55 @@ mod hosted {
         serde_json::from_str(include_str!("tunes.json")).expect("web/tools/tunes.mjs writes them")
     });
 
+    fn song(id: &str) -> Result<PathBuf> {
+        if !safe_id(id) {
+            bail!("there is no song {id:?}");
+        }
+        Ok(PathBuf::from(SONGS).join(format!("{id}.json")))
+    }
+
+    fn heard(id: &str) -> Result<Known> {
+        let text = files::read(&song(id)?)
+            .with_context(|| format!("the user has no song {id:?} here any more"))?;
+        Ok(serde_json::from_slice(&text)?)
+    }
+
+    /// Takes a song the page has listened to.
+    pub fn keep_song(id: &str, about: &Value) -> Result<()> {
+        let mut about = about.clone();
+        about["track"] = json!(format!("{OWN}{id}"));
+        serde_json::from_value::<Known>(about.clone())?;
+        files::write(&song(id)?, &serde_json::to_vec(&about)?)
+    }
+
+    pub fn remove_song(id: &str) -> Result<()> {
+        files::remove(&song(id)?);
+        Ok(())
+    }
+
+    fn songs() -> Vec<Known> {
+        // Their ids are in the order in which they were added.
+        files::names(&PathBuf::from(SONGS))
+            .iter()
+            .filter_map(|name| heard(name.strip_suffix(".json")?).ok())
+            .collect()
+    }
+
+    /// The songs the visitor added, in that order.
+    pub fn own() -> Vec<(String, Tune)> {
+        songs()
+            .into_iter()
+            .map(|known| (known.track, known.tune))
+            .collect()
+    }
+
     pub fn tune(track: &str) -> Result<Tune> {
+        if let Some(id) = track.strip_prefix(OWN) {
+            return Ok(Tune {
+                file: PathBuf::from(track),
+                ..heard(id)?.tune
+            });
+        }
         let known = TUNES
             .iter()
             .find(|known| known.track == track)
@@ -397,13 +465,16 @@ mod hosted {
     }
 
     pub fn music() -> Result<Value> {
-        let all = TUNES.iter().map(|known| {
+        let about = |known: &Known| {
             json!({
                 "track": known.track, "name": known.tune.name, "bpm": known.tune.bpm.round(),
                 "seconds": known.seconds.round(), "mood": known.mood, "drops": known.tune.drops,
+                "best": known.tune.best, "until": known.tune.until,
             })
-        });
+        };
+        let yours = songs().iter().map(about).collect::<Vec<_>>();
+        let all = TUNES.iter().map(about);
         let (recommended, others): (Vec<_>, Vec<_>) = all.partition(|tune| !tune["mood"].is_null());
-        Ok(json!({ "recommended": recommended, "tracks": others }))
+        Ok(json!({ "yours": yours, "recommended": recommended, "tracks": others }))
     }
 }

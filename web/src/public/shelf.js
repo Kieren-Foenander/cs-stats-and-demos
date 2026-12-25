@@ -125,6 +125,17 @@ export const facts = {
   delete: async (id) => (await folder("facts")).removeEntry(id).catch(() => {}),
 };
 
+/** Songs the visitor added, by their id. */
+export const audio = {
+  get: async (id) => (await (await folder("songs")).getFileHandle(id)).getFile(),
+  async set(id, contents) {
+    const file = await (await (await folder("songs")).getFileHandle(id, { create: true })).createWritable();
+    await file.write(contents);
+    await file.close();
+  },
+  delete: async (id) => (await folder("songs")).removeEntry(id).catch(() => {}),
+};
+
 /** The videos of movies, and what they are made from: files by the id of a movie and their name. */
 export const films = {
   get: (id, name) => folder("films", id).then((at) => at.getFileHandle(name)).then((handle) => handle.getFile()).catch(() => null),

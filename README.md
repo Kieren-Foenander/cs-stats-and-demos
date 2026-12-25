@@ -158,6 +158,9 @@ Then ask for what you want: *"Make a five minute montage of my best highlights"*
 /home/me/Music/track.mp3"*. The agent can only read matches and write movies; it cannot
 delete anything or use your Steam sign-in.
 
+On the website you can add songs of your own on the Movies page; they stay in your browser like
+everything else. Without any, the agent picks from the music in the game.
+
 Music kits belong to their artists. Music from the game in a movie you upload can be
 claimed or muted.
 

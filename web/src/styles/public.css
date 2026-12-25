@@ -50,3 +50,6 @@
 .copy { display: flex; align-items: stretch; gap: 3px; min-width: 0; }
 .copy code { flex: 1; min-width: 0; padding: .6rem .9rem; background: #ffffff12; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 .copy .button { flex: none; min-width: 5.5rem; }
+.songs { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.songs li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1rem; align-items: baseline; padding: .55rem .9rem; background: #ffffff12; }
+.songs b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

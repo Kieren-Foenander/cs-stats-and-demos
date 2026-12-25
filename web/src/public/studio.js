@@ -5,8 +5,9 @@ import { downloadWith } from "../cs2/download.js";
 import { wav } from "../movie/sound.js";
 import { film } from "../movie/studio.js";
 import { h } from "../ui.js";
-import { films } from "./shelf.js";
+import { audio, films } from "./shelf.js";
 import { straight } from "./site.js";
+import { OWN } from "./songs.js";
 import { keepTime } from "./timers.js";
 import { silent, together } from "./video.js";
 
@@ -38,6 +39,11 @@ async function work({ id, files, ...told }) {
     async music(file) {
       const { track, clip } = files[file];
       if (clip) return (await films.get(clip, "clip.wav")).arrayBuffer();
+      if (track.startsWith(OWN)) {
+        const song = await audio.get(track.slice(OWN.length)).catch(() => null);
+        if (!song) throw new Error("A song of this movie was removed. Make the movie again, or have your agent choose another song.");
+        return song.arrayBuffer();
+      }
       const reply = await fetch(`/assets/sounds/music/${track}.mp3`);
       if (!reply.ok) throw new Error("The music of this movie is not in your CS2.");
       return reply.arrayBuffer();

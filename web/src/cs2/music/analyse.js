@@ -92,19 +92,32 @@ function standing(values, fps) {
   return out.map((value) => value / size);
 }
 
+/**
+ * What repeats with a beat, in beats, and how much that says. Halves matter: three beats for every two of the music
+ * repeat almost as well as the right ones, as drum and bass kicks across the beat, but nothing happens between them.
+ */
+const REPEATS = [[0.5, 0.7], [1, 1], [2, 0.7], [4, 0.7]];
+/** How far off a beat may be to still count, as a share of what is measured. */
+const LOOSE = 0.004;
+
 /** The tempo at which the whole piece repeats itself best. */
 function tempo(novel, fps) {
-  const longest = Math.ceil((60 * fps * 4) / SLOWEST) + 2, like = new Float64Array(longest);
+  const longest = Math.ceil((60 * fps * 4 * (1 + LOOSE)) / SLOWEST) + 3, like = new Float64Array(longest);
   for (let lag = 1; lag < longest; lag++) {
     let sum = 0;
     for (let frame = lag; frame < novel.length; frame++) sum += novel[frame] * novel[frame - lag];
     like[lag] = sum / Math.max(1, novel.length - lag);
   }
-  const around = (lag) => Math.max(like[Math.floor(lag)] ?? 0, like[Math.ceil(lag)] ?? 0);
+  const around = (lag) => {
+    const reach = Math.max(1, Math.round(lag * LOOSE)) - 1;
+    let most = 0;
+    for (let at = Math.floor(lag) - reach; at <= Math.ceil(lag) + reach; at++) most = Math.max(most, like[at] ?? 0);
+    return most;
+  };
   let best = { score: -1, bpm: USUAL };
   for (let bpm = SLOWEST; bpm < FASTEST; bpm *= 1.002) {
     const beat = (60 * fps) / bpm, prior = Math.exp(-0.5 * (Math.log2(bpm / USUAL) / SPREAD) ** 2);
-    const score = prior * (around(beat) + 0.7 * around(2 * beat) + 0.7 * around(4 * beat));
+    const score = prior * REPEATS.reduce((sum, [beats, weight]) => sum + weight * around(beats * beat), 0);
     if (score > best.score) best = { score, bpm };
   }
   return best.bpm;

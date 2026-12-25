@@ -178,6 +178,11 @@ export async function write(name, given) {
   }
   return act("call", { name, given }, undefined, writer, "writer");
 }
+/** Finds the beats and drops of a song. That takes a second, so somebody else does it who then goes. */
+export function listen(samples, rate) {
+  const ear = worker();
+  return act("hear", { samples, rate }, undefined, ear, "music").finally(() => ear.terminate());
+}
 /** What movies are written from is not what it was. */
 const rewrite = () => writer?.postMessage({ act: "changed", role: "writer" });
 

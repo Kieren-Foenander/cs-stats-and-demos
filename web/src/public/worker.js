@@ -2,6 +2,7 @@
 // writes movies, some have the pictures of the game, and each map gets one that
 // ends when it is handed over, because WebAssembly never gives memory back.
 import { DemoReader } from "../../../blood/browser/demo.js";
+import { hear } from "../cs2/music/hear.js";
 import { start } from "./engine.js";
 import { Library } from "./library.js";
 import { Writer } from "./writer.js";
@@ -31,6 +32,9 @@ let parser = null;
 const startParser = () => (parser ??= DemoReader.start(fetch("/parser.wasm"), { script: "/parts.js" }));
 const library = new Library(ready, startParser, compiled);
 const writer = new Writer(() => compiled.then((module) => start(module, game)), found);
+
+/** Who does what the page asks for, by the role it asks. */
+const workers = { demos: library, writer, music: { hear: async ({ samples, rate }) => hear(samples, rate) } };
 
 const json = (value) => ({ status: 200, type: "application/json", body: JSON.stringify(value) });
 const bytes = (body) => ({ status: 200, type: "application/octet-stream", body });
@@ -103,9 +107,9 @@ addEventListener("message", ({ data, ports: [port] }) => {
     writer.changed();
   }
   if (data.address) reply(port, () => roles[data.role](data.address));
-  // Something for the library or the writer to do, with news of how far it is.
+  // Something to do, with news of how far it is.
   if (data.act) {
-    (data.role === "writer" ? writer : library)[data.act](data.given, (news) => port.postMessage({ news }))?.then(
+    workers[data.role][data.act](data.given, (news) => port.postMessage({ news }))?.then(
       (done) => port.postMessage({ done }), ({ message }) => port.postMessage({ problem: message }));
   }
 });
